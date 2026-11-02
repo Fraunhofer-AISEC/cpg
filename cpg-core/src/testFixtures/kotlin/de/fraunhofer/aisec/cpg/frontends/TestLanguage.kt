@@ -52,6 +52,12 @@ open class TestLanguageWithShortCircuit() : TestLanguage(), HasShortCircuitOpera
 }
 
 /**
+ * This is a variant of the test language with [HasFunctionOverloading] to simulate languages like
+ * Java, in which the arguments of a call choose among functions with the same name.
+ */
+open class TestLanguageWithOverloading() : TestLanguage(), HasFunctionOverloading
+
+/**
  * This is a variant of the test language with `::` as a [namespaceDelimiter] to simulate languages
  * like C++.
  */

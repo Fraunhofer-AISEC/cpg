@@ -25,6 +25,13 @@
  */
 package de.fraunhofer.aisec.cpg.passes
 
+import de.fraunhofer.aisec.cpg.InferenceConfiguration
+import de.fraunhofer.aisec.cpg.TranslationConfiguration
+import de.fraunhofer.aisec.cpg.TranslationResult
+import de.fraunhofer.aisec.cpg.frontends.TestLanguage
+import de.fraunhofer.aisec.cpg.frontends.TestLanguageWithOverloading
+import de.fraunhofer.aisec.cpg.frontends.singleTranslationUnit
+import de.fraunhofer.aisec.cpg.frontends.testFrontend
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.expressions.Construction
 import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
@@ -37,6 +44,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class SymbolResolverTest {
     @Test
@@ -92,6 +100,63 @@ class SymbolResolverTest {
             // All elements in the list must have the same scope and name
             assertEquals(1, list.map { ref -> ref.scope }.toSet().size)
             assertEquals(1, list.map { ref -> ref.name }.toSet().size)
+        }
+    }
+
+    @Test
+    fun testOnlyCandidateIsTheTargetWithoutOverloading() {
+        val result = callWithUnfittingArguments(overloading = false)
+
+        // The name alone determines the function, so no other one is inferred
+        val target = result.functions["target"]
+        assertNotNull(target)
+        assertInvokes(result.calls["target"], target)
+        assertEquals(1, result.functions.count { it.name.localName == "target" })
+    }
+
+    @Test
+    fun testUnfittingArgumentsInferAnOverloadWithOverloading() {
+        val result = callWithUnfittingArguments(overloading = true)
+
+        // The arguments choose the function, so they denote another, unknown one
+        val invoked = result.calls["target"]?.invokes?.singleOrNull()
+        assertNotNull(invoked)
+        assertTrue(invoked.isInferred)
+        assertEquals(2, result.functions.count { it.name.localName == "target" })
+    }
+
+    /** A call of `target(int)` with two arguments, i.e. with arguments that do not fit. */
+    private fun callWithUnfittingArguments(overloading: Boolean): TranslationResult {
+        val builder = TranslationConfiguration.builder().defaultPasses()
+        if (overloading) {
+            builder.registerLanguage<TestLanguageWithOverloading>()
+        } else {
+            builder.registerLanguage<TestLanguage>()
+        }
+        val config =
+            builder
+                .inferenceConfiguration(
+                    InferenceConfiguration.builder().inferFunctions(true).build()
+                )
+                .build()
+
+        return testFrontend(config).build {
+            singleTranslationUnit("calls.test") { tu ->
+                newFunction("target", holder = tu, enterScope = true) { func ->
+                    newParameter("a", objectType("int"), holder = func)
+                    func.body = newBlock(enterScope = true) {}
+                }
+                newFunction("main", holder = tu, enterScope = true) { func ->
+                    func.body =
+                        newBlock(enterScope = true) { block ->
+                            block.statements +=
+                                newCall(newReference("target")) {
+                                    it.arguments += newLiteral("x", objectType("string"))
+                                    it.arguments += newLiteral(1, objectType("int"))
+                                }
+                        }
+                }
+            }
         }
     }
 }

@@ -307,17 +307,14 @@ open class CLanguage :
 
     /**
      * If no function is viable, this falls back to the functions that the call can still mean when
-     * we could not determine some types (e.g. because of missing headers):
-     * - Without overloading (C), the name alone determines the called function. The number and the
-     *   types of the arguments are constraints on the call (C11 6.5.2.2), they do not choose the
-     *   function. So the only candidate is the target, whatever the arguments are; inferring a
-     *   function instead would create a duplicate, body-less function next to the real one.
-     * - With overloading (C++), a candidate is viable if the number of arguments fits and each
-     *   argument can be converted to its parameter ([over.match.viable]). An argument of an unknown
-     *   type may or may not be convertible, so the candidates that are only not viable because of
-     *   unknown types can still be the target: one of them is taken, several make the call
-     *   ambiguous. If there is none, the target is a function that we do not know, and the call
-     *   stays unresolved, so that one is inferred.
+     * we could not determine some types (e.g. because of missing headers). Without overloading (C),
+     * [Language.bestViableResolution] already takes the only candidate. With overloading (C++), a
+     * candidate is viable if the number of arguments fits and each argument can be converted to its
+     * parameter ([over.match.viable]). An argument of an unknown type may or may not be
+     * convertible, so the candidates that are only not viable because of unknown types can still be
+     * the target: one of them is taken, several make the call ambiguous. If there is none, the
+     * target is a function that we do not know, and the call stays unresolved, so that one is
+     * inferred.
      */
     context(provider: ContextProvider)
     override fun bestViableResolution(
@@ -325,21 +322,16 @@ open class CLanguage :
     ): Pair<Set<Function>, CallResolutionResult.SuccessKind> {
         val resolution = super.bestViableResolution(result)
         if (
-            resolution.second != CallResolutionResult.SuccessKind.UNRESOLVED ||
+            this !is HasFunctionOverloading ||
+                resolution.second != CallResolutionResult.SuccessKind.UNRESOLVED ||
                 result.source !is Call
         ) {
             return resolution
         }
 
         val targets =
-            if (this is HasFunctionOverloading) {
-                result.candidateFunctions.filterTo(identitySetOf()) {
-                    it.isViableWithUnknownTypes(result.arguments)
-                }
-            } else {
-                // Without overloading, there is exactly one candidate here: with several,
-                // resolveWithArguments already stops as PROBLEMATIC
-                result.candidateFunctions
+            result.candidateFunctions.filterTo(identitySetOf()) {
+                it.isViableWithUnknownTypes(result.arguments)
             }
 
         return when (targets.size) {

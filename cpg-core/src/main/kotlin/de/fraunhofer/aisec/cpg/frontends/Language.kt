@@ -534,9 +534,21 @@ abstract class Language<T : LanguageFrontend<*, *>>() : Node() {
             source.templateArgumentEdges = null
         }
 
-        // If the list of viable functions is still empty at this point, the call is unresolved
+        // If the list of viable functions is still empty at this point, the call is unresolved.
+        // Without overloading, the name alone determines the called function (e.g. C11 6.5.2.2),
+        // so the only candidate is the target even if the arguments do not fit (e.g. because
+        // their types are unknown). With several, resolveWithArguments already stops as
+        // PROBLEMATIC.
         if (result.viableFunctions.isEmpty()) {
-            return Pair(setOf(), CallResolutionResult.SuccessKind.UNRESOLVED)
+            return if (
+                this !is HasFunctionOverloading &&
+                    source is Call &&
+                    result.candidateFunctions.size == 1
+            ) {
+                Pair(result.candidateFunctions, CallResolutionResult.SuccessKind.SUCCESSFUL)
+            } else {
+                Pair(setOf(), CallResolutionResult.SuccessKind.UNRESOLVED)
+            }
         }
 
         // Otherwise, sort it according to a simple ranking based on the total number of

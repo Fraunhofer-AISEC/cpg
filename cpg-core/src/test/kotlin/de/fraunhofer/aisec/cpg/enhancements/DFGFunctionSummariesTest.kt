@@ -30,6 +30,7 @@ import de.fraunhofer.aisec.cpg.TranslationConfiguration
 import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.frontends.TestLanguage
 import de.fraunhofer.aisec.cpg.frontends.TestLanguageWithColon
+import de.fraunhofer.aisec.cpg.frontends.TestLanguageWithOverloading
 import de.fraunhofer.aisec.cpg.frontends.singleTranslationUnit
 import de.fraunhofer.aisec.cpg.frontends.testFrontend
 import de.fraunhofer.aisec.cpg.graph.*
@@ -74,7 +75,7 @@ class DFGFunctionSummariesTest {
             testFrontend(
                     TranslationConfiguration.builder()
                         .defaultPasses()
-                        .registerLanguage<TestLanguage>()
+                        .registerLanguage<TestLanguageWithOverloading>()
                         .registerFunctionSummaries(File("src/test/resources/function-dfg2.yml"))
                         .inferenceConfiguration(
                             InferenceConfiguration.builder()
