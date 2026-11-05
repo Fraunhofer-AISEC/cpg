@@ -50,10 +50,6 @@ open class Boundary() : Concept() {
  * point at which data leaves the boundary.
  */
 open class ExitBoundary(concept: Boundary) : Operation(concept = concept) {
-    init {
-        concept.ops += this
-    }
-
     override fun setDFG() {
         underlyingNode?.let { this.prevDFG.add(it) }
     }

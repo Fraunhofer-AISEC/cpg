@@ -36,7 +36,6 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
 import de.fraunhofer.aisec.cpg.helpers.ConcurrentIdentitySet
 import de.fraunhofer.aisec.cpg.helpers.Util
-import de.fraunhofer.aisec.cpg.helpers.functional.PowersetLattice
 import de.fraunhofer.aisec.cpg.passes.ControlFlowSensitiveDFGPass
 import de.fraunhofer.aisec.cpg.passes.DFGPass
 import de.fraunhofer.aisec.cpg.passes.Description
@@ -49,7 +48,6 @@ import de.fraunhofer.aisec.cpg.passes.concepts.file.python.PythonFileConceptPass
 import de.fraunhofer.aisec.cpg.passes.concepts.getOverlaysByPrevDFG
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
 import de.fraunhofer.aisec.cpg.passes.configuration.ExecuteLate
-import kotlinx.coroutines.runBlocking
 
 // TODO: move file creation before join pass
 /**
@@ -80,7 +78,9 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
          *
          * should both operate on the same [File] concept node.
          *
-         * This is currently done per [Component].
+         * This is currently done per [Component]. It is a deduplication by file name on top of the
+         * interning of overlays in [NodeToOverlayState.addOverlays]: since a [File] is only created
+         * if there is none for its name yet, the interning does not replace it.
          */
         // TODO: Is TranslationUnit better?
         internal val fileCache = mutableMapOf<Component?, MutableMap<String, File>>()
@@ -489,17 +489,11 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
                             // store the new file in the cache
                             currentMap[fileHandle.fileName] = newFile
                             // and add it to the lattice
-                            runBlocking {
-                                lattice.lub(
-                                    one = state,
-                                    two =
-                                        NodeToOverlayStateElement(
-                                            fileHandle.underlyingNode!! /* TODO*/ to
-                                                PowersetLattice.Element(newFile)
-                                        ),
-                                    allowModify = true,
-                                )
-                            }
+                            lattice.addOverlays(
+                                state,
+                                fileHandle.underlyingNode!! /* TODO*/,
+                                listOf(newFile),
+                            )
                         }
             }
         }
@@ -534,16 +528,7 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
                                 // store the new file in the cache
                                 currentMap[fileName] = newFile
                                 // and add it to the lattice
-                                runBlocking {
-                                    lattice.lub(
-                                        one = state,
-                                        two =
-                                            NodeToOverlayStateElement(
-                                                cpgNode to PowersetLattice.Element(newFile)
-                                            ),
-                                        allowModify = true,
-                                    )
-                                }
+                                lattice.addOverlays(state, cpgNode, listOf(newFile))
                             }
                 }
 

@@ -40,6 +40,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
+import de.fraunhofer.aisec.cpg.helpers.functional.PowersetLattice
 import de.fraunhofer.aisec.cpg.passes.PointsToPass
 import java.util.Objects
 import kotlin.test.Test
@@ -71,7 +72,7 @@ class TagOverlaysPassTest {
             return other is Resource && super.equals(other)
         }
 
-        override fun hashCode() = Objects.hash(super.hashCode())
+        override fun hashCode() = super.hashCode()
     }
 
     class Use(concept: Concept) : Operation(concept) {
@@ -79,7 +80,7 @@ class TagOverlaysPassTest {
             return other is Use && super.equals(other)
         }
 
-        override fun hashCode() = Objects.hash(super.hashCode())
+        override fun hashCode() = super.hashCode()
     }
 
     @Test
@@ -197,36 +198,86 @@ class TagOverlaysPassTest {
     }
 
     @Test
-    fun testEqualOverlaysAreAttachedOnce() {
-        val pass = TagOverlaysPass(TranslationContext(TranslationConfiguration.builder().build()))
+    fun testInternedOverlaysAreShared() {
+        val lattice = NodeToOverlayState(PowersetLattice())
         val call = Call()
-
-        // E.g. from the states of two EOG paths to the call, see EOGConceptPass.attachOverlays
         val first = Resource()
-        val attached = pass.attachOverlays(call, listOf(first, Resource()))
-        assertEquals(listOf<Node>(first), attached)
-        assertEquals(listOf<Node>(first), call.overlays.toList())
+        assertSame(first, lattice.intern(call, first))
 
-        // An equal one in a later execution of the pass is not attached either
-        assertEquals(emptyList(), pass.attachOverlays(call, listOf(Resource())))
-        assertEquals(listOf<Node>(first), call.overlays.toList())
+        // An equal overlay for the same node is represented by the first one, e.g. when the node
+        // is evaluated again
+        assertSame(first, lattice.intern(call, Resource()))
+
+        // An equal overlay for another node is not
+        val other = Call()
+        val forOther = Resource()
+        assertSame(forOther, lattice.intern(other, forOther))
+
+        // An equal overlay that is attached already (e.g. by an earlier execution of the pass)
+        // represents it, too
+        val attached = Resource()
+        attached.underlyingNode = other
+        assertSame(attached, lattice.intern(other, Resource()))
     }
 
     @Test
-    fun testEqualOperationsAreAttachedOnce() {
+    fun testAddOverlays() {
+        val lattice = NodeToOverlayState(PowersetLattice())
+        val call = Call()
+        val first = Resource()
+        val state = lattice.bottom
+        assertEquals(
+            listOf<OverlayNode>(first),
+            lattice.addOverlays(state, call, listOf(first, Resource())),
+        )
+        assertSame(first, state[call]?.single())
+
+        // Nothing is added again
+        assertEquals(emptyList(), lattice.addOverlays(state, call, listOf(Resource())))
+
+        // The state of another EOG path gets the same instance
+        val otherState = lattice.bottom
+        assertEquals(
+            listOf<OverlayNode>(first),
+            lattice.addOverlays(otherState, call, listOf(Resource())),
+        )
+        assertSame(first, otherState[call]?.single())
+    }
+
+    @Test
+    fun testAttachedOverlaysAreSkipped() {
+        val pass = TagOverlaysPass(TranslationContext(TranslationConfiguration.builder().build()))
+        val call = Call()
+
+        val first = Resource()
+        assertEquals(listOf<Node>(first), pass.attachOverlays(call, listOf(first)))
+
+        // E.g. interned to the attached instance in a later execution of the pass
+        assertEquals(emptyList(), pass.attachOverlays(call, listOf(first)))
+        assertEquals(listOf<Node>(first), call.overlays.toList())
+
+        // An equal overlay that bypassed the interning is attached anyway (with a warning), so
+        // that nothing refers to an unattached overlay
+        val second = Resource()
+        assertEquals(listOf<Node>(second), pass.attachOverlays(call, listOf(second)))
+        assertEquals(listOf<Node>(first, second), call.overlays.toList())
+    }
+
+    @Test
+    fun testOperationsAreAttachedOnce() {
         val pass = TagOverlaysPass(TranslationContext(TranslationConfiguration.builder().build()))
         val call = Call()
         val next = Reference()
         call.nextEOGEdges += EvaluationOrder(call, next)
         val resource = Resource()
 
-        val first = Use(resource)
-        val attached = pass.attachOverlays(call, listOf(first, Use(resource)))
-        assertEquals(listOf<Node>(first), attached)
+        val use = Use(resource)
+        assertEquals(listOf<Node>(use), pass.attachOverlays(call, listOf(use)))
+        assertEquals(emptyList(), pass.attachOverlays(call, listOf(use)))
 
         // The operation is inserted into the EOG and added to its concept only once
-        assertEquals(listOf<Node>(first), call.nextEOG.toList())
-        assertEquals(listOf<Node>(next), first.nextEOG.toList())
-        assertEquals(setOf<Operation>(first), resource.ops)
+        assertEquals(listOf<Node>(use), call.nextEOG.toList())
+        assertEquals(listOf<Node>(next), use.nextEOG.toList())
+        assertSame(use, resource.ops.single())
     }
 }
