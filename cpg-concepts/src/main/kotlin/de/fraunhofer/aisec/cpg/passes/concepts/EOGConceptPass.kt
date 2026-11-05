@@ -38,12 +38,82 @@ import de.fraunhofer.aisec.cpg.helpers.functional.Lattice
 import de.fraunhofer.aisec.cpg.helpers.functional.PowersetLattice
 import de.fraunhofer.aisec.cpg.passes.*
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
+import java.util.IdentityHashMap
 import kotlinx.coroutines.runBlocking
 
 typealias NodeToOverlayStateElement =
     ConcurrentMapLattice.Element<Node, PowersetLattice.Element<OverlayNode>>
 
-typealias NodeToOverlayState = ConcurrentMapLattice<Node, PowersetLattice.Element<OverlayNode>>
+/**
+ * The lattice of one execution of [EOGConceptPass.accept]. Overlays get into its states only via
+ * [addOverlays], which interns them (see [intern]), so all states of the execution share one
+ * instance per overlay and node.
+ */
+class NodeToOverlayState(innerLattice: Lattice<PowersetLattice.Element<OverlayNode>>) :
+    ConcurrentMapLattice<Node, PowersetLattice.Element<OverlayNode>>(innerLattice) {
+
+    /** The overlays interned so far, per node (by identity). */
+    private val internedOverlays = IdentityHashMap<Node, MutableList<OverlayNode>>()
+
+    /**
+     * Returns the instance representing [overlay] for [node]: an equal overlay that is already
+     * attached to [node], otherwise an equal one interned for [node] before, otherwise [overlay]
+     * itself, which represents it from now on.
+     *
+     * The EOG iteration evaluates a node again whenever its state changes (e.g. once per loop
+     * iteration for the code after a loop), and the state of that path may lack the overlays of the
+     * earlier evaluation. The overlays created then are equal, but not identical, to the earlier
+     * ones. With interning, the states hold no such duplicates, and overlays built upon them (e.g.
+     * an [Operation] for a [Concept] found via [getOverlaysByPrevDFG]) refer to the instance that
+     * is attached in the end. Overlays are compared with `==` and not via hash-based collections,
+     * see [OverlayNode.hashCode].
+     */
+    fun intern(node: Node, overlay: OverlayNode): OverlayNode {
+        node.overlays
+            .filterIsInstance<OverlayNode>()
+            .firstOrNull { it == overlay }
+            ?.let {
+                return it
+            }
+        return synchronized(internedOverlays) {
+            val interned = internedOverlays.getOrPut(node) { mutableListOf() }
+            interned.firstOrNull { it == overlay } ?: overlay.also { interned += it }
+        }
+    }
+
+    /**
+     * Adds the instances representing [overlays] (see [intern]) for [node] to [state], which is
+     * modified in place. Returns the instances that were not in [state] for [node] before, in the
+     * order of [overlays].
+     */
+    fun addOverlays(
+        state: NodeToOverlayStateElement,
+        node: Node,
+        overlays: Collection<OverlayNode>,
+    ): List<OverlayNode> {
+        val present = state[node]
+        val added = mutableListOf<OverlayNode>()
+        for (overlay in overlays) {
+            val instance = intern(node, overlay)
+            if (present?.any { it === instance } != true && added.none { it === instance }) {
+                added += instance
+            }
+        }
+
+        if (added.isNotEmpty()) {
+            runBlocking {
+                lub(
+                    state,
+                    NodeToOverlayStateElement(
+                        node to PowersetLattice.Element(*added.toTypedArray())
+                    ),
+                    true,
+                )
+            }
+        }
+        return added
+    }
+}
 
 /**
  * An abstract pass that is used to identify and create [Concept] and [Operation] nodes in the
@@ -105,11 +175,11 @@ open class EOGConceptPass(ctx: TranslationContext) :
      * Attaches [overlays] (from the final state) to [underlyingNode] and returns the ones that were
      * attached.
      *
-     * The states of different EOG paths to a node can hold overlays that are equal, but not
-     * identical: the lattice compares nodes by identity, and if a node is evaluated again with a
-     * state that lacks its earlier overlays (which depends on the iteration order, e.g. after a
-     * loop), [filterDuplicates] cannot see them. Each overlay is therefore only attached once, and
-     * not at all if an equal one is attached already.
+     * The states only hold the instances interned by [NodeToOverlayState.addOverlays], which can be
+     * attached already (e.g. by an earlier execution of the pass); these are skipped. An equal but
+     * not identical overlay can only be attached already if it bypassed the interning. We attach it
+     * anyway, so that everything that refers to it refers to an attached overlay, and log a
+     * warning.
      */
     internal fun attachOverlays(
         underlyingNode: Node,
@@ -117,9 +187,17 @@ open class EOGConceptPass(ctx: TranslationContext) :
     ): List<OverlayNode> {
         val attached = mutableListOf<OverlayNode>()
         for (overlay in overlays) {
-            if (attached.none { it == overlay } && underlyingNode.overlays.none { it == overlay }) {
-                attached += overlay
+            if (underlyingNode.overlays.any { it === overlay } || attached.any { it === overlay }) {
+                continue
             }
+            if (underlyingNode.overlays.any { it == overlay } || attached.any { it == overlay }) {
+                log.warn(
+                    "Attaching {} to {}, although an equal overlay is attached already. It did not get into the state via NodeToOverlayState.addOverlays.",
+                    overlay,
+                    underlyingNode,
+                )
+            }
+            attached += overlay
         }
 
         // Keep the (optional) IFDS summary cache honest: a node that just gained overlays may be
@@ -242,63 +320,23 @@ open class EOGConceptPass(ctx: TranslationContext) :
 
     /**
      * Returns and modifies the (new) state which contains all [OverlayNode]s that should be added
-     * for the given [currentNode]. This is done by calling the [handleNode] method and filtering
-     * the result based on the current state.
+     * for the given [currentNode]. This is done by calling the [handleNode] method and adding the
+     * result via [NodeToOverlayState.addOverlays], which drops overlays that are already in the
+     * state or attached to the node (equal but not identical).
      */
     private fun overlayStateForNode(
         lattice: NodeToOverlayState,
         currentState: NodeToOverlayStateElement,
         currentNode: Node,
     ): NodeToOverlayStateElement {
-        val addedOverlays = handleNode(lattice, currentState, currentNode).toSet()
-
-        // This is some magic to filter out overlays that are already in the state (equal but not
-        // identical) for the same Node. It also filters the nodes if they have already been created
-        // by a previous iteration over the same code block. This happens if multiple EOG starters
-        // reach a certain piece of code (frequently happens with the code after catch clauses).
-        val filteredAddedOverlays = filterDuplicates(currentState, currentNode, addedOverlays)
-
-        return if (filteredAddedOverlays.isEmpty()) {
-            currentState
-        } else {
+        val addedOverlays = handleNode(lattice, currentState, currentNode)
+        if (lattice.addOverlays(currentState, currentNode, addedOverlays).isNotEmpty()) {
             // Keep the (optional) IFDS summary cache honest: this node just gained state overlays
-            // and
-            // may be a sink for later reaching-sources queries, so its callee must stay expandable.
+            // and may be a sink for later reaching-sources queries, so its callee must stay
+            // expandable.
             ctx.currentComponent?.ifdsSummaryCache?.markSink(currentNode)
-            runBlocking {
-                lattice.lub(
-                    currentState,
-                    NodeToOverlayStateElement(
-                        currentNode to
-                            PowersetLattice.Element(*filteredAddedOverlays.toTypedArray())
-                    ),
-                    true,
-                )
-            }
         }
-    }
-
-    companion object {
-        /**
-         * This is some magic to filter out overlays from [newOverlays] that are already in the
-         * [currentState] (equal but not identical) for the same [node]. It also filters the
-         * [OverlayNode]s if they have already been created by a previous iteration over the same
-         * code block. This happens if multiple EOG starters reach a certain piece of code
-         * (frequently happens with the code after catch clauses). Returns a new list of the
-         * remaining [OverlayNode]s and does not modify [newOverlays].
-         */
-        fun filterDuplicates(
-            currentState: NodeToOverlayStateElement,
-            node: Node,
-            newOverlays: Collection<OverlayNode>,
-        ): Collection<OverlayNode> {
-            return newOverlays.filter { new ->
-                currentState[node]?.none { existing -> new == existing } != false &&
-                    node.overlays.none { existing ->
-                        (existing as? OverlayNode)?.equals(new) == true
-                    }
-            }
-        }
+        return currentState
     }
 }
 
