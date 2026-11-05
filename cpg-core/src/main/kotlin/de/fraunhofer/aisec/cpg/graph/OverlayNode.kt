@@ -82,24 +82,31 @@ abstract class OverlayNode() : Node() {
         if (this === other) {
             return true
         }
+        // We do not compare code and location: they are copied from the underlying node (see
+        // propagateNodePropertiesFromUnderlyingNode), so an attached overlay would never be equal
+        // to an unattached one with the same properties.
         return other is OverlayNode &&
             name == other.name &&
-            code == other.code &&
             comment == other.comment &&
-            location == other.location &&
             isImplicit == other.isImplicit &&
-            // If the underlying node is null, we don't care about it. We also cannot compare the
-            // location in this case.
+            // If the underlying node is null, we don't care about it.
             (this.underlyingNode == null ||
                 other.underlyingNode == null ||
                 // If both have an underlying node, it should be the same one.
-                (this.underlyingNode == other.underlyingNode && this.location == other.location))
+                this.underlyingNode == other.underlyingNode)
     }
 
     /**
      * Returns the hash code of this [OverlayNode].
      *
      * See [equals] for the properties that are included in this process.
+     *
+     * This deliberately breaks the contract of [Any.hashCode] that equal objects have equal hash
+     * codes: unlike [equals], it includes the [underlyingNode] (and the location copied from it)
+     * even if the other overlay has none, because [Node.id] is derived from the hash code and must
+     * tell overlays of different nodes apart. An unattached overlay and an equal attached one
+     * therefore have different hash codes, so compare overlays that may not be attached yet with
+     * `==` and not via hash-based collections.
      */
     override fun hashCode(): Int {
         return Objects.hash(super.hashCode(), underlyingNode)
