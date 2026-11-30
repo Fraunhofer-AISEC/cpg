@@ -480,11 +480,14 @@ export type SliceDirection = 'BACKWARD' | 'FORWARD';
 /** The kind of a dependence (`DependenceType` of the CPG). */
 export type DependenceType = 'DATA' | 'CONTROL';
 
-export type GraphNodeKind = 'STATEMENT' | 'BRANCH' | 'STUB';
+export type StatementKind = 'STATEMENT' | 'BRANCH' | 'STUB';
 
-/** A statement of a graph of statements, e.g. a slice. Its ID, code and start line are those of `node`. */
-export interface GraphNodeJSON {
-  kind: GraphNodeKind;
+/**
+ * A statement of a graph of statements (`StatementJSON`): the nodes of a slice grouped by the
+ * statement that contains them. Its ID, code and start line are those of `node`.
+ */
+export interface StatementJSON {
+  kind: StatementKind;
   node: NodeJSON;
   /** The last line of the statement; for an if or a loop the last line of its header */
   endLine: number;
@@ -499,8 +502,8 @@ export interface GraphNodeJSON {
   warning: boolean;
 }
 
-/** A dependence between two statements, by the IDs of their nodes. */
-export interface GraphEdgeJSON {
+/** A dependence between two statements, by the IDs of their nodes (`StatementDependenceJSON`). */
+export interface StatementDependenceJSON {
   from: string;
   to: string;
   kind: DependenceType;
@@ -508,15 +511,15 @@ export interface GraphEdgeJSON {
   label: string | null;
 }
 
-/** A graph of statements, e.g. a slice. */
-export interface GraphSliceJSON {
+/** The graph of statements of a slice (`StatementGraphJSON`). */
+export interface StatementGraphJSON {
   /** The ID of the node of the statement the slice starts from */
   root: string;
   direction: SliceDirection;
   hops: number;
   function: NodeJSON | null;
-  nodes: GraphNodeJSON[];
-  edges: GraphEdgeJSON[];
+  nodes: StatementJSON[];
+  edges: StatementDependenceJSON[];
   truncated: boolean;
 }
 

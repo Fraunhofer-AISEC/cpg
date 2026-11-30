@@ -195,78 +195,29 @@ enum class SliceDirection {
     FORWARD,
 }
 
-/** How many statements around a statement are affected by it or affect it, without itself. */
-@Serializable data class SliceCountsJSON(val backward: Int, val forward: Int)
-
-enum class GraphNodeKind {
-    /** A plain statement. */
-    STATEMENT,
-    /** A statement that branches, i.e. an if, a loop, a switch or a catch clause. */
-    BRANCH,
-    /** Code outside of the function of the slice, in another file or not analysed at all. */
-    STUB,
-}
-
 /**
- * A statement of a graph of statements, e.g. a slice. The nodes of the graph (references, literals,
- * calls, ...) are aggregated to the statement that contains them. Its ID, code and start line are
- * those of [node].
- *
- * @property endLine The last line of the statement. For an if, a loop, a switch or a catch clause:
- *   the last line of its header, without its body.
- * @property depth The number of hops from the root of the slice.
- * @property more The number of statements further away that are not part of the slice because of
- *   the hop limit, so that the UI can offer to expand it.
- * @property concept Whether a concept or operation is attached to the statement.
- * @property unresolved Whether the statement has a call whose target is unknown.
- * @property external Whether the statement has a call to code that is not analysed. For a stub: the
- *   code is not part of the analysis at all.
- * @property warning Whether the analysis could not handle the code of the statement.
+ * JSON data class for a [SliceDependence]: a dependence between two nodes of a slice, by their IDs.
+ * [through] is the ID of the call a dependence through a called function goes through.
  */
 @Serializable
-data class GraphNodeJSON(
-    val kind: GraphNodeKind,
-    val node: NodeJSON,
-    val endLine: Int,
-    val depth: Int,
-    val more: Int,
-    val concept: Boolean,
-    val unresolved: Boolean,
-    val external: Boolean,
-    val warning: Boolean,
-)
-
-/**
- * A dependence between two statements of a graph of statements, from the statement that is depended
- * on to the one that depends on it. [from] and [to] are the IDs of their nodes.
- *
- * @property label For data dependences the name of the variable, for control dependences `true` or
- *   `false` for the branch of the condition.
- */
-@Serializable
-data class GraphEdgeJSON(
+data class SliceDependenceJSON(
     @Serializable(with = UuidSerializer::class) val from: Uuid,
     @Serializable(with = UuidSerializer::class) val to: Uuid,
-    val kind: DependenceType,
-    val label: String?,
+    val type: DependenceType,
+    val variable: String? = null,
+    val branch: Boolean? = null,
+    @Serializable(with = UuidSerializer::class) val through: Uuid? = null,
 )
 
-/**
- * A graph of statements, e.g. a slice: the statements that affect a statement or are affected by it
- * in the same function.
- *
- * @property root The ID of the node of the statement the slice starts from.
- * @property function The function the slice is limited to.
- * @property truncated Whether statements are missing because the slice reached the upper bound of
- *   statements.
- */
+/** JSON data class for a [Slice]: its nodes as references and the dependences between them. */
 @Serializable
-data class GraphSliceJSON(
+data class SliceJSON(
     @Serializable(with = UuidSerializer::class) val root: Uuid,
+    val criterion: List<@Serializable(with = UuidSerializer::class) Uuid>,
     val direction: SliceDirection,
-    val hops: Int,
     val function: NodeJSON?,
-    val nodes: List<GraphNodeJSON>,
-    val edges: List<GraphEdgeJSON>,
+    val nodes: List<NodeJSON>,
+    val boundary: List<NodeJSON>,
+    val dependences: List<SliceDependenceJSON>,
     val truncated: Boolean,
 )

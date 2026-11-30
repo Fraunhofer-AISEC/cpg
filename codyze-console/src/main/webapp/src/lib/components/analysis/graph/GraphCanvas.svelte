@@ -9,7 +9,7 @@
     type Node
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import type { GraphNodeJSON, GraphSliceJSON } from '$lib/types';
+  import type { StatementJSON, StatementGraphJSON } from '$lib/types';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import {
     cardHeight,
@@ -31,7 +31,7 @@
   interface Props {
     panel: GraphPanel;
     /** Called when a statement is clicked, after it was selected */
-    onSelectNode?: (node: GraphNodeJSON) => void;
+    onSelectNode?: (node: StatementJSON) => void;
   }
 
   let { panel, onSelectNode }: Props = $props();
@@ -41,7 +41,7 @@
 
   // The layout of the slice it was computed for. The graph keeps showing the previous slice until
   // the new one is laid out
-  let layout = $state.raw<{ slice: GraphSliceJSON; laid: SliceLayout } | null>(null);
+  let layout = $state.raw<{ slice: StatementGraphJSON; laid: SliceLayout } | null>(null);
 
   $effect(() => {
     const slice = panel.slice;

@@ -48,7 +48,7 @@
     NodeDetailsJSON,
     OverlayJSON,
     CodeSelection,
-    GraphNodeJSON,
+    StatementJSON,
     SliceCountsJSON
   } from '$lib/types';
 
@@ -648,7 +648,7 @@
 
   // The statement of the slice a node belongs to: the statement itself, or the innermost one that
   // contains the start of the node
-  function sliceNodeFor(node: NodeJSON): GraphNodeJSON | null {
+  function sliceNodeFor(node: NodeJSON): StatementJSON | null {
     const nodes = graph.slice?.nodes ?? [];
     const exact = nodes.find((n) => n.node.id === node.id);
     if (exact || node.startLine < 1) return exact ?? null;
@@ -684,7 +684,7 @@
   });
 
   // Clicking a statement in the graph inspects it, which shows it in the code
-  function selectGraphNode(node: GraphNodeJSON) {
+  function selectGraphNode(node: StatementJSON) {
     if (node.kind === 'STUB') return;
     if (contextTab !== 'inspector' || contextCollapsed) markInspectorUnseen();
     focus.inspect(() => getNodeDetails(node.node.id), true);

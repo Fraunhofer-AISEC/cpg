@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { GraphNodeJSON, NodeJSON } from '$lib/types';
+  import type { StatementJSON, NodeJSON } from '$lib/types';
   import { describeDependences, locationOf } from '$lib/graph';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import { isTyping } from '$lib/utils/keyboard';
@@ -17,7 +17,7 @@
     /** Asks the agent about the node of a statement */
     onAsk: (node: NodeJSON) => void;
     /** Called when a statement is clicked in the graph, to show it in the code */
-    onSelectNode?: (node: GraphNodeJSON) => void;
+    onSelectNode?: (node: StatementJSON) => void;
   }
 
   let { panel, onInspect, onAsk, onSelectNode }: Props = $props();
@@ -46,7 +46,7 @@
     gray: 'border-gray-200 bg-gray-50 text-gray-600'
   };
 
-  function notesOf(node: GraphNodeJSON): { tone: keyof typeof tones; text: string }[] {
+  function notesOf(node: StatementJSON): { tone: keyof typeof tones; text: string }[] {
     const notes: { tone: keyof typeof tones; text: string }[] = [];
     if (node.kind === 'STUB') {
       notes.push(

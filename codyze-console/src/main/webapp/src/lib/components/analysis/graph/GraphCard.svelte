@@ -1,9 +1,9 @@
 <script lang="ts" module>
-  import type { GraphNodeJSON } from '$lib/types';
+  import type { StatementJSON } from '$lib/types';
 
   /** What a card of the graph needs to know besides its statement. */
   export interface GraphCardData extends Record<string, unknown> {
-    statement: GraphNodeJSON;
+    statement: StatementJSON;
     /** The statement is selected */
     selected: boolean;
     /** The statement is hovered, in the graph or in the code */

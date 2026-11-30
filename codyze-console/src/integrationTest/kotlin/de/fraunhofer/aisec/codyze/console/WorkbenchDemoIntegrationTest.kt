@@ -35,9 +35,6 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
-import de.fraunhofer.aisec.cpg.serialization.GraphNodeKind
-import de.fraunhofer.aisec.cpg.serialization.GraphSliceJSON
-import de.fraunhofer.aisec.cpg.serialization.SliceCountsJSON
 import io.ktor.client.HttpClient
 import io.ktor.client.call.*
 import io.ktor.client.plugins.contentnegotiation.*
@@ -106,7 +103,7 @@ class WorkbenchDemoIntegrationTest {
         val backward =
             client
                 .get("/api/nodes/${encrypt.node.id}/pdg?direction=backward&hops=2")
-                .body<GraphSliceJSON>()
+                .body<StatementGraphJSON>()
         val root = backward.nodes.first { it.node.id == backward.root }
         assertTrue("encrypt" in root.node.code, "root: ${root.node.code}")
         val getKey = backward.nodes.firstOrNull { "get_key" in it.node.code }
@@ -119,7 +116,7 @@ class WorkbenchDemoIntegrationTest {
         )
         val condition = backward.nodes.firstOrNull { "cfg.secure" in it.node.code }
         assertNotNull(condition, "nodes: ${backward.nodes.map { it.node.code }}")
-        assertEquals(GraphNodeKind.BRANCH, condition.kind)
+        assertEquals(StatementKind.BRANCH, condition.kind)
         assertTrue(
             backward.edges.any {
                 it.kind == DependenceType.CONTROL &&
@@ -132,7 +129,7 @@ class WorkbenchDemoIntegrationTest {
         // The initializer of a variable is part of its declaration, not a statement of its own
         val keyLine = positionOf("char *key = get_key(&cfg)").first
         val atKeyLine =
-            backward.nodes.filter { it.kind != GraphNodeKind.STUB && it.node.startLine == keyLine }
+            backward.nodes.filter { it.kind != StatementKind.STUB && it.node.startLine == keyLine }
         assertEquals(1, atKeyLine.size, "statements at the key: ${atKeyLine.map { it.node.code }}")
         assertTrue(
             "char" in atKeyLine.single().node.code,
@@ -143,7 +140,7 @@ class WorkbenchDemoIntegrationTest {
         val forward =
             client
                 .get("/api/nodes/${getKey.node.id}/pdg?direction=forward&hops=3")
-                .body<GraphSliceJSON>()
+                .body<StatementGraphJSON>()
         val affected = forward.nodes.map { it.node.code }
         assertTrue(affected.any { "encrypt" in it }, "affected: $affected")
         assertTrue(affected.any { "copy_plain" in it }, "affected: $affected")

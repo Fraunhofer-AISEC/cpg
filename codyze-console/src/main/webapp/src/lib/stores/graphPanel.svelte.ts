@@ -1,5 +1,5 @@
-import { getGraphSlice, mergeSlice } from '$lib/graph';
-import type { GraphNodeJSON, GraphSliceJSON, SliceDirection } from '$lib/types';
+import { getSlice, mergeSlice } from '$lib/graph';
+import type { StatementJSON, StatementGraphJSON, SliceDirection } from '$lib/types';
 
 /** A view of the panel that can be returned to, e.g. before the slice was re-rooted. */
 interface GraphView {
@@ -17,7 +17,7 @@ export class GraphPanel {
   open = $state(false);
   direction = $state<SliceDirection>('BACKWARD');
   hops = $state(2);
-  slice = $state.raw<GraphSliceJSON | null>(null);
+  slice = $state.raw<StatementGraphJSON | null>(null);
   selectedId = $state<string | null>(null);
   /** The statement under the mouse, in the graph or in the code */
   hoveredId = $state<string | null>(null);
@@ -31,11 +31,11 @@ export class GraphPanel {
   private nodeId: string | null = null;
   private request = 0;
 
-  get root(): GraphNodeJSON | null {
+  get root(): StatementJSON | null {
     return this.slice?.nodes.find((n) => n.node.id === this.slice?.root) ?? null;
   }
 
-  get selected(): GraphNodeJSON | null {
+  get selected(): StatementJSON | null {
     return this.slice?.nodes.find((n) => n.node.id === this.selectedId) ?? null;
   }
 
@@ -72,7 +72,7 @@ export class GraphPanel {
     this.loading = true;
     this.error = null;
     try {
-      const slice = await getGraphSlice(nodeId, direction, hops);
+      const slice = await getSlice(nodeId, direction, hops);
       if (request !== this.request) return;
       if (!slice) {
         this.error = 'The node is not part of the analysis any more';
@@ -110,7 +110,7 @@ export class GraphPanel {
   async expand(id: string) {
     const slice = this.slice;
     if (!slice) return;
-    const extra = await getGraphSlice(id, slice.direction, 1).catch(() => null);
+    const extra = await getSlice(id, slice.direction, 1).catch(() => null);
     // The slice may have changed meanwhile
     if (extra && this.slice === slice) this.slice = mergeSlice(slice, extra, id);
   }

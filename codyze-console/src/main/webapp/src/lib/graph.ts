@@ -1,7 +1,7 @@
 import type {
-  GraphEdgeJSON,
-  GraphNodeJSON,
-  GraphSliceJSON,
+  StatementDependenceJSON,
+  StatementJSON,
+  StatementGraphJSON,
   SliceCountsJSON,
   SliceDirection
 } from '$lib/types';
@@ -13,7 +13,7 @@ import { endpoints } from '$lib/api';
  */
 
 // Slices do not change during a session, except for added concepts, so requests are shared
-const sliceCache = new Map<string, Promise<GraphSliceJSON | null>>();
+const sliceCache = new Map<string, Promise<StatementGraphJSON | null>>();
 const countsCache = new Map<string, Promise<SliceCountsJSON | null>>();
 
 async function fetchJson<T>(url: string): Promise<T | null> {
@@ -24,15 +24,15 @@ async function fetchJson<T>(url: string): Promise<T | null> {
 }
 
 /** The slice around the statement of a node, limited to its function. */
-export function getGraphSlice(
+export function getSlice(
   nodeId: string,
   direction: SliceDirection,
   hops: number
-): Promise<GraphSliceJSON | null> {
+): Promise<StatementGraphJSON | null> {
   const key = `${nodeId}/${direction}/${hops}`;
   let request = sliceCache.get(key);
   if (!request) {
-    request = fetchJson<GraphSliceJSON>(
+    request = fetchJson<StatementGraphJSON>(
       endpoints.slice(nodeId, 'pdg', {
         direction: direction === 'BACKWARD' ? 'backward' : 'forward',
         hops
@@ -66,13 +66,13 @@ export function clearGraphCache() {
  * statement has no further statements then, the new ones carry their own.
  */
 export function mergeSlice(
-  slice: GraphSliceJSON,
-  extra: GraphSliceJSON,
+  slice: StatementGraphJSON,
+  extra: StatementGraphJSON,
   at: string
-): GraphSliceJSON {
+): StatementGraphJSON {
   const known = new Set(slice.nodes.map((n) => n.node.id));
   const depth = slice.nodes.find((n) => n.node.id === at)?.depth ?? 0;
-  const key = (e: GraphEdgeJSON) => `${e.from}>${e.to}:${e.kind}:${e.label}`;
+  const key = (e: StatementDependenceJSON) => `${e.from}>${e.to}:${e.kind}:${e.label}`;
   const edges = new Set(slice.edges.map(key));
   return {
     ...slice,
@@ -95,12 +95,12 @@ const branchNames: Record<string, string> = {
 };
 
 /** The keyword of a branching statement, e.g. `if`. */
-export function branchName(node: GraphNodeJSON): string {
+export function branchName(node: StatementJSON): string {
   return branchNames[node.node.type] ?? 'branch';
 }
 
 /** The place of a statement, e.g. `main.c:16`. */
-export function locationOf(node: GraphNodeJSON): string {
+export function locationOf(node: StatementJSON): string {
   if (node.node.startLine < 1) return 'outside the analysed code';
   return `${node.node.fileName ?? ''}:${node.node.startLine}`;
 }
@@ -109,13 +109,13 @@ export function locationOf(node: GraphNodeJSON): string {
  * The dependences of a statement in words, e.g. `Data ← lines 10, 12 (buf) · line 14 (len)`.
  * Lines of the function are given by their number, others by their file.
  */
-export function describeDependences(slice: GraphSliceJSON, id: string): string {
+export function describeDependences(slice: StatementGraphJSON, id: string): string {
   const byId = new Map(slice.nodes.map((n) => [n.node.id, n]));
-  const where = (n: GraphNodeJSON) =>
+  const where = (n: StatementJSON) =>
     n.kind === 'STUB' ? locationOf(n) : n.node.startLine > 0 ? `${n.node.startLine}` : '?';
 
   // Groups the statements by what the dependence is on, e.g. the variable
-  const group = (edges: GraphEdgeJSON[], end: 'from' | 'to') => {
+  const group = (edges: StatementDependenceJSON[], end: 'from' | 'to') => {
     const groups = new Map<string, string[]>();
     for (const edge of edges) {
       const node = byId.get(edge[end]);
@@ -133,7 +133,7 @@ export function describeDependences(slice: GraphSliceJSON, id: string): string {
   };
 
   const parts: string[] = [];
-  const kinds: [GraphEdgeJSON['kind'], string][] = [
+  const kinds: [StatementDependenceJSON['kind'], string][] = [
     ['DATA', 'Data'],
     ['CONTROL', 'Control']
   ];
