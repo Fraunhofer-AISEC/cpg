@@ -9,7 +9,7 @@
     type Node
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import type { GraphNode, GraphSlice } from '$lib/graph';
+  import type { GraphNodeJSON, GraphSliceJSON } from '$lib/types';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import {
     cardHeight,
@@ -31,7 +31,7 @@
   interface Props {
     panel: GraphPanel;
     /** Called when a statement is clicked, after it was selected */
-    onSelectNode?: (node: GraphNode) => void;
+    onSelectNode?: (node: GraphNodeJSON) => void;
   }
 
   let { panel, onSelectNode }: Props = $props();
@@ -41,7 +41,7 @@
 
   // The layout of the slice it was computed for. The graph keeps showing the previous slice until
   // the new one is laid out
-  let layout = $state.raw<{ slice: GraphSlice; laid: SliceLayout } | null>(null);
+  let layout = $state.raw<{ slice: GraphSliceJSON; laid: SliceLayout } | null>(null);
 
   $effect(() => {
     const slice = panel.slice;
@@ -69,19 +69,22 @@
       if (e.to === selectedId) connected.add(e.from);
     }
     return slice.nodes.flatMap((statement) => {
-      const position = laid.positions.get(statement.id);
+      const position = laid.positions.get(statement.node.id);
       if (!position) return [];
       const data: GraphCardData = {
         statement,
-        selected: statement.id === selectedId,
-        hovered: statement.id === panel.hoveredId,
-        faded: selectedId !== null && statement.id !== selectedId && !connected.has(statement.id),
-        root: statement.id === slice.root,
+        selected: statement.node.id === selectedId,
+        hovered: statement.node.id === panel.hoveredId,
+        faded:
+          selectedId !== null &&
+          statement.node.id !== selectedId &&
+          !connected.has(statement.node.id),
+        root: statement.node.id === slice.root,
         onExpand: (id) => panel.expand(id)
       };
       return [
         {
-          id: statement.id,
+          id: statement.node.id,
           type: 'card',
           position,
           width: cardWidth,
@@ -135,7 +138,7 @@
 
   function nodeColor(node: Node): string {
     const statement = (node.data as GraphCardData).statement;
-    if (statement.id === selectedId) return '#3b82f6';
+    if (statement.node.id === selectedId) return '#3b82f6';
     return statement.kind === 'STUB' ? '#d1d5db' : '#94a3b8';
   }
 </script>
@@ -156,7 +159,7 @@
       attributionPosition="top-left"
       onnodeclick={({ node }) => {
         panel.select(node.id);
-        const statement = layout?.slice.nodes.find((n) => n.id === node.id);
+        const statement = layout?.slice.nodes.find((n) => n.node.id === node.id);
         if (statement) onSelectNode?.(statement);
       }}
       onnodepointerenter={({ node }) => (panel.hoveredId = node.id)}

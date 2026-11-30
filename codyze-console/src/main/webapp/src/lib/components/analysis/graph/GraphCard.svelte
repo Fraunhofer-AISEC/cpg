@@ -1,9 +1,9 @@
 <script lang="ts" module>
-  import type { GraphNode } from '$lib/graph';
+  import type { GraphNodeJSON } from '$lib/types';
 
   /** What a card of the graph needs to know besides its statement. */
   export interface GraphCardData extends Record<string, unknown> {
-    statement: GraphNode;
+    statement: GraphNodeJSON;
     /** The statement is selected */
     selected: boolean;
     /** The statement is hovered, in the graph or in the code */
@@ -53,7 +53,7 @@ by double click is a shortcut, the button at the border does the same -->
     ? 'ring-2 ring-blue-300'
     : ''} {card.faded && !card.selected ? 'opacity-60' : ''}"
   title="{statement.node.type} · {locationOf(statement)}"
-  ondblclick={() => statement.more > 0 && card.onExpand(statement.id)}
+  ondblclick={() => statement.more > 0 && card.onExpand(statement.node.id)}
 >
   <Handle type="target" position={Position.Top} class="statement-handle" />
   <div
@@ -71,7 +71,7 @@ by double click is a shortcut, the button at the border does the same -->
     {:else}
       <span
         class="font-medium tabular-nums group-[.graph-far]/flow:text-4xl group-[.graph-far]/flow:font-semibold group-[.graph-far]/flow:text-gray-700"
-        >L{statement.startLine}</span
+        >L{statement.node.startLine}</span
       >
       {#if branch}
         <span
@@ -91,7 +91,7 @@ by double click is a shortcut, the button at the border does the same -->
     {/each}
   </div>
   <div class="mt-1 truncate font-mono text-[10.5px] text-gray-900 group-[.graph-far]/flow:hidden">
-    {statement.code}
+    {statement.node.code}
   </div>
   {#if statement.more > 0}
     <!-- Statements beyond the border of the slice -->
@@ -103,7 +103,7 @@ by double click is a shortcut, the button at the border does the same -->
         : 'statements'} around this one"
       onclick={(e) => {
         e.stopPropagation();
-        card.onExpand(statement.id);
+        card.onExpand(statement.node.id);
       }}
       ondblclick={(e) => e.stopPropagation()}
     >

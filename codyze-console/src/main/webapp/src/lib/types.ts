@@ -473,3 +473,55 @@ export function getNodeLocation(
 
   return baseUrl;
 }
+
+/** In which direction the program dependence graph is followed from a node (`SliceDirection`). */
+export type SliceDirection = 'BACKWARD' | 'FORWARD';
+
+/** The kind of a dependence (`DependenceType` of the CPG). */
+export type DependenceType = 'DATA' | 'CONTROL';
+
+export type GraphNodeKind = 'STATEMENT' | 'BRANCH' | 'STUB';
+
+/** A statement of a graph of statements, e.g. a slice. Its ID, code and start line are those of `node`. */
+export interface GraphNodeJSON {
+  kind: GraphNodeKind;
+  node: NodeJSON;
+  /** The last line of the statement; for an if or a loop the last line of its header */
+  endLine: number;
+  /** The hops from the root of the slice */
+  depth: number;
+  /** The statements further away that are not part of the slice, to offer expanding it */
+  more: number;
+  concept: boolean;
+  unresolved: boolean;
+  /** A call to code that is not analysed; for a stub: the code is not part of the analysis */
+  external: boolean;
+  warning: boolean;
+}
+
+/** A dependence between two statements, by the IDs of their nodes. */
+export interface GraphEdgeJSON {
+  from: string;
+  to: string;
+  kind: DependenceType;
+  /** The variable of a data dependence, or `true`/`false` for a control dependence */
+  label: string | null;
+}
+
+/** A graph of statements, e.g. a slice. */
+export interface GraphSliceJSON {
+  /** The ID of the node of the statement the slice starts from */
+  root: string;
+  direction: SliceDirection;
+  hops: number;
+  function: NodeJSON | null;
+  nodes: GraphNodeJSON[];
+  edges: GraphEdgeJSON[];
+  truncated: boolean;
+}
+
+/** How many statements around a statement are affected by it or affect it. */
+export interface SliceCountsJSON {
+  backward: number;
+  forward: number;
+}

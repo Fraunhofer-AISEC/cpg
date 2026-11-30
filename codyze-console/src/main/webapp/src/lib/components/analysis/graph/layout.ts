@@ -1,5 +1,5 @@
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import type { GraphEdge, GraphSlice } from '$lib/graph';
+import type { GraphEdgeJSON, GraphSliceJSON } from '$lib/types';
 
 /** The size of the card of a statement, which the layout reserves space for. */
 export const cardWidth = 156;
@@ -23,7 +23,7 @@ export interface SliceLayout {
 }
 
 /** Identifies an edge of a slice. */
-export function edgeKey(e: GraphEdge): string {
+export function edgeKey(e: GraphEdgeJSON): string {
   return `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
 }
 
@@ -37,7 +37,7 @@ export function labelSize(label: string): { width: number; height: number } {
  * on it: the causes of a backward slice end up above its root. Edges are routed orthogonally
  * around the cards, with their labels on them. ELK is only loaded when the first slice is shown.
  */
-export async function layoutSlice(slice: GraphSlice): Promise<SliceLayout> {
+export async function layoutSlice(slice: GraphSliceJSON): Promise<SliceLayout> {
   const { default: ELK } = await import('elkjs/lib/elk.bundled.js');
   const elk = new ELK();
   const keyed = slice.edges.map((e, i) => ({ edge: e, id: `e${i}` }));
@@ -56,7 +56,7 @@ export async function layoutSlice(slice: GraphSlice): Promise<SliceLayout> {
       'elk.edgeLabels.inline': 'true',
       'elk.padding': '[top=24,left=24,bottom=24,right=24]'
     },
-    children: slice.nodes.map((n) => ({ id: n.id, width: cardWidth, height: cardHeight })),
+    children: slice.nodes.map((n) => ({ id: n.node.id, width: cardWidth, height: cardHeight })),
     edges: keyed.map(({ edge, id }) => ({
       id,
       sources: [edge.from],

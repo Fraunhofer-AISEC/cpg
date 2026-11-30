@@ -39,88 +39,11 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Loop
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
-import kotlinx.serialization.Serializable
 
 /*
- * The graph of statements the console shows next to the code for slices (see Slicing.kt): the JSON
- * models and how nodes are aggregated to statements.
+ * How the nodes of the graph are aggregated to statements, for the graphs of statements of slices
+ * (see Slicing.kt and [GraphSliceJSON]).
  */
-
-enum class GraphNodeKind {
-    /** A plain statement. */
-    STATEMENT,
-    /** A statement that branches, i.e. an if, a loop, a switch or a catch clause. */
-    BRANCH,
-    /** Code outside of the function of the slice, in another file or not analysed at all. */
-    STUB,
-}
-
-enum class GraphEdgeKind {
-    DATA,
-    CONTROL,
-}
-
-/**
- * A statement of a graph of statements, e.g. a slice. The nodes of the graph (references, literals,
- * calls, ...) are aggregated to the statement that contains them.
- *
- * @property id The ID of the statement node, which is also used by the edges.
- * @property depth The number of hops from the root of the slice.
- * @property more The number of statements further away that are not part of the slice because of
- *   the hop limit, so that the UI can offer to expand it.
- * @property concept Whether a concept or operation is attached to the statement.
- * @property unresolved Whether the statement has a call whose target is unknown.
- * @property external Whether the statement has a call to code that is not analysed. For a stub: the
- *   code is not part of the analysis at all.
- * @property warning Whether the analysis could not handle the code of the statement.
- */
-@Serializable
-data class GraphNodeJSON(
-    val id: String,
-    val kind: GraphNodeKind,
-    val node: NodeJSON,
-    val startLine: Int,
-    val endLine: Int,
-    val code: String,
-    val depth: Int,
-    val more: Int,
-    val concept: Boolean,
-    val unresolved: Boolean,
-    val external: Boolean,
-    val warning: Boolean,
-)
-
-/**
- * A dependence between two statements, from the statement that is depended on to the one that
- * depends on it.
- *
- * @property label For data dependences the name of the variable, for control dependences `true` or
- *   `false` for the branch of the condition.
- */
-@Serializable
-data class GraphEdgeJSON(
-    val from: String,
-    val to: String,
-    val kind: GraphEdgeKind,
-    val label: String?,
-)
-
-/**
- * A graph of statements, e.g. a slice: the statements that affect a statement or are affected by it
- * in the same function.
- */
-@Serializable
-data class GraphSliceJSON(
-    val root: String,
-    val direction: SliceDirection,
-    val hops: Int,
-    /** The function the slice is limited to */
-    val function: NodeJSON?,
-    val nodes: List<GraphNodeJSON>,
-    val edges: List<GraphEdgeJSON>,
-    /** Whether statements are missing because the slice reached the upper bound of nodes */
-    val truncated: Boolean,
-)
 
 /** Whether this node is the body of the control flow statement [parent], e.g. its then branch. */
 private fun Node.isBodyOf(parent: Node): Boolean =
@@ -164,17 +87,10 @@ private val Node.isDeclaredInStatement: Boolean
             astParent.let { it is Expression && it !is Block }
 
 /** The nodes of a statement, without the statements in its body or in nested blocks. */
-internal fun Node.statementMembers(): List<Node> {
-    val members = mutableListOf<Node>()
-    fun visit(node: Node) {
-        members += node
-        (node as? AstNode)?.astChildren?.forEach { child ->
-            if (child !is Block && !child.isBodyOf(node)) visit(child)
-        }
-    }
-    visit(this)
-    return members
-}
+internal fun Node.statementMembers(): List<Node> =
+    (this as? AstNode)?.allChildren<Node>(
+        stopAtNode = { it !== this && (it is Block || it.astParent?.let(it::isBodyOf) == true) }
+    ) ?: listOf(this)
 
 internal val Node.isBranching: Boolean
     get() = this is IfElse || this is Loop || this is Switch || this is CatchClause
@@ -184,20 +100,14 @@ internal fun Node.toGraphNode(kind: GraphNodeKind, depth: Int, more: Int): Graph
     val members = if (kind == GraphNodeKind.STUB) listOf(this) else statementMembers()
     val calls = members.filterIsInstance<Call>()
     val statuses = calls.filter { it !is OperatorCall }.map { it.status }
-    val startLine = location?.region?.startLine ?: -1
+    val node = toRefJSON()
     val endLine =
-        if (isBranching) {
-            ((this as? BranchingNode)?.branchedBy?.location?.region?.endLine ?: startLine)
-        } else {
-            location?.region?.endLine ?: startLine
-        }
+        if (isBranching) (this as? BranchingNode)?.branchedBy?.location?.region?.endLine
+        else location?.region?.endLine
     return GraphNodeJSON(
-        id = id.toString(),
         kind = kind,
-        node = toRefJSON(),
-        startLine = startLine,
-        endLine = maxOf(endLine, startLine),
-        code = toRefJSON().code,
+        node = node,
+        endLine = maxOf(endLine ?: node.startLine, node.startLine),
         depth = depth,
         more = more,
         concept = members.any { m -> m.overlays.any { it is Concept || it is Operation } },

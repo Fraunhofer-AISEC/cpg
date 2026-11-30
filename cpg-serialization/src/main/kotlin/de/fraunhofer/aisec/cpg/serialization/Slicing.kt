@@ -36,21 +36,9 @@ import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
 import java.util.IdentityHashMap
 import kotlin.uuid.Uuid
-import kotlinx.serialization.Serializable
 
 /** Upper bound for the nodes of a slice, so that hub statements do not blow up the response. */
 private const val MAX_SLICE_NODES = 80
-
-/** In which direction the program dependence graph is followed from a node. */
-enum class SliceDirection {
-    /** To what the node depends on, i.e. what affects it. */
-    BACKWARD,
-    /** To what depends on the node, i.e. what it affects. */
-    FORWARD,
-}
-
-/** How many statements around a statement are affected by it or affect it, without itself. */
-@Serializable data class SliceCountsJSON(val backward: Int, val forward: Int)
 
 private val Node.sliceFunction: Function?
     get() = this as? Function ?: firstParentOrNull<Function>()
@@ -63,7 +51,7 @@ private val Node.sliceFunction: Function?
 private class StatementDependence(
     val from: Node,
     val to: Node,
-    val kind: GraphEdgeKind,
+    val kind: DependenceType,
     val label: String?,
 ) {
     val key = listOf(from.id, to.id, kind, label)
@@ -120,12 +108,7 @@ private class SliceCollector(val root: Node, val direction: SliceDirection, val 
         val edges =
             if (direction == SliceDirection.BACKWARD) node.prevPDGEdges else node.nextPDGEdges
         for (edge in edges) {
-            val kind =
-                when ((edge as? ProgramDependence)?.dependence) {
-                    DependenceType.DATA -> GraphEdgeKind.DATA
-                    DependenceType.CONTROL -> GraphEdgeKind.CONTROL
-                    null -> continue
-                }
+            val kind = (edge as? ProgramDependence)?.dependence ?: continue
             val label =
                 when (edge) {
                     is ControlDependence -> edge.branches.singleOrNull()?.toString()
@@ -166,7 +149,7 @@ private class SliceCollector(val root: Node, val direction: SliceDirection, val 
         StatementDependence(
             input.enclosingStatement(),
             call.enclosingStatement(),
-            GraphEdgeKind.DATA,
+            DependenceType.DATA,
             valueName(input),
         )
 
@@ -265,14 +248,14 @@ fun slice(root: Node, direction: SliceDirection, hops: Int): GraphSliceJSON {
             )
         } + collector.stubs.values.map { it.toGraphNode(GraphNodeKind.STUB, hops + 1, 0) }
     return GraphSliceJSON(
-        root = collector.rootStatement.id.toString(),
+        root = collector.rootStatement.id,
         direction = direction,
         hops = hops,
         function = collector.function?.toRefJSON(),
         nodes = nodes,
         edges =
             collector.dependences.values.map {
-                GraphEdgeJSON(it.from.id.toString(), it.to.id.toString(), it.kind, it.label)
+                GraphEdgeJSON(it.from.id, it.to.id, it.kind, it.label)
             },
         truncated = collector.truncated,
     )

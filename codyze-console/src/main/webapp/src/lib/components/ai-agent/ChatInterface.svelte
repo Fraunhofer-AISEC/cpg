@@ -31,7 +31,7 @@
   import CommandPalette, { type PaletteCommand } from './CommandPalette.svelte';
   import { clearNodeDetailsCache, getNodeDetails } from '$lib/nodeDetails';
   import { GraphPanel } from '$lib/stores/graphPanel.svelte';
-  import { clearGraphCache, getSliceCounts, type SliceCounts, type GraphNode } from '$lib/graph';
+  import { clearGraphCache, getSliceCounts } from '$lib/graph';
   import GraphPanelView from '$lib/components/analysis/graph/GraphPanel.svelte';
   import CodeContextMenu, {
     type ContextMenuItem
@@ -47,7 +47,9 @@
     Model,
     NodeDetailsJSON,
     OverlayJSON,
-    CodeSelection
+    CodeSelection,
+    GraphNodeJSON,
+    SliceCountsJSON
   } from '$lib/types';
 
   let selectedNode = $state<NodeJSON | null>(null);
@@ -618,7 +620,7 @@
   });
 
   // How many statements are in the slices of the inspected node, to preview them in the commands
-  let sliceCounts = $state.raw<SliceCounts | null>(null);
+  let sliceCounts = $state.raw<SliceCountsJSON | null>(null);
   $effect(() => {
     const id = focus.details?.node.id;
     void focus.revision;
@@ -646,9 +648,9 @@
 
   // The statement of the slice a node belongs to: the statement itself, or the innermost one that
   // contains the start of the node
-  function sliceNodeFor(node: NodeJSON): GraphNode | null {
+  function sliceNodeFor(node: NodeJSON): GraphNodeJSON | null {
     const nodes = graph.slice?.nodes ?? [];
-    const exact = nodes.find((n) => n.id === node.id);
+    const exact = nodes.find((n) => n.node.id === node.id);
     if (exact || node.startLine < 1) return exact ?? null;
     return (
       nodes
@@ -656,10 +658,10 @@
           (n) =>
             n.kind !== 'STUB' &&
             n.node.translationUnitId === node.translationUnitId &&
-            n.startLine <= node.startLine &&
+            n.node.startLine <= node.startLine &&
             node.startLine <= n.endLine
         )
-        .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0] ?? null
+        .sort((a, b) => a.endLine - a.node.startLine - (b.endLine - b.node.startLine))[0] ?? null
     );
   }
 
@@ -671,7 +673,7 @@
       if (!graph.open || !details) return;
       const hit = sliceNodeFor(details.node);
       if (hit) {
-        if (graph.selectedId !== hit.id) graph.select(hit.id);
+        if (graph.selectedId !== hit.node.id) graph.select(hit.node.id);
         return;
       }
       // Functions and nodes outside of functions have no slice of their own
@@ -682,10 +684,10 @@
   });
 
   // Clicking a statement in the graph inspects it, which shows it in the code
-  function selectGraphNode(node: GraphNode) {
+  function selectGraphNode(node: GraphNodeJSON) {
     if (node.kind === 'STUB') return;
     if (contextTab !== 'inspector' || contextCollapsed) markInspectorUnseen();
-    focus.inspect(() => getNodeDetails(node.id), true);
+    focus.inspect(() => getNodeDetails(node.node.id), true);
   }
 
   // The statements of the slice in the open file, shown as tinted lines in the code
@@ -696,13 +698,13 @@
     return {
       ranges: slice.nodes
         .filter(
-          (n) => n.kind !== 'STUB' && n.node.translationUnitId === unit.id && n.startLine >= 1
+          (n) => n.kind !== 'STUB' && n.node.translationUnitId === unit.id && n.node.startLine >= 1
         )
         .map((n) => ({
-          id: n.id,
-          first: n.startLine,
+          id: n.node.id,
+          first: n.node.startLine,
           last: n.endLine,
-          label: `Dependence graph: ${n.code}`
+          label: `Dependence graph: ${n.node.code}`
         })),
       selectedId: graph.selectedId,
       hoveredId: graph.hoveredId,
@@ -715,7 +717,7 @@
     details: NodeDetailsJSON;
     x: number;
     y: number;
-    counts: SliceCounts | null;
+    counts: SliceCountsJSON | null;
   } | null>(null);
 
   function openCodeMenu(target: { details: NodeDetailsJSON; x: number; y: number }) {

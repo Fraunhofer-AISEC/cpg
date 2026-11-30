@@ -32,9 +32,9 @@ import de.fraunhofer.aisec.cpg.graph.concepts.crypto.encryption.Encrypt
 import de.fraunhofer.aisec.cpg.graph.concepts.crypto.encryption.GetSecret
 import de.fraunhofer.aisec.cpg.graph.concepts.crypto.encryption.Secret
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
-import de.fraunhofer.aisec.cpg.serialization.GraphEdgeKind
 import de.fraunhofer.aisec.cpg.serialization.GraphNodeKind
 import de.fraunhofer.aisec.cpg.serialization.GraphSliceJSON
 import de.fraunhofer.aisec.cpg.serialization.SliceCountsJSON
@@ -107,22 +107,24 @@ class WorkbenchDemoIntegrationTest {
             client
                 .get("/api/nodes/${encrypt.node.id}/pdg?direction=backward&hops=2")
                 .body<GraphSliceJSON>()
-        val root = backward.nodes.first { it.id == backward.root }
-        assertTrue("encrypt" in root.code, "root: ${root.code}")
-        val getKey = backward.nodes.firstOrNull { "get_key" in it.code }
-        assertNotNull(getKey, "nodes: ${backward.nodes.map { it.code }}")
+        val root = backward.nodes.first { it.node.id == backward.root }
+        assertTrue("encrypt" in root.node.code, "root: ${root.node.code}")
+        val getKey = backward.nodes.firstOrNull { "get_key" in it.node.code }
+        assertNotNull(getKey, "nodes: ${backward.nodes.map { it.node.code }}")
         assertTrue(
             backward.edges.any {
-                it.kind == GraphEdgeKind.DATA && it.from == getKey.id && it.label == "key"
+                it.kind == DependenceType.DATA && it.from == getKey.node.id && it.label == "key"
             },
             "edges: ${backward.edges}",
         )
-        val condition = backward.nodes.firstOrNull { "cfg.secure" in it.code }
-        assertNotNull(condition, "nodes: ${backward.nodes.map { it.code }}")
+        val condition = backward.nodes.firstOrNull { "cfg.secure" in it.node.code }
+        assertNotNull(condition, "nodes: ${backward.nodes.map { it.node.code }}")
         assertEquals(GraphNodeKind.BRANCH, condition.kind)
         assertTrue(
             backward.edges.any {
-                it.kind == GraphEdgeKind.CONTROL && it.from == condition.id && it.label == "true"
+                it.kind == DependenceType.CONTROL &&
+                    it.from == condition.node.id &&
+                    it.label == "true"
             },
             "edges: ${backward.edges}",
         )
@@ -130,16 +132,19 @@ class WorkbenchDemoIntegrationTest {
         // The initializer of a variable is part of its declaration, not a statement of its own
         val keyLine = positionOf("char *key = get_key(&cfg)").first
         val atKeyLine =
-            backward.nodes.filter { it.kind != GraphNodeKind.STUB && it.startLine == keyLine }
-        assertEquals(1, atKeyLine.size, "statements at the key: ${atKeyLine.map { it.code }}")
-        assertTrue("char" in atKeyLine.single().code, "statement: ${atKeyLine.single().code}")
+            backward.nodes.filter { it.kind != GraphNodeKind.STUB && it.node.startLine == keyLine }
+        assertEquals(1, atKeyLine.size, "statements at the key: ${atKeyLine.map { it.node.code }}")
+        assertTrue(
+            "char" in atKeyLine.single().node.code,
+            "statement: ${atKeyLine.single().node.code}",
+        )
 
         // What the key affects: the encryption, the plain copy and the log
         val forward =
             client
-                .get("/api/nodes/${getKey.id}/pdg?direction=forward&hops=3")
+                .get("/api/nodes/${getKey.node.id}/pdg?direction=forward&hops=3")
                 .body<GraphSliceJSON>()
-        val affected = forward.nodes.map { it.code }
+        val affected = forward.nodes.map { it.node.code }
         assertTrue(affected.any { "encrypt" in it }, "affected: $affected")
         assertTrue(affected.any { "copy_plain" in it }, "affected: $affected")
         assertTrue(affected.any { "report_key" in it }, "affected: $affected")
