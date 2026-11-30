@@ -165,13 +165,13 @@
     <!-- The backdrop closes the palette when clicked next to it -->
     <button
       type="button"
-      class="absolute inset-0 cursor-default bg-gray-900/10"
+      class="absolute inset-0 cursor-default bg-ink/10"
       aria-label="Close"
       tabindex="-1"
       onclick={close}
     ></button>
     <div
-      class="relative flex h-fit max-h-[60vh] w-[36rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl"
+      class="relative flex h-fit max-h-[60vh] w-[36rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-md border border-line bg-surface shadow-xl"
       role="dialog"
       tabindex="-1"
       aria-label={isCommands ? 'Command palette' : 'Open file'}
@@ -179,7 +179,7 @@
       <input
         bind:this={input}
         bind:value={query}
-        class="w-full border-0 border-b border-gray-200 px-3 py-2 text-sm focus:ring-0"
+        class="w-full border-0 border-b border-line px-3 py-2 text-sm focus:ring-0"
         placeholder={isCommands ? 'Run a command' : 'Open a file by name (type > for commands)'}
         onkeydown={handleKeydown}
         aria-label={isCommands ? 'Command' : 'File name'}
@@ -198,21 +198,21 @@
             role="option"
             aria-selected={i === active}
             aria-disabled={!!result.disabledReason}
-            class="flex cursor-pointer items-baseline gap-2 px-3 py-1 text-xs {i === active
-              ? 'bg-blue-50'
-              : ''} {result.disabledReason ? 'text-gray-400' : 'text-gray-800'}"
+            class="flex cursor-pointer items-baseline gap-2 px-3 py-1 text-ui {i === active
+              ? 'bg-brand-soft'
+              : ''} {result.disabledReason ? 'text-ink-muted' : 'text-ink'}"
             onmousemove={() => (active = i)}
             onclick={() => choose(result)}
             title={result.disabledReason}
           >
             <span class="shrink-0 {isCommands ? '' : 'font-mono'}">
               {#each result.title as part, j (j)}
-                <span class={part.matched ? 'font-semibold text-blue-700' : ''}>{part.text}</span>
+                <span class={part.matched ? 'font-semibold text-brand' : ''}>{part.text}</span>
               {/each}
             </span>
-            <span class="min-w-0 truncate font-mono text-[11px] text-gray-400">
+            <span class="min-w-0 truncate font-mono text-label text-ink-muted">
               {#each result.detail as part, j (j)}
-                <span class={part.matched ? 'font-semibold text-blue-700' : ''}>{part.text}</span>
+                <span class={part.matched ? 'font-semibold text-brand' : ''}>{part.text}</span>
               {/each}
               {#if result.disabledReason}
                 <span class="font-sans">{result.disabledReason}</span>
@@ -220,13 +220,13 @@
             </span>
             {#if result.shortcut}
               <kbd
-                class="ml-auto shrink-0 rounded border border-gray-200 bg-gray-50 px-1 font-sans text-[10px] text-gray-500"
+                class="ml-auto shrink-0 rounded border border-line bg-canvas px-1 font-sans text-label text-ink-muted"
                 >{result.shortcut}</kbd
               >
             {/if}
           </li>
         {:else}
-          <li class="px-3 py-2 text-xs text-gray-400">
+          <li class="px-3 py-2 text-ui text-ink-muted">
             {isCommands ? 'No matching commands' : 'No matching files'}
           </li>
         {/each}

@@ -233,10 +233,10 @@
 
   const strokeOf = (direction: FlowDirection, key: string) =>
     key === hovered
-      ? 'rgb(15, 23, 42)'
+      ? 'var(--cz-ink)'
       : direction === 'from'
-        ? 'rgb(71, 85, 105)'
-        : 'rgb(148, 163, 184)';
+        ? 'var(--cz-ink-soft)'
+        : 'var(--cz-ink-faint)';
 </script>
 
 <div class="pointer-events-none absolute top-0 left-0 h-full w-full">
@@ -296,14 +296,14 @@
   <!-- Highlights of the endpoints of the hovered arc, connected to the lane -->
   {#each connectors as c (c.ref.id)}
     <div
-      class="absolute z-[19] border-b border-dashed border-slate-400"
+      class="absolute z-[19] border-b border-dashed border-line-strong"
       style:top="{c.top}rem"
       style:height="{lineHeight - 0.15}rem"
       style:left="{laneRight}rem"
       style:width="{Math.max(c.x - laneRight, 0)}rem"
     ></div>
     <div
-      class="absolute z-[19] rounded-sm bg-slate-400/20 ring-1 ring-slate-400"
+      class="absolute z-[19] rounded-sm bg-ink-faint/20 ring-1 ring-line-strong"
       style:top="{c.top}rem"
       style:height="{lineHeight}rem"
       style:left="{c.x}rem"
@@ -331,8 +331,8 @@
       >
         <span
           class="h-[5px] w-[5px] rounded-full {end.direction === 'from'
-            ? 'bg-slate-600'
-            : 'bg-slate-400'} {end.key && end.key === hovered ? 'scale-150' : ''}"
+            ? 'bg-ink-soft'
+            : 'bg-ink-faint'} {end.key && end.key === hovered ? 'scale-150' : ''}"
         ></span>
       </button>
     {/if}
@@ -342,7 +342,7 @@
   {#each hints as hint (hint.edge)}
     <button
       type="button"
-      class="pointer-events-auto absolute z-[28] rounded border border-slate-300 bg-white/95 px-1 font-sans text-[10px] leading-4 whitespace-nowrap text-slate-600 shadow-sm hover:bg-slate-100 hover:text-slate-900"
+      class="pointer-events-auto absolute z-[28] rounded border border-line-strong bg-surface/95 px-1 font-sans text-[10px] leading-4 whitespace-nowrap text-ink-soft shadow-sm hover:bg-sunken hover:text-ink"
       style:left="{laneLeft}rem"
       style:top={hint.edge === 'top' ? `${viewTop + 0.15}rem` : `${viewBottom - 1.2}rem`}
       title={hint.title}
@@ -351,7 +351,7 @@
         onScrollTo(hint.line);
       }}
     >
-      {hint.label}{#if hint.more > 0}<span class="text-slate-400"> +{hint.more}</span>{/if}
+      {hint.label}{#if hint.more > 0}<span class="text-ink-muted"> +{hint.more}</span>{/if}
     </button>
   {/each}
 
@@ -367,8 +367,8 @@
         <button
           type="button"
           class="pointer-events-auto rounded-full border px-1.5 leading-4 {isExternal(ref)
-            ? 'border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100'
-            : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-100 hover:text-gray-900'}"
+            ? 'border-dashed border-line-strong bg-sunken text-ink-muted hover:bg-muted'
+            : 'border-line-strong bg-surface text-ink-soft hover:bg-sunken hover:text-ink'}"
           title="{describe(ref, direction)}. Click to {isExternal(ref) ? 'inspect it' : 'open it'}."
           onclick={(e) => {
             e.stopPropagation();
@@ -380,7 +380,7 @@
       {/each}
       {#if remote.length > maxChips}
         <span
-          class="pointer-events-auto text-gray-400"
+          class="pointer-events-auto text-ink-muted"
           title={remote
             .slice(maxChips)
             .map(({ ref, direction }) => describe(ref, direction))

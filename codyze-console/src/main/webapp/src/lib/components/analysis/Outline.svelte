@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { FunctionCallStatsJSON, NodeJSON } from '$lib/types';
+  import { PanelHeader } from '$lib/components/ide';
   import { overlaysInFunction, type FileOverview } from '$lib/overview';
 
   /**
@@ -21,9 +22,9 @@
   type SortKey = 'position' | 'name' | Column;
 
   const columns: { id: Column; label: string; title: string; bar: string }[] = [
-    { id: 'callers', label: '←', title: 'Callers', bar: 'bg-gray-400' },
-    { id: 'external', label: '↗', title: 'Calls to external code', bar: 'bg-orange-500' },
-    { id: 'concepts', label: '◆', title: 'Concepts and operations', bar: 'bg-purple-500' }
+    { id: 'callers', label: '←', title: 'Callers', bar: 'bg-ink-faint' },
+    { id: 'external', label: '↗', title: 'Calls to external code', bar: 'bg-ink-muted' },
+    { id: 'concepts', label: '◆', title: 'Concepts and operations', bar: 'bg-concept' }
   ];
 
   interface Row {
@@ -95,26 +96,25 @@
   }
 </script>
 
-<div class="flex h-full min-h-0 flex-col bg-white">
-  <div class="shrink-0 border-b border-gray-200 px-2 py-2">
-    <p class="text-[11px] font-semibold tracking-wider text-gray-500 uppercase">Outline</p>
+<div class="flex h-full min-h-0 flex-col bg-canvas">
+  <PanelHeader title="Outline">
     {#if fileName}
-      <p class="truncate font-mono text-[11px] text-gray-400" title={fileName}>{fileName}</p>
+      <span class="truncate font-mono text-label text-ink-muted" title={fileName}>{fileName}</span>
     {/if}
-  </div>
+  </PanelHeader>
 
   {#if !annotations}
-    <p class="px-3 py-2 text-xs text-gray-400">Loading…</p>
+    <p class="px-3 py-2 text-ui text-ink-muted">Loading…</p>
   {:else if rows.length === 0}
-    <p class="px-3 py-2 text-xs text-gray-400">No functions in this file</p>
+    <p class="px-3 py-2 text-ui text-ink-muted">No functions in this file</p>
   {:else}
     <!-- Column headers, which sort the list -->
     <div
-      class="flex shrink-0 items-center gap-1 border-b border-gray-100 py-1 pr-2 pl-2 text-[10px] text-gray-500"
+      class="flex shrink-0 items-center gap-1 border-b border-line-soft py-1 pr-2 pl-2 text-label text-ink-muted"
     >
       <button
         type="button"
-        class="min-w-0 flex-1 truncate text-left hover:text-gray-900"
+        class="min-w-0 flex-1 truncate text-left hover:text-ink"
         onclick={() => sortBy(sortKey === 'position' ? 'name' : 'position')}
         title={sortKey === 'position'
           ? 'Sorted by position in the file; click to sort by name'
@@ -125,8 +125,8 @@
       {#each columns as column (column.id)}
         <button
           type="button"
-          class="w-8 shrink-0 text-right hover:text-gray-900 {sortKey === column.id
-            ? 'font-semibold text-gray-900'
+          class="w-8 shrink-0 text-right hover:text-ink {sortKey === column.id
+            ? 'font-semibold text-ink'
             : ''}"
           onclick={() => sortBy(column.id)}
           title="Sort by: {column.title}"
@@ -142,17 +142,16 @@
         <li>
           <button
             type="button"
-            class="relative flex w-full items-center gap-1 py-1 pr-2 pl-2 text-left text-xs {selected
-              ? 'bg-gray-200/70 text-gray-900'
-              : 'text-gray-700 hover:bg-gray-100'}"
+            class="relative flex w-full items-center gap-1 py-1 pr-2 pl-2 text-left text-ui {selected
+              ? 'bg-muted/70 text-ink'
+              : 'text-ink-soft hover:bg-sunken'}"
             onclick={() => onSelect(row.fn.function)}
             title="{row.fn.function.name} (line {row.fn.function.startLine})"
           >
             {#if selected}
-              <span class="absolute top-0 bottom-0 left-0 w-0.5 bg-blue-500"></span>
+              <span class="absolute top-0 bottom-0 left-0 w-0.5 bg-brand"></span>
             {/if}
-            <span class="min-w-0 flex-1 truncate font-mono text-[11px]">{row.fn.function.name}</span
-            >
+            <span class="min-w-0 flex-1 truncate font-mono text-label">{row.fn.function.name}</span>
             {#each columns as column (column.id)}
               {@const value = row.values[column.id]}
               <span
@@ -160,10 +159,10 @@
                 title="{column.title}: {value}"
               >
                 <span
-                  class="text-[10px] tabular-nums {value > 0 ? 'text-gray-600' : 'text-gray-300'}"
+                  class="text-label tabular-nums {value > 0 ? 'text-ink-soft' : 'text-ink-faint'}"
                   >{value}</span
                 >
-                <span class="h-1 w-full rounded-sm bg-gray-100">
+                <span class="h-1 w-full rounded-sm bg-sunken">
                   {#if value > 0}
                     <span
                       class="block h-full rounded-sm {column.bar}"

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Icon } from '$lib/components/ide';
   import type { NodeJSON, RelatedNodeJSON } from '$lib/types';
   import { getNodeDetails } from '$lib/nodeDetails';
   import NodeRefItem from './NodeRefItem.svelte';
@@ -40,7 +41,7 @@
 </script>
 
 {#if refs.length === 0}
-  <p class="py-1 pl-6 text-[11px] text-gray-400 italic">
+  <p class="py-1 pl-6 text-label text-ink-muted italic">
     {direction === 'from' ? 'No incoming dataflow' : 'No outgoing dataflow'}
   </p>
 {:else}
@@ -53,25 +54,29 @@
           {#snippet leading()}
             {#if isCycle}
               <span
-                class="mt-1 w-5 shrink-0 text-center text-xs text-gray-400"
+                class="mt-1 w-5 shrink-0 text-center text-ui text-ink-muted"
                 title="Already on this path (cycle)">↻</span
               >
             {:else}
               <button
                 type="button"
-                class="mt-1 w-5 shrink-0 rounded text-xs text-gray-500 hover:bg-gray-200"
+                class="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-muted hover:bg-muted"
                 onclick={() => toggle(ref)}
                 aria-label={children ? 'Collapse' : 'Expand'}
               >
-                {children ? '▾' : '▸'}
+                <Icon
+                  name="chevron-down"
+                  size={12}
+                  class="transition-transform {children ? '' : '-rotate-90'}"
+                />
               </button>
             {/if}
           {/snippet}
         </NodeRefItem>
         {#if children === 'loading'}
-          <p class="py-1 pl-8 text-[11px] text-gray-400">Loading…</p>
+          <p class="py-1 pl-8 text-label text-ink-muted">Loading…</p>
         {:else if children}
-          <div class="ml-2.5 border-l border-gray-200 pl-1">
+          <div class="ml-2.5 border-l border-line pl-1">
             <DataflowTree
               refs={children}
               {direction}

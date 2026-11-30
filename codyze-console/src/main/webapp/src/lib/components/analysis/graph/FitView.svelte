@@ -24,10 +24,10 @@
 
   // The margin of the graph
   const margin = 24;
-  // The smallest zoom at which the code of the cards can be read. A narrow view, e.g. a side panel
-  // on a laptop, accepts a somewhat smaller one, but not much: a wide graph in a tall panel would
-  // else leave the lower part of the view empty.
-  const readable = $derived(Math.min(0.75, Math.max(0.65, width / 800)));
+  // The smallest zoom at which the code of the cards can be read comfortably. A narrow view, e.g. a
+  // side panel on a laptop, accepts a somewhat smaller one, but not much: a wide graph in a tall
+  // panel would else leave the lower part of the view empty.
+  const readable = $derived(Math.min(1, Math.max(0.85, width / 600)));
 
   $effect(() => {
     void trigger;

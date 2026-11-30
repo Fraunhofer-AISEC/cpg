@@ -2,7 +2,7 @@
   import { Marked } from 'marked';
   import type { Token, Tokens, TokenizerAndRendererExtension } from 'marked';
   import type { NodeJSON } from '$lib/types';
-  import { citationName, citationPattern } from '$lib/agentEvidence';
+  import { citationName, citationPattern, malformedCitationPattern } from '$lib/agentEvidence';
 
   interface Props {
     content: string;
@@ -12,11 +12,9 @@
     onCite?: (nodeId: string) => void;
     /** Called when the mouse enters a citation, with its chip, and with `null` when it leaves it */
     onCiteHover?: (nodeId: string | null, chip: HTMLElement | null) => void;
-    /** Headings at the size of the text, for a narrow column like the agent's answers */
-    compact?: boolean;
   }
 
-  let { content, citations, onCite, onCiteHover, compact = false }: Props = $props();
+  let { content, citations, onCite, onCiteHover }: Props = $props();
 
   const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -76,6 +74,29 @@
     }
   };
 
+  // A citation whose ID is no node ID, e.g. one the model miscopied. It cannot be followed, so it
+  // is a chip that says so instead of the raw marker in the text
+  const malformedStart = new RegExp(`^${malformedCitationPattern.source}`, 'i');
+  const malformedCitation: TokenizerAndRendererExtension = {
+    name: 'malformedCitation',
+    level: 'inline',
+    start: (src) => src.indexOf('[[node:'),
+    tokenizer(src) {
+      if (citationStart.test(src)) return undefined;
+      const match = malformedStart.exec(src);
+      return match ? { type: 'malformedCitation', raw: match[0], id: match[1] } : undefined;
+    },
+    renderer(token) {
+      return (
+        `<span class="node-cite node-cite-malformed" title="${escapeHtml(
+          `The answer cites a node with an invalid ID: ${token.id as string}`
+        )}">` +
+        codeIcon +
+        `<span class="node-cite-name">invalid citation</span></span>`
+      );
+    }
+  };
+
   // Moves the code span right before a citation, e.g. `report_key(key);` [[node:<id>]], into the
   // citation, which decides whether it labels the chip
   function codeIntoCitations(tokens: Token[]): Token[] {
@@ -125,7 +146,7 @@
   const marked = new Marked({
     gfm: true, // GitHub Flavored Markdown
     breaks: true, // Convert \n to <br>
-    extensions: [nodeCitation],
+    extensions: [nodeCitation, malformedCitation],
     walkTokens(token) {
       if ('tokens' in token && Array.isArray(token.tokens)) {
         token.tokens = codeIntoCitations(token.tokens);
@@ -148,7 +169,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_mouse_events_have_key_events -->
 <div
-  class="prose prose-sm prose-gray max-w-none min-w-0 {compact ? 'compact' : ''}"
+  class="markdown prose prose-sm max-w-none min-w-0"
   onclick={handleClick}
   onmouseover={handleMouseOver}
   onmouseleave={handleMouseLeave}
@@ -159,119 +180,104 @@
 
 <style>
   /* Long words (identifiers, paths, JSON) wrap instead of widening the column */
-  :global(.prose) {
-    color: rgb(17, 24, 39);
+  .markdown {
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    color: var(--cz-ink-soft);
     overflow-wrap: anywhere;
   }
 
-  :global(.prose p) {
+  .markdown :global(p) {
     margin-bottom: 0.75rem;
     line-height: 1.6;
   }
 
-  :global(.prose h1) {
-    font-size: 1.5rem;
-    font-weight: 700;
-    margin-top: 1.5rem;
-    margin-bottom: 0.75rem;
+  /* The answer has the size of the text of the workspace, and headings structure it by their
+  weight, not their size */
+
+  /* What stands out of the answer is darker, but not heavier than the text of the workspace */
+  .markdown :global(:is(h1, h2, h3, h4, strong)) {
+    color: var(--cz-ink);
   }
 
-  :global(.prose h2) {
-    font-size: 1.25rem;
+  .markdown :global(strong) {
     font-weight: 600;
-    margin-top: 1.25rem;
-    margin-bottom: 0.5rem;
   }
 
-  :global(.prose h3) {
-    font-size: 1.125rem;
-    font-weight: 600;
-    margin-top: 1rem;
-    margin-bottom: 0.5rem;
-  }
-
-  /* In a narrow column, headings structure the answer without shouting */
-  :global(.prose.compact h1, .prose.compact h2) {
-    font-size: 0.9375rem;
+  .markdown :global(:is(h1, h2, h3, h4)) {
+    font-size: 1em;
     font-weight: 600;
     line-height: 1.4;
-    margin-top: 1rem;
-    margin-bottom: 0.375rem;
-  }
-
-  :global(.prose.compact h3, .prose.compact h4) {
-    font-size: 0.875rem;
-    font-weight: 600;
-    margin-top: 0.75rem;
+    margin-top: 0.875rem;
     margin-bottom: 0.25rem;
   }
 
-  :global(.prose.compact > :first-child) {
+  .markdown > :global(:first-child) {
     margin-top: 0;
   }
 
-  :global(.prose ul, .prose ol) {
+  .markdown :global(:is(ul, ol)) {
     margin-top: 0.5rem;
     margin-bottom: 0.75rem;
     padding-left: 1.5rem;
   }
 
-  :global(.prose li) {
+  .markdown :global(li) {
     margin-bottom: 0.25rem;
   }
 
-  /* Code in the text is in the color of the text: red would read as an error */
-  :global(.prose code) {
-    background-color: rgb(243, 244, 246);
-    padding: 0.125rem 0.375rem;
-    border-radius: 0.25rem;
-    font-size: 0.875em;
-    font-weight: 400;
+  /* Code in the text is only set apart by its font, so that a text with much code stays calm and
+  the citations, the chips, stand out as what can be clicked */
+  .markdown :global(code) {
+    font-size: 0.9em;
+    font-weight: 500;
     font-family: 'Noto Sans Mono', monospace;
-    color: rgb(31, 41, 55);
+    color: var(--cz-ink);
   }
 
   /* The typography plugin wraps code in backticks, which the background already sets apart */
-  :global(.prose code::before, .prose code::after) {
+  .markdown :global(code)::before,
+  .markdown :global(code)::after {
     content: none;
   }
 
-  :global(.prose pre) {
-    background-color: rgb(31, 41, 55);
-    color: rgb(229, 231, 235);
-    padding: 1rem;
-    border-radius: 0.5rem;
+  .markdown :global(pre) {
+    background-color: var(--cz-surface);
+    border: 1px solid var(--cz-line);
+    color: var(--cz-ink);
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.25rem;
     overflow-x: auto;
     margin-top: 0.75rem;
     margin-bottom: 0.75rem;
   }
 
-  :global(.prose pre code) {
+  .markdown :global(pre code) {
     background-color: transparent;
     padding: 0;
     color: inherit;
-    font-size: 0.875rem;
+    font-size: 1em;
   }
 
-  :global(.prose blockquote) {
-    border-left: 4px solid rgb(209, 213, 219);
-    padding-left: 1rem;
+  .markdown :global(blockquote) {
+    border-left: 2px solid var(--cz-line-strong);
+    padding-left: 0.75rem;
     margin: 0.75rem 0;
-    color: rgb(75, 85, 99);
+    color: var(--cz-ink-soft);
     font-style: italic;
   }
 
-  :global(.prose a) {
-    color: rgb(37, 99, 235);
+  .markdown :global(a) {
+    color: var(--cz-brand);
     text-decoration: underline;
   }
 
-  :global(.prose a:hover) {
-    color: rgb(29, 78, 216);
+  .markdown :global(a:hover) {
+    color: var(--cz-brand-strong);
   }
 
   /* A wide table scrolls by itself, not the column it is in */
-  :global(.prose table) {
+  .markdown :global(table) {
     display: block;
     max-width: 100%;
     overflow-x: auto;
@@ -280,33 +286,33 @@
     overflow-wrap: normal;
   }
 
-  :global(.prose th, .prose td) {
-    border: 1px solid rgb(209, 213, 219);
+  .markdown :global(:is(th, td)) {
+    border: 1px solid var(--cz-line);
     padding: 0.5rem;
     text-align: left;
   }
 
-  :global(.prose th) {
-    background-color: rgb(243, 244, 246);
+  .markdown :global(th) {
+    background-color: var(--cz-sunken);
     font-weight: 600;
   }
 
-  :global(.prose hr) {
+  .markdown :global(hr) {
     border: none;
-    border-top: 1px solid rgb(209, 213, 219);
+    border-top: 1px solid var(--cz-line);
     margin: 1.5rem 0;
   }
 
-  :global(.prose strong) {
+  .markdown :global(strong) {
     font-weight: 600;
   }
 
-  :global(.prose em) {
+  .markdown :global(em) {
     font-style: italic;
   }
 
-  /* A cited node, see renderCitations. It has the color of the agent's evidence */
-  :global(.prose .node-cite) {
+  /* A cited node, see renderCitations. Like the marks of the agent's evidence it is drawn in ink */
+  .markdown :global(.node-cite) {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
@@ -315,8 +321,9 @@
     padding: 0 0.5rem 0 0.375rem;
     height: 1.25rem;
     border-radius: 9999px;
-    background-color: rgb(240, 253, 250);
-    color: rgb(19, 78, 74);
+    background-color: var(--cz-sunken);
+    box-shadow: inset 0 0 0 1px var(--cz-line);
+    color: var(--cz-ink);
     font-size: 0.6875rem;
     line-height: 1;
     white-space: nowrap;
@@ -325,19 +332,29 @@
     transition: background-color 120ms;
   }
 
-  :global(.prose .node-cite:hover) {
-    background-color: rgb(204, 251, 241);
+  /* A citation that cannot be followed: dashed and muted, like the claims in the evidence row */
+  .markdown :global(.node-cite-malformed) {
+    cursor: default;
+    background-color: transparent;
+    box-shadow: none;
+    outline: 1px dashed var(--cz-line-strong);
+    outline-offset: -1px;
+    color: var(--cz-ink-muted);
   }
 
-  :global(.prose .node-cite-icon) {
+  .markdown :global(.node-cite:not(.node-cite-malformed):hover) {
+    background-color: var(--cz-muted);
+  }
+
+  .markdown :global(.node-cite-icon) {
     width: 0.75rem;
     height: 0.75rem;
     flex-shrink: 0;
-    color: rgb(13, 148, 136);
+    color: var(--cz-ink-soft);
   }
 
   /* The name needs the full height of its line, or the descenders of letters like g and y are cut */
-  :global(.prose .node-cite-name) {
+  .markdown :global(.node-cite-name) {
     max-width: 16rem;
     line-height: 1.25rem;
     overflow: hidden;
@@ -346,8 +363,8 @@
     font-weight: 500;
   }
 
-  :global(.prose .node-cite-where) {
+  .markdown :global(.node-cite-where) {
     flex-shrink: 0;
-    color: rgba(15, 118, 110, 0.65);
+    color: var(--cz-ink-muted);
   }
 </style>

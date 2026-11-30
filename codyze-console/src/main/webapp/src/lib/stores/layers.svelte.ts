@@ -23,23 +23,23 @@ export const layerInfos: LayerInfo[] = [
     icon: '◆',
     label: 'Concepts',
     description: 'Concepts and operations, as icons in the gutter',
-    iconClass: 'text-purple-600',
+    iconClass: 'text-concept',
     category: true
   },
   {
     id: 'external',
     icon: '↗',
     label: 'External',
-    description: 'Calls to code that is not part of the analysis, underlined in orange',
-    iconClass: 'text-orange-600',
+    description: 'Calls to code that is not part of the analysis, underlined with dashes',
+    iconClass: 'text-ink-muted',
     category: true
   },
   {
     id: 'findings',
     icon: '▲',
     label: 'Findings',
-    description: 'Places that violate a requirement of the project, as yellow lines',
-    iconClass: 'text-amber-600',
+    description: 'Places that violate a requirement of the project, as red lines',
+    iconClass: 'text-bad',
     category: true
   },
   {
@@ -48,7 +48,7 @@ export const layerInfos: LayerInfo[] = [
     label: 'Dataflow',
     description:
       'The direct dataflows of the selection, as arcs next to the line numbers: arrows point to where the value goes',
-    iconClass: 'text-slate-500',
+    iconClass: 'text-ink-muted',
     category: false
   },
   {
@@ -57,7 +57,7 @@ export const layerInfos: LayerInfo[] = [
     label: 'Agent',
     description:
       'The steps of the active question to the agent in the bar above the code; its evidence is shown from its answer',
-    iconClass: 'text-slate-800',
+    iconClass: 'text-ink',
     category: false
   }
 ];
@@ -68,7 +68,7 @@ function load(): Record<Layer, boolean> {
   const visible: Record<Layer, boolean> = {
     concepts: true,
     external: true,
-    // Off until it is asked for: the yellow lines draw the eye away from what the user looks at
+    // Off until it is asked for: the red lines draw the eye away from what the user looks at
     findings: false,
     dataflow: true,
     agent: true

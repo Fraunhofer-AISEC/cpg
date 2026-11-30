@@ -39,7 +39,6 @@
   import rust from 'svelte-highlight/languages/rust';
   import ruby from 'svelte-highlight/languages/ruby';
   import plaintext from 'svelte-highlight/languages/plaintext';
-  import 'svelte-highlight/styles/github.css';
 
   type Language =
     | typeof python
@@ -154,10 +153,12 @@
     /** Incremented to open the input for the selection (or else the inspected node) */
     askRequest?: number;
     /**
-     * Places in this file that violate a requirement, shown as yellow lines with the findings layer.
+     * Places in this file that violate a requirement, shown as red lines with the findings layer.
      * Without it, the viewer has no findings layer
      */
     findings?: { startLine: number; endLine: number; label: string }[];
+    /** Floats in the top right corner over the code, e.g. a navigator through steps */
+    codeOverlay?: Snippet;
   }
 
   let {
@@ -191,7 +192,8 @@
     layerActions,
     askDisabledReason = null,
     askRequest = 0,
-    findings
+    findings,
+    codeOverlay
   }: Props = $props();
 
   // The focus and the placement of the inspector never change for a viewer
@@ -861,18 +863,19 @@
   <!-- Code display -->
   <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <!-- Header: where the file is, and at the right what the analysis found in it -->
-    <div class="shrink-0 border-b border-gray-200 bg-white">
+    <div class="shrink-0 border-b border-line bg-surface">
       <div
-        class="flex min-h-[1.875rem] items-center justify-between gap-3 border-b border-gray-100 px-3 py-0.5"
+        class="flex min-h-[1.875rem] items-center justify-between gap-3 border-b border-line-soft px-3 py-0.5"
       >
         <div class="flex min-w-0 items-center gap-3">
           {#if headerStart}
             {@render headerStart()}
           {:else}
-            <div class="shrink-0 font-mono text-xs text-gray-500">{translationUnit.name}</div>
+            <div class="shrink-0 font-mono text-xs text-ink-muted">{translationUnit.name}</div>
           {/if}
           {#if fileSummary}
-            <span class="shrink-0 text-[11px] text-gray-400">{fileSummary.functions} functions</span
+            <span class="shrink-0 text-[11px] text-ink-muted"
+              >{fileSummary.functions} functions</span
             >
           {/if}
         </div>
@@ -890,7 +893,7 @@
             {#if onClose}
               <button
                 onclick={onClose}
-                class="flex h-8 w-8 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-700"
+                class="flex h-8 w-8 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-muted hover:text-ink-soft"
                 type="button"
                 aria-label="Close panel"
               >
@@ -944,7 +947,8 @@
                 plainLines={highlightInput.plain}
                 start={visibleLines.start}
                 end={visibleLines.end}
-                highlightedLines={[...allHighlightLines, ...findingLines]}
+                highlightedLines={allHighlightLines}
+                {findingLines}
                 {maxColumns}
                 {lineHeight}
                 {charWidth}
@@ -1034,7 +1038,7 @@
           are only shown by their tinted lines (see CodeLines), so they do not cover the code -->
           {#if selectionBox?.singleLine}
             <div
-              class="pointer-events-none absolute z-20 rounded bg-blue-600/[0.13]"
+              class="pointer-events-none absolute z-20 rounded bg-brand/[0.13]"
               style:top="{selectionBox.top}rem"
               style:left="{selectionBox.left}rem"
               style:width="{selectionBox.width}rem"
@@ -1085,6 +1089,10 @@
           <HoverCard details={hover.details} />
         </div>
       {/if}
+
+      {#if codeOverlay}
+        <div class="absolute top-2 right-4 z-30">{@render codeOverlay()}</div>
+      {/if}
     </div>
   </div>
 
@@ -1106,7 +1114,7 @@
             {#if conceptTarget && conceptGroups?.length}
               <button
                 type="button"
-                class="rounded border border-gray-300 px-2 py-0.5 text-[11px] text-gray-700 hover:bg-gray-50"
+                class="rounded border border-line-strong px-2 py-0.5 text-[11px] text-ink-soft hover:bg-canvas"
                 onclick={() => (showConceptDialog = true)}
               >
                 Add concept…
@@ -1133,7 +1141,7 @@
   {#if hasPanel}
     <CollapsiblePanel title="Nodes" side="right" bind:collapsed={nodePanelCollapsed}>
       <div class="flex h-full flex-col overflow-hidden">
-        <div class="shrink-0 bg-white">
+        <div class="shrink-0 bg-surface">
           <TabNavigation {tabs} {activeTab} onTabChange={(id) => (activeTab = id)} />
         </div>
         {@render panelContent()}
@@ -1155,13 +1163,13 @@ layer shows is its tooltip -->
       {@const summary = layerSummary(layer.id)}
       {@const on = layers.visible[layer.id]}
       {#if i > 0 && !layer.category && shownLayers[i - 1].category}
-        <span class="mx-1 h-3.5 border-l border-gray-200" aria-hidden="true"></span>
+        <span class="mx-1 h-3.5 border-l border-line" aria-hidden="true"></span>
       {/if}
       <button
         type="button"
-        class="flex h-6 items-center gap-1 rounded-md px-1.5 hover:bg-gray-100 {on
-          ? 'text-gray-600'
-          : 'text-gray-400'}"
+        class="flex h-6 items-center gap-1 rounded-md px-1.5 hover:bg-sunken {on
+          ? 'text-ink-soft'
+          : 'text-ink-muted'}"
         aria-pressed={on}
         title="{layer.label}: {summary.title}. Click to {on ? 'hide' : 'show'}."
         onclick={() => layers.toggle(layer.id)}
@@ -1169,7 +1177,7 @@ layer shows is its tooltip -->
         <span class={on ? layer.iconClass : 'opacity-50'} aria-hidden="true">{layer.icon}</span>
         <span class="sr-only">{layer.label}</span>
         {#if layer.category || summary.count > 0}
-          <span class={on ? '' : 'line-through decoration-gray-300'}>{summary.count}</span>
+          <span class={on ? '' : 'line-through decoration-ink-faint'}>{summary.count}</span>
         {/if}
       </button>
     {/each}

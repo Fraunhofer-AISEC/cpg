@@ -312,10 +312,10 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   /**
-   * What an assistant message is: its answer, the result of a tool call, or what the model wrote
-   * before a tool call, e.g. what it is about to do
+   * What an assistant message is: its answer, the result of a tool call, what the model wrote
+   * before a tool call (e.g. what it is about to do), or an error that ended the run
    */
-  contentType?: 'text' | 'tool-result' | 'narration';
+  contentType?: 'text' | 'tool-result' | 'narration' | 'error';
   toolResult?: ToolResult;
   reasoning?: string;
   /** For user messages: the selected code the question refers to, which is sent along with it */
@@ -442,45 +442,45 @@ export interface QueryTreeStatusConfig {
 
 export const queryTreeStatusConfigs: Record<QueryTreeStatus, QueryTreeStatusConfig> = {
   FULFILLED: {
-    bgColor: 'bg-green-50',
-    textColor: 'text-green-700',
-    badgeColor: 'bg-green-100 text-green-800',
-    borderColor: 'border-green-200',
+    bgColor: 'bg-ok-soft',
+    textColor: 'text-ok',
+    badgeColor: 'bg-ok-soft text-ok',
+    borderColor: 'border-ok-line',
     icon: '✓'
   },
   NOT_FULFILLED: {
-    bgColor: 'bg-red-50',
-    textColor: 'text-red-700',
-    badgeColor: 'bg-red-100 text-red-800',
-    borderColor: 'border-red-200',
+    bgColor: 'bg-bad-soft',
+    textColor: 'text-bad',
+    badgeColor: 'bg-bad-soft text-bad-strong',
+    borderColor: 'border-bad-line',
     icon: '✕'
   },
   REJECTED: {
-    bgColor: 'bg-orange-50',
-    textColor: 'text-orange-700',
-    badgeColor: 'bg-orange-100 text-orange-800',
-    borderColor: 'border-orange-200',
+    bgColor: 'bg-sunken',
+    textColor: 'text-ink-muted',
+    badgeColor: 'bg-sunken text-ink-muted',
+    borderColor: 'border-line-strong',
     icon: '⚠'
   },
   UNDECIDED: {
-    bgColor: 'bg-yellow-50',
-    textColor: 'text-yellow-700',
-    badgeColor: 'bg-yellow-100 text-yellow-800',
-    borderColor: 'border-yellow-200',
+    bgColor: 'bg-warn-soft',
+    textColor: 'text-warn',
+    badgeColor: 'bg-warn-soft text-warn',
+    borderColor: 'border-warn-line',
     icon: '?'
   },
   NOT_YET_EVALUATED: {
-    bgColor: 'bg-gray-50',
-    textColor: 'text-gray-700',
-    badgeColor: 'bg-gray-100 text-gray-800',
-    borderColor: 'border-gray-200',
+    bgColor: 'bg-canvas',
+    textColor: 'text-ink-soft',
+    badgeColor: 'bg-sunken text-ink',
+    borderColor: 'border-line',
     icon: '⏳'
   },
   NON_BOOLEAN: {
-    bgColor: 'bg-gray-50',
-    textColor: 'text-gray-700',
-    badgeColor: 'bg-gray-100 text-gray-800',
-    borderColor: 'border-gray-200',
+    bgColor: 'bg-canvas',
+    textColor: 'text-ink-soft',
+    badgeColor: 'bg-sunken text-ink',
+    borderColor: 'border-line',
     icon: '•'
   }
 };

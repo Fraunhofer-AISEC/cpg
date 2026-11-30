@@ -67,21 +67,21 @@
   const passedShown = new SvelteSet<string>();
 </script>
 
-<div class="flex h-full min-h-0 flex-col bg-[#fbfbfc]">
-  <div
-    class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-gray-100 pr-2.5 pl-3"
-  >
-    <span class="text-[11px] font-semibold tracking-wider text-gray-500">FINDINGS</span>
+<div class="flex h-full min-h-0 flex-col bg-canvas">
+  <div class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line pr-2 pl-3">
+    <h2 class="shrink-0 text-label font-semibold tracking-wider text-ink-muted uppercase">
+      Findings
+    </h2>
     {#if requirements.length > 0}
-      <span class="text-[11px] text-gray-500">{violated} of {requirements.length} violated</span>
+      <span class="text-label text-ink-muted">{violated} of {requirements.length} violated</span>
     {/if}
   </div>
 
-  <div class="min-h-0 flex-1 overflow-y-auto py-1 text-[12.5px] text-gray-700">
+  <div class="min-h-0 flex-1 overflow-y-auto py-1 text-ui text-ink-soft">
     {#each categories as category (category.id)}
       {#if categories.length > 1}
         <p
-          class="px-3 pt-2 pb-0.5 text-[10px] font-semibold tracking-wider text-gray-400 uppercase"
+          class="px-3 pt-2 pb-0.5 text-label font-semibold tracking-wider text-ink-muted uppercase"
           title={category.description}
         >
           {category.name}
@@ -96,13 +96,13 @@
         <div class="group/req">
           <button
             type="button"
-            class="flex h-[26px] w-full items-center gap-1.5 pr-2 pl-2 text-left hover:bg-gray-100"
+            class="flex h-[26px] w-full items-center gap-1.5 pr-2 pl-2 text-left hover:bg-sunken"
             aria-expanded={open}
             title="{requirement.id}: {requirement.description}"
             onclick={() => toggle(requirement)}
           >
             <svg
-              class="h-3 w-3 shrink-0 text-gray-400 transition-transform {open ? 'rotate-90' : ''}"
+              class="h-3 w-3 shrink-0 text-ink-muted transition-transform {open ? 'rotate-90' : ''}"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -115,30 +115,28 @@
             >
             <span class="min-w-0 flex-1 truncate">{requirement.name}</span>
             {#if violations.length > 0}
-              <span class="shrink-0 text-[10.5px] text-red-700 tabular-nums"
-                >{violations.length}</span
-              >
+              <span class="shrink-0 text-label text-bad tabular-nums">{violations.length}</span>
             {/if}
           </button>
 
           {#if open}
             <div class="pb-1">
               {#each violations as finding, i (i)}
-                <div class="group/finding flex h-[22px] items-center pr-1.5 pl-7 hover:bg-gray-100">
+                <div class="group/finding flex h-[22px] items-center pr-1.5 pl-7 hover:bg-sunken">
                   <button
                     type="button"
                     class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                     title="Show it in the code"
                     onclick={() => onOpen(finding)}
                   >
-                    <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"></span>
-                    <span class="min-w-0 truncate font-mono text-[11.5px]"
+                    <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-bad"></span>
+                    <span class="min-w-0 truncate font-mono text-ui"
                       >{fileOf(finding)}:{finding.startLine}</span
                     >
                   </button>
                   <button
                     type="button"
-                    class="shrink-0 rounded px-1 text-[11px] text-gray-400 opacity-0 group-hover/finding:opacity-100 hover:bg-gray-200 hover:text-gray-800 focus:opacity-100"
+                    class="shrink-0 rounded px-1 text-label text-ink-muted opacity-0 group-hover/finding:opacity-100 hover:bg-muted hover:text-ink focus:opacity-100"
                     title="Ask the agent why the requirement is violated here"
                     onclick={() => onAsk(requirement, finding)}
                   >
@@ -152,12 +150,12 @@
                   {#each all.filter((f) => !isViolation(f)) as finding, i (i)}
                     <button
                       type="button"
-                      class="flex h-[22px] w-full items-center gap-1.5 pr-2 pl-7 text-left text-gray-500 hover:bg-gray-100"
+                      class="flex h-[22px] w-full items-center gap-1.5 pr-2 pl-7 text-left text-ink-muted hover:bg-sunken"
                       title="{finding.kind}: show it in the code"
                       onclick={() => onOpen(finding)}
                     >
-                      <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-gray-300"></span>
-                      <span class="min-w-0 truncate font-mono text-[11.5px]"
+                      <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-line-strong"></span>
+                      <span class="min-w-0 truncate font-mono text-ui"
                         >{fileOf(finding)}:{finding.startLine}</span
                       >
                     </button>
@@ -165,7 +163,7 @@
                 {:else}
                   <button
                     type="button"
-                    class="flex h-[22px] w-full items-center pl-7 text-left text-[11px] text-gray-400 hover:text-gray-700"
+                    class="flex h-[22px] w-full items-center pl-7 text-left text-label text-ink-muted hover:text-ink-soft"
                     onclick={() => passedShown.add(requirement.id)}
                   >
                     {passed} checked {passed === 1 ? 'place' : 'places'} without violation
@@ -173,19 +171,19 @@
                 {/if}
               {/if}
 
-              <div class="flex items-center gap-2 pt-0.5 pl-7 text-[11px]">
+              <div class="flex items-center gap-2 pt-0.5 pl-7 text-label">
                 <!-- The requirement page is a fixed route -->
                 <!-- eslint-disable svelte/no-navigation-without-resolve -->
                 <a
                   href="/requirements/{encodeURIComponent(requirement.id)}"
-                  class="text-gray-400 hover:text-gray-800"
+                  class="text-ink-muted hover:text-ink"
                   title="Open the requirement with its query tree">Query tree ↗</a
                 >
                 <!-- eslint-enable svelte/no-navigation-without-resolve -->
                 {#if requirement.status !== 'FULFILLED'}
                   <button
                     type="button"
-                    class="text-gray-400 hover:text-gray-800"
+                    class="text-ink-muted hover:text-ink"
                     title="Ask the agent why the requirement is not fulfilled"
                     onclick={() => onAsk(requirement)}
                   >
@@ -198,7 +196,7 @@
         </div>
       {/each}
     {:else}
-      <p class="px-3 py-2 text-xs text-gray-400">The project has no requirements.</p>
+      <p class="px-3 py-2 text-ui text-ink-muted">The project has no requirements.</p>
     {/each}
   </div>
 </div>

@@ -73,8 +73,8 @@
       'round'
         ? 'rounded-full'
         : 'rounded-sm'} px-0.5 font-sans text-[10px] leading-none font-semibold tabular-nums {marker.dashed
-        ? 'border border-dashed border-slate-500 bg-white text-slate-700'
-        : 'bg-slate-700 text-white'} {marker.current ? 'ring-2 ring-blue-500' : ''} {marker.faded
+        ? 'border border-dashed border-ink-muted bg-surface text-ink-soft'
+        : 'bg-brand text-on-brand'} {marker.current ? 'ring-2 ring-brand-line' : ''} {marker.faded
         ? 'opacity-30'
         : ''}"
       style:top="{offsetTop + (entry.line - 0.5) * lineHeight}rem"

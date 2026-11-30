@@ -1,18 +1,40 @@
 <script lang="ts">
+  import { endpoints, getJsonOrNull } from '$lib/api';
   import { untrack } from 'svelte';
-  import { fade, fly, slide } from 'svelte/transition';
-  import { SvelteSet } from 'svelte/reactivity';
-  import MarkdownRenderer from './MarkdownRenderer.svelte';
+  import { fly } from 'svelte/transition';
+  import AgentThread from './AgentThread.svelte';
   import MessageInput from './MessageInput.svelte';
+  import NotConfigured from './NotConfigured.svelte';
+  import {
+    ActivityBar,
+    CitationPreview,
+    CodeNavigation,
+    ContextStrip,
+    EditorTabBar,
+    ResizeHandle,
+    StepNavigator,
+    storedWidth,
+    type StepSequence
+  } from '$lib/components/workspace';
+  import { motion } from '$lib/utils/motion';
+  import {
+    citedRange,
+    describeNode,
+    describeSelection,
+    fileName,
+    nodeLabel,
+    selectionLines,
+    tabLabel
+  } from '$lib/agentThread';
   import SessionBar from './SessionBar.svelte';
-  import ToolStep from './ToolStep.svelte';
-  import { CodeViewer, ConceptChecklist, FileTree } from '$lib/components/analysis';
+  import { CodeViewer, FileTree } from '$lib/components/analysis';
   import Outline from '$lib/components/analysis/Outline.svelte';
   import FindingsView from '$lib/components/analysis/FindingsView.svelte';
-  import StepBar from '$lib/components/analysis/StepBar.svelte';
   import NodeInspector from '$lib/components/analysis/inspector/NodeInspector.svelte';
   import { LoadingSpinner } from '$lib/components/ui';
+  import { Button, Chip, Icon, IconButton, PanelTabs } from '$lib/components/ide';
   import { agentSession } from '$lib/stores/agentSession.svelte';
+  import { settings } from '$lib/stores/settings.svelte';
   import { CodeFocus, type CodeLocation } from '$lib/stores/codeFocus.svelte';
   import { hasModifier, isTyping, modifierLabel } from '$lib/utils/keyboard';
   import { layers, layerInfos } from '$lib/stores/layers.svelte';
@@ -22,20 +44,15 @@
   import { EditorTabs } from '$lib/stores/editorTabs.svelte';
   import { relativePath } from '$lib/utils/paths';
   import {
-    citationLabel,
-    citationName,
-    diagnosticLocation,
     extractCitations,
-    extractToolPaths,
-    extractToolSlice,
+    toolStepResult,
+    type ToolStepResult,
     pathNodeIds,
     resolveNodes
   } from '$lib/agentEvidence';
   import {
     ConversationEvidence,
-    DIAGNOSTICS_PREVIEW,
-    type TimelineBlock,
-    type TimelineEntry
+    type TimelineBlock
   } from '$lib/stores/conversationEvidence.svelte';
   import type { ThreadNode } from '$lib/stores/codeFocus.svelte';
   import CommandPalette, { type PaletteCommand } from './CommandPalette.svelte';
@@ -74,7 +91,6 @@
     ContextUsageJSON,
     CodeSelection
   } from '$lib/types';
-  import { toolCallLabel, toolNodeIds, type ToolCallLabel } from '$lib/toolLabels';
 
   let selectedNode = $state<NodeJSON | null>(null);
   let selectedTranslationUnit = $state<TranslationUnitJSON | null>(null);
@@ -95,11 +111,9 @@
   const scrollPositions = new Map<string, number>();
 
   async function loadUnit(componentName: string, tuId: string) {
-    const unit: TranslationUnitJSON | null = await fetch(
-      `/api/component/${componentName}/translation-unit/${tuId}`
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null);
+    const unit = await getJsonOrNull<TranslationUnitJSON>(
+      endpoints.translationUnit(componentName, tuId)
+    );
     if (unit && tabs.tabs.some((t) => t.id === tuId)) unitCode.set(tuId, unit);
     // Ignore the response if another unit was selected in the meantime
     if (selectedTranslationUnit?.id === tuId) openedUnit = unit;
@@ -132,14 +146,6 @@
       selectedNode = null;
       openedUnit = null;
     }
-  }
-
-  // The name shown in a tab, with the folder if another tab has a file with the same name
-  function tabLabel(unit: TranslationUnitJSON): { name: string; folder?: string } {
-    const duplicate = tabs.tabs.some((t) => t.id !== unit.id && t.name === unit.name);
-    if (!duplicate) return { name: unit.name };
-    const parts = unit.path.split('/');
-    return { name: unit.name, folder: parts[parts.length - 2] };
   }
 
   function findTranslationUnit(node: NodeJSON): TranslationUnitJSON | null {
@@ -212,38 +218,12 @@
     }
   ];
 
-  // How a node is referred to in questions to the agent
-  function describeNode(n: NodeJSON): string {
-    return `the ${n.type} \`${n.code || n.name}\` (node ID ${n.id}, ${n.fileName}:${n.startLine})`;
-  }
-
   function askAboutNode(details: NodeDetailsJSON, question: (where: string) => string) {
     onMessageChange(question(describeNode(details.node)));
   }
 
-  const fileName = (path?: string) => path?.split('/').pop() ?? '';
-
-  // How the context of a question is shown with it, e.g. `log_debug main.c:10`
-  function nodeLabel(n: NodeJSON): string {
-    const where = n.fileName ? ` ${fileName(n.fileName)}:${n.startLine}` : '';
-    return `${n.name || n.code}${where}`;
-  }
-
   // The input next to selected code asks right away. The selection is the context of the question,
   // instead of the inspected node
-  const maxSelectionLength = 2000;
-
-  function selectionLines(s: CodeSelection): string {
-    return s.startLine === s.endLine ? `${s.startLine}` : `${s.startLine}-${s.endLine}`;
-  }
-
-  function describeSelection(s: CodeSelection): string {
-    const lines = selectionLines(s);
-    const text =
-      s.text.length > maxSelectionLength ? `${s.text.slice(0, maxSelectionLength)}…` : s.text;
-    const node = s.node ? `; the innermost node containing it is ${describeNode(s.node)}` : '';
-    return `${s.fileName}:${lines}, selected code \`${text}\`${node}`;
-  }
 
   function askAboutSelection(question: string, selection: CodeSelection) {
     if (isLoading) return;
@@ -310,7 +290,7 @@
     if (ref) selectRef(ref);
   }
 
-  // The steps of the path in the bar above the code
+  // The steps of the path in the navigator over the code
   const pathSteps = $derived(
     focus.path.map((ref) => {
       const code = ref.code.length <= 28 ? ref.code : '';
@@ -320,6 +300,51 @@
       };
     })
   );
+
+  // The sequences of steps the navigator over the code goes through: the places the answer cites
+  // and a dataflow path that was followed
+  const stepSequences = $derived.by((): StepSequence[] => {
+    const sequences: StepSequence[] = [];
+    if (conversation.threadSteps.length > 0) {
+      sequences.push({
+        id: 'thread',
+        label: 'Answer',
+        agent: true,
+        steps: conversation.threadSteps.map((s) => ({ label: s.label, title: s.title })),
+        index: threadStepIndex,
+        onSelect: goToThreadStep,
+        onClose: () => layers.toggle('agent'),
+        closeTitle: 'Hide the places the answer cites'
+      });
+    }
+    if (focus.path.length >= 2) {
+      sequences.push({
+        id: 'path',
+        label: 'Path',
+        steps: pathSteps,
+        index: focus.pathIndex,
+        onSelect: goToStep,
+        onClose: () => focus.clearPath(),
+        closeTitle: 'Close the dataflow path'
+      });
+    }
+    return sequences;
+  });
+
+  // Goes to the next or previous step of the sequence shown in the navigator
+  function stepSequence(delta: number) {
+    if (sequence === 'thread') {
+      const index =
+        threadStepIndex < 0
+          ? delta > 0
+            ? 0
+            : conversation.threadSteps.length - 1
+          : threadStepIndex + delta;
+      if (index >= 0 && index < conversation.threadSteps.length) goToThreadStep(index);
+    } else if (sequence === 'path') {
+      stepPath(delta);
+    }
+  }
 
   function handleKeydown(event: KeyboardEvent) {
     // The palette is also opened from an input, e.g. the question to the agent. It is a shortcut
@@ -343,6 +368,11 @@
       setTimeout(() => {
         if (!event.defaultPrevented) focus.clear();
       });
+      return;
+    }
+    if (event.key === 'F8' && !hasModifier(event) && !event.altKey && sequence) {
+      event.preventDefault();
+      stepSequence(event.shiftKey ? -1 : 1);
       return;
     }
     if (event.altKey && !hasModifier(event) && event.key === 'ArrowLeft') {
@@ -392,8 +422,6 @@
     onModelSelect?: (model: Model) => void;
     onPromptSelect?: (name: string, args: Record<string, string>) => void;
   }
-
-  const SUGGEST_LLM_CONCEPTS_TOOL = 'cpg_suggest_llm_concepts_and_operations';
 
   let {
     messages,
@@ -457,6 +485,12 @@
     const noSelection = details ? undefined : 'No node is selected';
     return [
       {
+        id: 'code-theme',
+        category: 'Settings',
+        label: 'Choose the code theme…',
+        run: () => (settings.open = true)
+      },
+      {
         id: 'open-file',
         category: 'Go',
         label: 'Open file…',
@@ -515,18 +549,20 @@
         run: () => graph.close()
       },
       {
-        id: 'path-next',
-        category: 'Path',
-        label: 'Next step of the dataflow path',
-        disabledReason: focus.pathStep(1) ? undefined : 'There is no next step',
-        run: () => stepPath(1)
+        id: 'step-next',
+        category: sequence === 'path' ? 'Path' : 'Answer',
+        label: 'Next step',
+        shortcut: 'F8',
+        disabledReason: sequence ? undefined : 'No steps are shown',
+        run: () => stepSequence(1)
       },
       {
-        id: 'path-previous',
-        category: 'Path',
-        label: 'Previous step of the dataflow path',
-        disabledReason: focus.pathStep(-1) ? undefined : 'There is no previous step',
-        run: () => stepPath(-1)
+        id: 'step-previous',
+        category: sequence === 'path' ? 'Path' : 'Answer',
+        label: 'Previous step',
+        shortcut: 'Shift+F8',
+        disabledReason: sequence ? undefined : 'No steps are shown',
+        run: () => stepSequence(-1)
       },
       {
         id: 'path-clear',
@@ -631,40 +667,7 @@
   // The dependence graph of a statement, shown next to the code
   const graph = new GraphPanel();
   const graphWidthKey = 'codyze-agent-graph-width';
-  let graphWidth = $state(loadGraphWidth());
-
-  function loadGraphWidth(): number {
-    try {
-      const stored = Number(localStorage.getItem(graphWidthKey));
-      if (stored >= 360) return stored;
-    } catch {
-      // Storage is not available, e.g. during SSR or in a private window
-    }
-    return 540;
-  }
-
-  function startGraphResize(event: PointerEvent) {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = graphWidth;
-    const move = (e: PointerEvent) => {
-      const max = Math.max(400, window.innerWidth * 0.6);
-      graphWidth = Math.round(Math.min(max, Math.max(360, startWidth + startX - e.clientX)));
-    };
-    const stop = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-      document.body.style.removeProperty('cursor');
-      try {
-        localStorage.setItem(graphWidthKey, String(graphWidth));
-      } catch {
-        // Not remembering the width is fine
-      }
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-    document.body.style.cursor = 'col-resize';
-  }
+  let graphWidth = $state(storedWidth(graphWidthKey, 360, 540));
 
   // How many statements are in the slices of the inspected node, to preview them in the commands
   let sliceCounts = $state.raw<SliceCounts | null>(null);
@@ -994,13 +997,6 @@
     }
   }
 
-  // The lines a citation refers to: a function only by its head, anything else by at most a few
-  // lines, so that a citation never tints a whole body
-  function citedRange(ref: NodeJSON): { first: number; last: number } {
-    const last = ref.type === 'Function' ? ref.startLine : Math.max(ref.endLine, ref.startLine);
-    return { first: ref.startLine, last: Math.min(last, ref.startLine + 2) };
-  }
-
   // The lines of the hovered citation in the open file
   const citedLines = $derived(
     citeHover && openedUnit && citeHover.ref.translationUnitId === openedUnit.id
@@ -1018,10 +1014,9 @@
     if (!unitId || !componentName) return Promise.resolve(null);
     let code = previewCode.get(unitId);
     if (!code) {
-      code = fetch(`/api/component/${componentName}/translation-unit/${unitId}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((unit: TranslationUnitJSON | null) => unit?.code?.split('\n') ?? null)
-        .catch(() => null);
+      code = getJsonOrNull<TranslationUnitJSON>(
+        endpoints.translationUnit(componentName, unitId)
+      ).then((unit) => unit?.code?.split('\n') ?? null);
       previewCode.set(unitId, code);
     }
     return code;
@@ -1086,25 +1081,21 @@
 
   // Shows what a tool call found as a path or a graph, if it found paths or a slice. Returns
   // whether it did
-  function showToolGraph(content: unknown): boolean {
-    const toolSlice = extractToolSlice(content);
-    if (toolSlice) {
-      showToolSlice(toolSlice);
+  function showToolGraph(result: ToolStepResult): boolean {
+    if (result.slice) {
+      showToolSlice(result.slice);
       return true;
     }
-    const toolPaths = extractToolPaths(content);
-    if (toolPaths) showToolPaths(toolPaths);
-    return !!toolPaths;
+    if (result.paths) showToolPaths(result.paths);
+    return !!result.paths;
   }
 
   // The steps of a block that found paths or a slice, which make up its evidence graph
   function graphSteps(block: TimelineBlock): EvidenceStep[] {
     return block.entries.flatMap((e): EvidenceStep[] => {
-      const content = e.message.toolResult?.content;
       if (!e.step) return [];
-      const slice = extractToolSlice(content);
+      const { slice, paths } = toolStepResult(e.message.toolResult);
       if (slice) return [{ step: e.step, slice }];
-      const paths = extractToolPaths(content);
       return paths ? [{ step: e.step, paths }] : [];
     });
   }
@@ -1175,123 +1166,6 @@
     untrack(() => (focus.showing = 'thread'));
   });
 
-  // Whether the limits of the evidence of a block are listed below its answer
-  let limitsOpen = $state<Record<number, boolean>>({});
-
-  // Whether the steps of a block are listed. Without a choice of the user, they are one line: the
-  // call the agent runs, or how many steps it took
-  let stepsOpen = $state<Record<number, boolean>>({});
-
-  // A new chat starts without the choices made for the blocks of the last one
-  $effect(() => {
-    if (messages.length > 0) return;
-    stepsOpen = {};
-    limitsOpen = {};
-  });
-
-  // Transitions answer what the user did; they are left out if the user asked for less motion
-  const reducedMotion =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const motion = (ms: number) => (reducedMotion ? 0 : ms);
-
-  // The current time while the agent works, to show for how long
-  let now = $state(Date.now());
-  $effect(() => {
-    if (!isLoading) return;
-    now = Date.now();
-    const timer = setInterval(() => (now = Date.now()), 1000);
-    return () => clearInterval(timer);
-  });
-
-  // How long the agent worked on a block, e.g. "52 s" or "2 min 5 s"
-  function duration(b: number): string {
-    const block = conversation.timeline[b];
-    const start = block?.question?.timestamp;
-    if (!start) return '';
-    const running = b === conversation.timeline.length - 1 && isLoading;
-    const end = running ? now : (block.entries.at(-1)?.message.timestamp.getTime() ?? now);
-    const seconds = Math.max(0, Math.round((end - new Date(start).getTime()) / 1000));
-    return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
-  }
-
-  // The nodes among the arguments of the tool calls, to name them in the labels of the calls
-  let argRefs = $state.raw<Map<string, NodeJSON>>(new Map());
-  const argKey = $derived(
-    [
-      ...new Set([
-        ...toolNodeIds(activity?.args),
-        ...messages.flatMap((m) => toolNodeIds(m.toolResult?.args))
-      ])
-    ]
-      .sort()
-      .join(',')
-  );
-
-  $effect(() => {
-    const key = argKey;
-    if (!key) return;
-    resolveNodes(key.split(',')).then((refs) => {
-      if (key === argKey) argRefs = refs;
-    });
-  });
-
-  // A tool call with its main argument, e.g. `cpg_list_calls_to net_send`
-  function labelOf(toolName: string, args: Record<string, unknown> | undefined): ToolCallLabel {
-    return toolCallLabel(toolName, args, (id) => {
-      const ref = argRefs.get(id);
-      return ref ? citationName(ref) : undefined;
-    });
-  }
-
-  // Whether two labels show the same, so that the row only fades when the call changes
-  function labelKey(label: ToolCallLabel | string): string {
-    return typeof label === 'string'
-      ? label
-      : `${label.tool} ${label.argument ?? ''} ${label.detail ?? ''}`;
-  }
-
-  // The steps of a block in their order: the tool calls of one response of the model are a group,
-  // and what the model wrote before its next calls stands between the groups
-  type Segment =
-    | { kind: 'tools'; key: string; round?: number; entries: TimelineEntry[] }
-    | { kind: 'narration'; key: string; entry: TimelineEntry };
-
-  function segmentsOf(block: TimelineBlock): Segment[] {
-    const segments: Segment[] = [];
-    for (const entry of block.entries) {
-      const message = entry.message;
-      if (message.contentType === 'narration') {
-        segments.push({ kind: 'narration', key: `n${entry.index}`, entry });
-      } else if (message.contentType === 'tool-result') {
-        const last = segments.at(-1);
-        // Calls without a known response, e.g. from an older server, are only parted by text
-        if (last?.kind === 'tools' && last.round === message.toolResult?.round) {
-          last.entries.push(entry);
-        } else {
-          segments.push({
-            kind: 'tools',
-            key: `t${entry.index}`,
-            round: message.toolResult?.round,
-            entries: [entry]
-          });
-        }
-      }
-    }
-    return segments;
-  }
-
-  // What the agent does right now: the call it waits for, or else thinking about its next step.
-  // The thread above already shows the calls it made
-  const liveLabel = $derived.by((): ToolCallLabel | string =>
-    activity ? labelOf(activity.toolName, activity.args) : 'Thinking'
-  );
-
-  // What the steps of a finished block were, e.g. "15 steps in 48 s, 6 used in the answer"
-  function stepsSummary(b: number, count: number, used: number): string {
-    const steps = `${count} ${count === 1 ? 'step' : 'steps'} in ${duration(b)}`;
-    return used > 0 ? `${steps}, ${used} used in the answer` : steps;
-  }
-
   // Steps through the places the answer of a block cites, in the code and the bar above it
   function stepThrough(b: number) {
     conversation.chosenBlock = b;
@@ -1335,15 +1209,12 @@
     focus.thread = nodes;
   });
 
-  // The concept suggestions are attached to the last tool result that suggested a concept
-  const suggestionAnchorIndex = $derived(
-    suggestions.length > 0
-      ? messages.findLastIndex((m) => m.toolResult?.toolName === SUGGEST_LLM_CONCEPTS_TOOL)
-      : -1
-  );
-
   // The context column next to the code, with the inspector and the agent
   type ContextTab = 'inspector' | 'agent';
+  const contextTabs: { id: ContextTab; label: string }[] = [
+    { id: 'inspector', label: 'Inspector' },
+    { id: 'agent', label: 'Agent' }
+  ];
   let contextTab = $state<ContextTab>('agent');
   let contextCollapsed = $state(false);
 
@@ -1488,40 +1359,7 @@
 
   // The width of the context column in px, resizable and remembered
   const contextWidthKey = 'codyze-agent-context-width';
-  let contextWidth = $state(loadContextWidth());
-
-  function loadContextWidth(): number {
-    try {
-      const stored = Number(localStorage.getItem(contextWidthKey));
-      if (stored >= 280) return stored;
-    } catch {
-      // Storage is not available, e.g. during SSR or in a private window
-    }
-    return 360;
-  }
-
-  function startResize(event: PointerEvent) {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = contextWidth;
-    const move = (e: PointerEvent) => {
-      const max = Math.max(320, window.innerWidth * 0.6);
-      contextWidth = Math.round(Math.min(max, Math.max(280, startWidth + startX - e.clientX)));
-    };
-    const stop = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-      document.body.style.removeProperty('cursor');
-      try {
-        localStorage.setItem(contextWidthKey, String(contextWidth));
-      } catch {
-        // Not remembering the width is fine
-      }
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-    document.body.style.cursor = 'col-resize';
-  }
+  let contextWidth = $state(storedWidth(contextWidthKey, 280, 360));
 
   // Why the agent cannot be asked right now
   const askDisabledReason = $derived(
@@ -1552,19 +1390,10 @@
     selectedComponentName = analysisResult.components[0]?.name ?? null;
   });
 
-  // Questions to start with, as long as the chat is empty
-  const starterQuestions = [
-    'What does this project do, and where are its entry points?',
-    'Which functions handle external input (network, files, arguments)?',
-    'Where is cryptography used, and how?',
-    'Which memory operations could be dangerous (memcpy, strcpy, …)?'
-  ];
-
   function ask(question: string) {
     onMessageChange(question);
     send();
   }
-  let displayContent = $derived(streamingContent.trim().length > 0 ? streamingContent : '');
   // The nodes referenced by the suggestions, by ID. They can be nested anywhere in a translation
   // unit, so they are not necessarily part of astNodes
   let suggestionNodes = $state.raw<Map<string, NodeJSON>>(new Map());
@@ -1625,53 +1454,13 @@
       }
     }
   });
-
-  // The messages are only rendered while the agent panel is open
-  let messagesContainer = $state<HTMLDivElement>();
-  let shouldAutoScroll = $state(true);
-
-  function isNearBottom(): boolean {
-    if (!messagesContainer) return true;
-    const threshold = 150;
-    const position = messagesContainer.scrollTop + messagesContainer.clientHeight;
-    return messagesContainer.scrollHeight - position < threshold;
-  }
-
-  function handleScroll() {
-    shouldAutoScroll = isNearBottom();
-  }
-
-  function scrollToBottom() {
-    if (messagesContainer) {
-      messagesContainer.scrollTop = messagesContainer.scrollHeight;
-    }
-  }
-
-  $effect(() => {
-    void messages.length;
-    void streamingContent;
-    if (shouldAutoScroll) {
-      requestAnimationFrame(() => scrollToBottom());
-    }
-  });
-
-  const expandedReasoning = new SvelteSet<string>();
-
-  function toggleReasoning(id: string) {
-    if (expandedReasoning.has(id)) {
-      expandedReasoning.delete(id);
-    } else {
-      expandedReasoning.add(id);
-    }
-  }
 </script>
 
 <!-- Questions about the inspected node, which put the question into the agent's input -->
 {#snippet nodeActions(details: NodeDetailsJSON)}
   {#each nodeQuestions as q (q.label)}
-    <button
-      type="button"
-      class="rounded border border-blue-200 bg-white px-2 py-0.5 text-[11px] text-blue-700 hover:bg-blue-50 disabled:border-gray-200 disabled:text-gray-400"
+    <Button
+      variant="outline"
       disabled={isLoading || !selectedModel}
       title="Put this question into the agent's input"
       onclick={() => {
@@ -1680,362 +1469,16 @@
       }}
     >
       {q.label}
-    </button>
+    </Button>
   {/each}
 {/snippet}
 
-<!-- What the agent does: a tool call with its main argument, or else e.g. "Writing". Its parts only
-set their font, so that the light running over the row covers them -->
-{#snippet labelText(label: ToolCallLabel | string)}
-  {#if typeof label === 'string'}{label}{:else}<span class="font-mono">{label.tool}</span
-    >{#if label.argument}&nbsp;<span class="font-mono">{label.argument}</span
-      >{/if}{#if label.detail}&nbsp;· {label.detail}{/if}{/if}
-{/snippet}
-
-<!-- The line of a group of tool calls: what the agent does right now, with a light running over it,
-or which tools it ran. [toggle] lists the calls; without it, the line is no button -->
-{#snippet groupLine(
-  line: { label: ToolCallLabel | string; right?: string },
-  open: boolean,
-  toggle: (() => void) | null
-)}
-  {@const live = !!line.right}
-  {#snippet content()}
-    <svg
-      class="h-3 w-3 shrink-0 transition-transform {open ? 'rotate-90' : ''} {toggle
-        ? ''
-        : 'invisible'}"
-      fill="none"
-      viewBox="0 0 24 24"
-      stroke="currentColor"
-      stroke-width="2"
-      aria-hidden="true"
-    >
-      <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-    </svg>
-    {#if live}
-      <span class="relative min-w-0 flex-1 truncate">
-        {#key labelKey(line.label)}
-          <span class="activity block truncate" in:fade={{ duration: motion(150) }}
-            >{@render labelText(line.label)}</span
-          >
-        {/key}
-      </span>
-      <span class="shrink-0 text-gray-400 tabular-nums">{line.right}</span>
-    {:else}
-      <span class="min-w-0 flex-1 truncate">{@render labelText(line.label)}</span>
-    {/if}
-  {/snippet}
-  {#if toggle}
-    <button
-      type="button"
-      class="-mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1.5 rounded px-1 py-1 text-left text-xs text-gray-500 hover:bg-gray-50 hover:text-gray-800"
-      aria-expanded={open}
-      onclick={toggle}
-    >
-      {@render content()}
-    </button>
-  {:else}
-    <div class="-mx-1 flex min-w-0 items-center gap-1.5 px-1 py-1 text-xs text-gray-500">
-      {@render content()}
-    </div>
-  {/if}
-{/snippet}
-
-<!-- What the model wrote before a tool call, with code between backticks in a mono font -->
-{#snippet narrationText(text: string)}
-  {#each text.split('`') as part, i (i)}{#if i % 2 === 1}<span class="font-mono">{part}</span
-      >{:else}{part}{/if}{/each}
-{/snippet}
-
-<!-- The end of an answer: how many places it cites, to step through them or see them in a graph, and
-where its evidence reaches the limits of the analysis -->
-{#snippet evidenceRow(b: number)}
-  {@const places = conversation.citedPlaces(b)}
-  <!-- What the analysis could not resolve and what no tool returned are warnings; code outside of
-  the analysis is a note -->
-  {@const issues = conversation.blockDiagnostics[b] ?? []}
-  {@const notes = issues.filter((i) => i.severity === 'INFO').length}
-  {@const warnings = issues.length - notes + (conversation.blockEvidence[b]?.claimed.length ?? 0)}
-  {@const hasGraph = graphSteps(conversation.timeline[b]).length > 0}
-  <div class="mt-1 border-t border-gray-100 pt-1.5 pb-0.5">
-    <div class="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs">
-      {#if places.length > 0}
-        <span class="mr-1 text-gray-600"
-          ><span class="text-teal-600" aria-hidden="true">✦</span>
-          {places.length}
-          {places.length === 1 ? 'place' : 'places'} cited</span
-        >
-        <button
-          type="button"
-          class="rounded px-1.5 py-0.5 text-blue-700 hover:bg-blue-50"
-          title="Go through the places the answer cites in the code, one after the other"
-          onclick={() => stepThrough(b)}
-        >
-          Step through
-        </button>
-        {#if hasGraph}
-          <button
-            type="button"
-            class="rounded px-1.5 py-0.5 text-blue-700 hover:bg-blue-50"
-            title="Show the paths and slices of all steps as one graph, with the dependences the answer relies on"
-            onclick={() => {
-              conversation.chosenBlock = b;
-              focus.showing = 'thread';
-              showEvidence(b);
-            }}
-          >
-            Graph
-          </button>
-        {/if}
-      {:else}
-        <span
-          class="text-gray-500"
-          title="The answer cites no places in the code, so it is not backed by evidence from the analysis"
-          >No places cited</span
-        >
-      {/if}
-      {#if warnings + notes > 0}
-        <button
-          type="button"
-          class="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 {warnings
-            ? 'hover:bg-amber-50'
-            : 'hover:bg-gray-100'}"
-          aria-expanded={!!limitsOpen[b]}
-          title="Where the evidence reaches the limits of the analysis"
-          onclick={() => (limitsOpen = { ...limitsOpen, [b]: !limitsOpen[b] })}
-        >
-          {#if warnings}
-            <span class="text-amber-700"
-              ><span aria-hidden="true">⚠</span>
-              {warnings}
-              {warnings === 1 ? 'warning' : 'warnings'}</span
-            >
-          {/if}
-          {#if warnings && notes}<span class="text-gray-300" aria-hidden="true">·</span>{/if}
-          {#if notes}
-            <span class="text-gray-500"
-              ><span class="text-orange-600" aria-hidden="true">↗</span>
-              {notes}
-              {notes === 1 ? 'external call' : 'external calls'}</span
-            >
-          {/if}
-          <svg
-            class="h-3 w-3 text-gray-400 transition-transform {limitsOpen[b] ? 'rotate-180' : ''}"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
-          </svg>
-        </button>
-      {/if}
-    </div>
-    {#if limitsOpen[b]}
-      <div transition:slide={{ duration: motion(150) }}>{@render diagnosticNotes(b)}</div>
-    {/if}
-  </div>
-{/snippet}
-
-<!-- Where the analysis is uncertain for the evidence of a block, in the color of uncertainty -->
-{#snippet diagnosticNotes(b: number)}
-  <!-- The warnings first, then the calls to external code -->
-  {@const diagnostics = (conversation.blockDiagnostics[b] ?? []).toSorted(
-    (x, y) => Number(x.severity === 'INFO') - Number(y.severity === 'INFO')
-  )}
-  {@const claimed = conversation.stepNodes(conversation.blockEvidence[b]?.claimed ?? [])}
-  {@const shown = conversation.diagnosticsExpanded[b]
-    ? diagnostics
-    : diagnostics.slice(0, DIAGNOSTICS_PREVIEW)}
-  {#if diagnostics.length > 0 || claimed.length > 0}
-    <!-- Where the evidence reaches the limits of the analysis: code outside of it is a note, what the
-    analysis could not resolve or the model claims without a tool is a warning -->
-    <ul class="space-y-0.5 pt-1 text-[11px] leading-snug">
-      {#each shown as diagnostic (diagnostic.kind + diagnostic.location.id)}
-        {@const subject = conversation.diagnosticSubject(diagnostic, b)}
-        {@const info = diagnostic.severity === 'INFO'}
-        <li>
-          <button
-            type="button"
-            class="flex w-full min-w-0 items-start gap-1 rounded px-1 text-left disabled:hover:bg-transparent {info
-              ? 'text-gray-600 hover:bg-gray-50'
-              : 'text-amber-700 hover:bg-amber-50'}"
-            disabled={diagnostic.location.startLine < 1}
-            title={diagnostic.location.code || diagnostic.location.name}
-            onclick={() => {
-              conversation.chosenBlock = b;
-              revealFromAgent(diagnostic.location.id);
-            }}
-          >
-            <span class={info ? 'text-orange-600' : ''} aria-hidden="true">{info ? '↗' : '⚠'}</span>
-            <span class="min-w-0 flex-1"
-              >{subject.text}
-              {subject.plural ? 'rely' : 'relies'} on {diagnostic.reason}
-              <span class="font-mono whitespace-nowrap opacity-80"
-                >· {diagnosticLocation(diagnostic.location)}</span
-              ></span
-            >
-          </button>
-        </li>
-      {/each}
-      {#if diagnostics.length > DIAGNOSTICS_PREVIEW}
-        <li>
-          <button
-            type="button"
-            class="rounded px-1 text-gray-500 hover:bg-gray-100 hover:text-gray-800"
-            onclick={() =>
-              (conversation.diagnosticsExpanded = {
-                ...conversation.diagnosticsExpanded,
-                [b]: !conversation.diagnosticsExpanded[b]
-              })}
-          >
-            {conversation.diagnosticsExpanded[b]
-              ? 'Show less'
-              : `+ ${diagnostics.length - DIAGNOSTICS_PREVIEW} more`}
-          </button>
-        </li>
-      {/if}
-      {#if claimed.length > 0}
-        <!-- Cited nodes no tool returned are claims of the model, not results of the analysis -->
-        <li class="flex flex-wrap items-center gap-1 px-1 text-amber-700">
-          <span aria-hidden="true">⚠</span>
-          <span
-            >The answer cites {claimed.length === 1 ? 'a node' : `${claimed.length} nodes`} no tool returned:</span
-          >
-          {#each claimed as ref (ref.id)}
-            <button
-              type="button"
-              class="rounded border border-dashed border-gray-300 px-1 font-mono text-[10px] text-gray-700 hover:border-gray-500 hover:bg-gray-50"
-              onclick={() => {
-                conversation.chosenBlock = b;
-                revealFromAgent(ref.id);
-              }}
-            >
-              {citationLabel(ref)}
-            </button>
-          {/each}
-        </li>
-      {/if}
-    </ul>
-  {/if}
-{/snippet}
-
-<!-- What the model reasoned before a step or its answer, an entry of the thread of its own. It is
-folded, so that it does not read like what the model wrote in between; opened, it shows all -->
-{#snippet reasoning(message: ChatMessage)}
-  {#if message.reasoning}
-    {@const expanded = expandedReasoning.has(message.id)}
-    <button
-      type="button"
-      class="flex min-w-0 items-center gap-1 py-0.5 text-[11px] text-gray-400 hover:text-gray-600"
-      aria-expanded={expanded}
-      onclick={() => toggleReasoning(message.id)}
-    >
-      <svg
-        class="h-2.5 w-2.5 shrink-0 transition-transform {expanded ? 'rotate-90' : ''}"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        stroke-width="2.5"
-        aria-hidden="true"
-      >
-        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-      </svg>
-      Thought
-    </button>
-    {#if expanded}
-      <p
-        class="mb-1 ml-[0.3125rem] border-l border-gray-200 pl-2 text-[11px] leading-relaxed whitespace-pre-wrap text-gray-500 italic"
-        transition:slide={{ duration: motion(150) }}
-      >
-        {message.reasoning.trim()}
-      </p>
-    {/if}
-  {/if}
-{/snippet}
-
 {#snippet workingDot()}
-  <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-teal-500" title="The agent is working"
-  ></span>
+  <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-brand" title="The agent is working"></span>
 {/snippet}
 
 {#snippet unseenDot()}
-  <span class="h-1.5 w-1.5 rounded-full bg-blue-500" title="A new node was inspected"></span>
-{/snippet}
-
-<!-- Back and forward through the visited locations, like in an editor -->
-{#snippet historyButtons()}
-  {@const back = focus.history[focus.historyIndex - 1]}
-  {@const forward = focus.history[focus.historyIndex + 1]}
-  <div class="flex shrink-0 items-center">
-    <button
-      type="button"
-      class="rounded px-1 text-sm leading-5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:text-gray-300 disabled:hover:bg-transparent"
-      disabled={!focus.canGoBack}
-      onclick={goBack}
-      aria-label="Go back"
-      title={back ? `Go back to ${back.label} (Alt+←)` : 'Go back (Alt+←)'}
-    >
-      ◀
-    </button>
-    <button
-      type="button"
-      class="rounded px-1 text-sm leading-5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:text-gray-300 disabled:hover:bg-transparent"
-      disabled={!focus.canGoForward}
-      onclick={goForward}
-      aria-label="Go forward"
-      title={forward ? `Go forward to ${forward.label} (Alt+→)` : 'Go forward (Alt+→)'}
-    >
-      ▶
-    </button>
-  </div>
-{/snippet}
-
-<!-- Where the open file is: component › folders › file › function, each part clickable -->
-{#snippet breadcrumb()}
-  <nav
-    class="flex min-w-0 items-center gap-0.5 overflow-hidden text-xs whitespace-nowrap text-gray-500"
-    aria-label="Breadcrumb"
-  >
-    {#if selectedComponent}
-      <button
-        type="button"
-        class="shrink-0 rounded px-1 hover:bg-gray-100 hover:text-gray-900"
-        onclick={() => openedUnit && revealInTree(openedUnit.id)}
-        title="Component {selectedComponent.name}: show the file in the file tree"
-      >
-        {selectedComponent.name}
-      </button>
-    {/if}
-    {#each breadcrumbPath as segment, i (i)}
-      {@const isFile = i === breadcrumbPath.length - 1}
-      <span class="shrink-0 text-gray-300">›</span>
-      <button
-        type="button"
-        class="min-w-0 truncate rounded px-1 font-mono hover:bg-gray-100 hover:text-gray-900 {isFile
-          ? 'shrink-0 text-gray-800'
-          : ''}"
-        onclick={() => openedUnit && revealInTree(openedUnit.id)}
-        title="Show {breadcrumbPath.slice(0, i + 1).join('/')} in the file tree"
-      >
-        {segment}
-      </button>
-    {/each}
-    {#if breadcrumbFunction}
-      {@const fn = breadcrumbFunction}
-      <span class="shrink-0 text-gray-300">›</span>
-      <button
-        type="button"
-        class="min-w-0 truncate rounded px-1 font-mono text-gray-800 hover:bg-gray-100 hover:text-gray-900"
-        onclick={() => selectRef(fn)}
-        title="Go to the start of {fn.name} (line {fn.startLine})"
-      >
-        {fn.name}()
-      </button>
-    {/if}
-  </nav>
+  <span class="h-1.5 w-1.5 rounded-full bg-brand" title="A new node was inspected"></span>
 {/snippet}
 
 <svelte:window onkeydown={handleKeydown} />
@@ -2048,37 +1491,17 @@ folded, so that it does not read like what the model wrote in between; opened, i
   onOpenFile={(unit) => handleFileSelect(unit)}
 />
 
-<div class="relative flex h-full min-h-0 bg-white">
-  <!-- Activity bar: switches the view of the sidebar -->
-  <div class="flex w-11 shrink-0 flex-col items-center border-r border-gray-200 bg-gray-100">
-    {#each sidebarViews as view (view.id)}
-      {@const active = sidebarOpen && sidebarView === view.id}
-      <button
-        type="button"
-        class="flex h-11 w-11 items-center justify-center {active
-          ? 'text-gray-900 shadow-[inset_2px_0_0_#2563eb]'
-          : 'text-gray-500 hover:text-gray-900'}"
-        onclick={() => toggleSidebar(view.id)}
-        aria-label={active ? `Hide ${view.label}` : `Show ${view.label}`}
-        aria-pressed={active}
-        title={view.label}
-      >
-        <svg
-          class="h-5 w-5"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-          stroke-width="1.6"
-        >
-          <path stroke-linecap="round" stroke-linejoin="round" d={view.icon} />
-        </svg>
-      </button>
-    {/each}
-  </div>
+<div class="relative flex h-full min-h-0 bg-surface">
+  <ActivityBar
+    views={sidebarViews}
+    active={sidebarOpen ? sidebarView : null}
+    onToggle={toggleSidebar}
+    onSettings={() => (settings.open = true)}
+  />
 
   <!-- Sidebar -->
   {#if sidebarOpen && selectedComponent}
-    <div class="flex min-h-0 w-56 shrink-0 flex-col border-r border-gray-200">
+    <div class="flex min-h-0 w-56 shrink-0 flex-col border-r border-line">
       {#if sidebarView === 'files'}
         <FileTree
           component={selectedComponent}
@@ -2116,89 +1539,19 @@ folded, so that it does not read like what the model wrote in between; opened, i
   <!-- Code: the main view -->
   <div class="flex min-h-0 min-w-[20rem] flex-1 flex-col">
     {#if tabs.tabs.length > 0}
-      <!-- Editor tabs -->
-      <div
-        class="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-gray-200 bg-gray-50"
-        role="tablist"
-        aria-label="Open files"
-      >
-        {#each tabs.tabs as unit (unit.id)}
-          {@const active = unit.id === selectedTranslationUnit?.id}
-          {@const label = tabLabel(unit)}
-          <div
-            class="group relative flex max-w-56 shrink-0 items-center border-r border-gray-200 {active
-              ? 'bg-white text-gray-900'
-              : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'}"
-            title={unit.path}
-          >
-            {#if active}
-              <span class="absolute top-0 right-0 left-0 h-0.5 bg-blue-500"></span>
-            {/if}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={active}
-              class="flex min-w-0 items-center gap-1.5 py-1 pr-1 pl-3 text-[12.5px]"
-              onclick={() => !active && handleFileSelect(unit)}
-              onauxclick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  closeTab(unit.id);
-                }
-              }}
-            >
-              <span class="truncate">{label.name}</span>
-              {#if label.folder}
-                <span class="shrink-0 font-sans text-[10px] text-gray-400">{label.folder}</span>
-              {/if}
-            </button>
-            <button
-              type="button"
-              class="mr-1 rounded px-1 text-xs leading-4 text-gray-400 hover:bg-gray-200 hover:text-gray-800 {active
-                ? ''
-                : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}"
-              onclick={() => closeTab(unit.id)}
-              aria-label="Close {unit.name}"
-              title="Close (middle-click on the tab)"
-            >
-              ×
-            </button>
-          </div>
-        {/each}
-      </div>
-    {/if}
-    <!-- One bar for the steps shown in the code: the path or the agent's thread -->
-    {#if sequence === 'thread' && conversation.threadSteps.length > 0}
-      <StepBar
-        agent
-        title="Answer"
-        steps={conversation.threadSteps.map((s) => ({ label: s.label, title: s.title }))}
-        index={threadStepIndex}
-        onSelect={goToThreadStep}
-        onClose={() => layers.toggle('agent')}
-        closeTitle="Hide the places the answer cites"
-        other={focus.path.length >= 2
-          ? { label: 'Path', onSwitch: () => (focus.showing = 'path') }
-          : undefined}
-      />
-    {:else if sequence === 'path'}
-      <StepBar
-        title="Path"
-        steps={pathSteps}
-        index={focus.pathIndex}
-        onSelect={goToStep}
-        onClose={() => focus.clearPath()}
-        closeTitle="Close the dataflow path"
-        other={conversation.threadSteps.length > 0
-          ? { label: 'Answer', onSwitch: () => (focus.showing = 'thread') }
-          : undefined}
+      <EditorTabBar
+        units={tabs.tabs}
+        activeId={selectedTranslationUnit?.id}
+        label={(unit) => tabLabel(unit, tabs.tabs)}
+        onSelect={(unit) => handleFileSelect(unit)}
+        onClose={closeTab}
       />
     {/if}
     <div class="flex min-h-0 flex-1">
       {#if !analysisResult}
-        <div class="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-gray-500">
+        <div class="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-ink-muted">
           <p>No project has been analysed yet.</p>
-          <a href="/new-analysis" class="text-blue-600 hover:underline">Start a new analysis</a>
+          <a href="/new-analysis" class="text-brand hover:underline">Start a new analysis</a>
         </div>
       {:else if selectedTranslationUnit && openedUnit?.id === selectedTranslationUnit.id}
         <CodeViewer
@@ -2224,12 +1577,9 @@ folded, so that it does not read like what the model wrote in between; opened, i
         >
           {#snippet layerActions()}
             {@const details = focus.details}
-            <button
-              type="button"
-              class="h-6 rounded-md border px-2.5 text-[11.5px] disabled:text-gray-300 {graph.open
-                ? 'border-blue-200 bg-blue-50 text-blue-700'
-                : 'border-gray-200 text-gray-500 hover:text-gray-800'}"
-              aria-pressed={graph.open}
+            <Button
+              variant="outline"
+              pressed={graph.open}
               disabled={!graph.open && !details}
               title={graph.open
                 ? 'Close the dependence graph (Esc)'
@@ -2240,11 +1590,29 @@ folded, so that it does not read like what the model wrote in between; opened, i
                 graph.open ? graph.close() : details && graph.show(details.node.id, 'BACKWARD')}
             >
               Graph
-            </button>
+            </Button>
+          {/snippet}
+          {#snippet codeOverlay()}
+            {#if sequence && stepSequences.length > 0}
+              <StepNavigator
+                sequences={stepSequences}
+                active={sequence}
+                onSwitch={(id) => (focus.showing = id as 'path' | 'thread')}
+              />
+            {/if}
           {/snippet}
           {#snippet headerStart()}
-            {@render historyButtons()}
-            {@render breadcrumb()}
+            <CodeNavigation
+              back={focus.history[focus.historyIndex - 1]}
+              forward={focus.history[focus.historyIndex + 1]}
+              onBack={goBack}
+              onForward={goForward}
+              componentName={selectedComponent?.name}
+              path={breadcrumbPath}
+              fn={breadcrumbFunction}
+              onReveal={() => openedUnit && revealInTree(openedUnit.id)}
+              onSelectFunction={selectRef}
+            />
           {/snippet}
         </CodeViewer>
       {:else if selectedTranslationUnit}
@@ -2252,7 +1620,7 @@ folded, so that it does not read like what the model wrote in between; opened, i
           <LoadingSpinner message="Loading {selectedTranslationUnit.name}..." />
         </div>
       {:else}
-        <div class="flex flex-1 items-center justify-center text-xs text-gray-400">
+        <div class="flex flex-1 items-center justify-center text-ui text-ink-muted">
           No file is open. Open one in the file tree or with {modifierLabel()}P.
         </div>
       {/if}
@@ -2261,12 +1629,13 @@ folded, so that it does not read like what the model wrote in between; opened, i
 
   <!-- The dependence graph, which narrows the code -->
   {#if graph.open && openedUnit}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      class="w-1 shrink-0 cursor-col-resize border-l border-gray-200 hover:bg-blue-200"
-      onpointerdown={startGraphResize}
-      title="Drag to resize"
-    ></div>
+    <ResizeHandle
+      bind:width={graphWidth}
+      min={360}
+      maxAtLeast={400}
+      storageKey={graphWidthKey}
+      label="Width of the dependence graph"
+    />
     <div class="min-h-0 min-w-[18.75rem]" style:flex="0 1 {graphWidth}px">
       <GraphPanelView
         panel={graph}
@@ -2280,88 +1649,64 @@ folded, so that it does not read like what the model wrote in between; opened, i
   <!-- Context column: inspector and agent. While the graph is shown, it is a strip, and opened from
   there it lies over the graph -->
   {#if contextCollapsed || columnOverGraph}
-    {@const floating = columnOverGraph && !contextCollapsed}
-    <div
-      class="flex w-9 shrink-0 flex-col items-center gap-3 border-l border-gray-200 bg-gray-50 pt-3"
+    <ContextStrip
+      tabs={contextTabs}
+      shown={columnOverGraph && !contextCollapsed ? contextTab : null}
+      onOpen={openTab}
+      onHide={() => (contextCollapsed = true)}
     >
-      {#each [{ id: 'inspector', label: 'Inspector' }, { id: 'agent', label: 'Agent' }] as tab (tab.id)}
-        {@const shown = floating && contextTab === tab.id}
-        <button
-          type="button"
-          class="flex flex-col items-center gap-1.5 {shown
-            ? 'text-gray-900'
-            : 'text-gray-500 hover:text-gray-900'}"
-          onclick={() => (shown ? (contextCollapsed = true) : openTab(tab.id as ContextTab))}
-          aria-label={shown ? `Hide ${tab.label}` : `Show ${tab.label}`}
-          aria-pressed={shown}
-        >
-          <span
-            class="text-[10px] font-semibold tracking-widest uppercase"
-            style="writing-mode: vertical-rl;">{tab.label}</span
-          >
-          {#if tab.id === 'agent' && isLoading}
-            {@render workingDot()}
-          {:else if tab.id === 'inspector' && (collapsedUnseen || inspectorUnseen)}
-            {@render unseenDot()}
-          {/if}
-        </button>
-      {/each}
-    </div>
+      {#snippet badge(id)}
+        {#if id === 'agent' && isLoading}
+          {@render workingDot()}
+        {:else if id === 'inspector' && (collapsedUnseen || inspectorUnseen)}
+          {@render unseenDot()}
+        {/if}
+      {/snippet}
+    </ContextStrip>
   {/if}
   {#if !contextCollapsed}
     {#if !columnOverGraph}
-      <!-- Resize handle -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="w-1 shrink-0 cursor-col-resize border-l border-gray-200 hover:bg-blue-200"
-        onpointerdown={startResize}
-        title="Drag to resize"
-      ></div>
+      <ResizeHandle
+        bind:width={contextWidth}
+        min={280}
+        storageKey={contextWidthKey}
+        label="Width of the inspector and the agent"
+      />
     {/if}
     <div
       class="flex min-h-0 shrink-0 flex-col {columnOverGraph
-        ? 'absolute top-0 right-9 bottom-0 z-30 border-l border-gray-200 bg-white shadow-xl'
+        ? 'absolute top-0 right-9 bottom-0 z-30 border-l border-line bg-surface shadow-xl'
         : ''}"
       style:width="{contextWidth}px"
       transition:fly={{ x: 24, duration: columnOverGraph ? motion(150) : 0 }}
     >
-      <!-- Tabs -->
-      <div class="flex h-9 shrink-0 items-stretch border-b border-gray-200 px-1" role="tablist">
-        {#each [{ id: 'inspector', label: 'Inspector' }, { id: 'agent', label: 'Agent' }] as tab (tab.id)}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={contextTab === tab.id}
-            class="relative flex items-center gap-1.5 px-3 text-[11px] font-semibold tracking-wider uppercase {contextTab ===
-            tab.id
-              ? 'text-gray-900'
-              : 'text-gray-400 hover:text-gray-700'}"
-            onclick={() => openTab(tab.id as ContextTab)}
-          >
-            {tab.label}
-            {#if tab.id === 'agent' && isLoading}
-              {@render workingDot()}
-            {:else if tab.id === 'inspector' && inspectorUnseen}
-              {@render unseenDot()}
-            {/if}
-            {#if contextTab === tab.id}
-              <span class="absolute right-2 -bottom-px left-2 h-0.5 bg-gray-900"></span>
-            {/if}
-          </button>
-        {/each}
-        <button
-          type="button"
-          class="ml-auto self-center rounded px-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
-          onclick={() => (contextCollapsed = true)}
-          aria-label="Hide panel"
-          title="Hide panel"
-        >
-          »
-        </button>
-      </div>
+      <PanelTabs
+        label="Context"
+        tabs={contextTabs}
+        value={contextTab}
+        onchange={(id) => openTab(id as ContextTab)}
+      >
+        {#snippet badge(id)}
+          {#if id === 'agent' && isLoading}
+            {@render workingDot()}
+          {:else if id === 'inspector' && inspectorUnseen}
+            {@render unseenDot()}
+          {/if}
+        {/snippet}
+        {#snippet actions()}
+          <IconButton label="Hide panel" onclick={() => (contextCollapsed = true)}>
+            <Icon name="chevrons-right" />
+          </IconButton>
+        {/snippet}
+      </PanelTabs>
 
       {#if contextTab === 'inspector'}
-        <div class="min-h-0 flex-1 overflow-y-auto">
+        <div
+          class="min-h-0 flex-1 overflow-y-auto"
+          role="tabpanel"
+          id="panel-inspector"
+          aria-labelledby="tab-inspector"
+        >
           <NodeInspector
             details={focus.details}
             loading={focus.loading}
@@ -2377,292 +1722,98 @@ folded, so that it does not read like what the model wrote in between; opened, i
         {#if focus.details}
           <!-- The questions to the agent about the inspected node, always at hand below its details.
           They collapse to their title when the details need the room -->
-          <div class="shrink-0 border-t border-gray-200 bg-white px-3 py-2">
+          <div class="shrink-0 border-t border-line bg-surface px-3 py-2">
             <button
               type="button"
-              class="flex w-full items-center gap-1.5 text-[10px] font-semibold tracking-wide text-gray-500 uppercase hover:text-gray-800"
+              class="flex w-full items-center gap-1.5 text-label font-semibold tracking-wider text-ink-muted uppercase hover:text-ink"
               aria-expanded={!askCollapsed}
               onclick={() => setAskCollapsed(!askCollapsed)}
             >
-              <span class="text-[11px] text-teal-600" aria-hidden="true">✦</span>
+              <span class="text-brand" aria-hidden="true">✦</span>
               Ask the agent
-              <span class="ml-auto text-gray-400" aria-hidden="true"
-                >{askCollapsed ? '▸' : '▾'}</span
-              >
+              <Icon
+                name="chevron-down"
+                size={12}
+                class="ml-auto transition-transform {askCollapsed ? '-rotate-90' : ''}"
+              />
             </button>
             {#if !askCollapsed}
               <div class="mt-2 flex flex-wrap gap-1.5">{@render nodeActions(focus.details)}</div>
             {/if}
           </div>
         {/if}
-      {:else}
-        <!-- Messages -->
+      {:else if agentSession.mcpCapabilities === null}
+        <!-- Without a configuration of the agent, its panel says what is missing -->
         <div
-          class="min-h-0 flex-1 overflow-y-auto bg-gray-50"
-          style="transform: translateZ(0);"
-          bind:this={messagesContainer}
-          onscroll={handleScroll}
+          class="min-h-0 flex-1 overflow-y-auto"
+          role="tabpanel"
+          id="panel-agent"
+          aria-labelledby="tab-agent"
         >
-          {#if messages.length === 0 && !isLoading}
-            <div class="p-4">
-              <p class="text-sm text-gray-600">
-                Ask about the code, or click into it and use the questions in the inspector. The
-                agent uses the code property graph to answer.
-              </p>
-              <div class="mt-3 space-y-2">
-                {#each starterQuestions as question (question)}
-                  <button
-                    type="button"
-                    class="w-full rounded-lg border border-gray-200 px-3 py-2 text-left text-xs text-gray-700 hover:border-teal-300 hover:bg-teal-50 disabled:opacity-50"
-                    disabled={!selectedModel}
-                    onclick={() => ask(question)}
-                  >
-                    {question}
-                  </button>
-                {/each}
-              </div>
-            </div>
-          {/if}
-
-          {#each conversation.timeline as block, b (b)}
-            {@const isLast = b === conversation.timeline.length - 1}
-            {@const running = isLast && isLoading}
-            {@const isActive = b === conversation.activeBlock}
-            {@const evidence = conversation.blockEvidence[b]}
-            {@const hasEvidence =
-              evidence.steps.some((s) => s.ids.length) || evidence.claimed.length > 0}
-            {@const segments = segmentsOf(block)}
-            {@const stepCount = block.entries.filter((e) => e.step).length}
-            {@const usedSteps = running ? new Set<number>() : conversation.usedSteps(b)}
-            {@const open = running || (stepsOpen[b] ?? false)}
-            {@const toggleSteps =
-              stepCount > 0 ? () => (stepsOpen = { ...stepsOpen, [b]: !open }) : null}
-            {@const answers = block.entries.filter(
-              (e) =>
-                e.message.contentType !== 'tool-result' &&
-                e.message.contentType !== 'narration' &&
-                e.message.content
-            )}
-            <section
-              class="mx-2 my-2 rounded-md border bg-white {isActive && hasEvidence
-                ? 'border-slate-400'
-                : 'border-gray-200'}"
-            >
-              {#if block.question}
-                <!-- The question, with the code it refers to -->
-                <header class="border-b border-gray-100 px-3 py-2">
-                  <p class="text-sm leading-snug font-medium whitespace-pre-wrap text-gray-900">
-                    {block.question.content}
-                  </p>
-                  {#if block.question.context}
-                    <span
-                      class="mt-1.5 inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full bg-slate-100 px-2 text-[11px] text-slate-600"
-                      title="Sent as context: {block.question.context}"
-                    >
-                      <svg
-                        class="h-3 w-3 shrink-0 text-slate-400"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.75"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                        ><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" /></svg
-                      >
-                      <span class="min-w-0 truncate font-mono"
-                        >{block.question.contextLabel ?? block.question.context}</span
-                      >
-                    </span>
-                  {/if}
-                </header>
-              {/if}
-              <div class="px-3 py-1.5">
-                <!-- The steps of the agent. While it works, they grow one line per tool call, with
-                what the model wrote in between and the call it waits for at the end. Done, they
-                fold into one line that tells how many steps it took and how many the answer relies
-                on. What the model reasoned before a step stands folded before it -->
-                {#if !running && stepCount > 0}
-                  {@render groupLine(
-                    { label: stepsSummary(b, stepCount, usedSteps.size) },
-                    open,
-                    toggleSteps
-                  )}
-                {/if}
-                {#if open && (stepCount > 0 || running)}
-                  <!-- The thread of the steps, numbered as in the bar above the code -->
-                  <div
-                    class="mb-1 {running ? '' : 'ml-[0.3125rem] border-l border-gray-200 pl-2'}"
-                    transition:slide={{ duration: motion(200) }}
-                  >
-                    {#each segments as segment (segment.key)}
-                      {#if segment.kind === 'narration'}
-                        <p class="py-1 text-xs leading-snug text-gray-500">
-                          {@render narrationText(segment.entry.message.content)}
-                        </p>
-                      {:else}
-                        {#each segment.entries as entry (entry.index)}
-                          {@const message = entry.message}
-                          {#if message.toolResult}
-                            {@const nodes = conversation.stepNodes(
-                              evidence.steps.find((s) => s.step === entry.step)?.ids ?? []
-                            )}
-                            {@const toolPaths = extractToolPaths(message.toolResult.content)}
-                            {@const toolSlice = extractToolSlice(message.toolResult.content)}
-                            {@render reasoning(message)}
-                            <ToolStep
-                              toolResult={message.toolResult}
-                              label={message.toolResult.args
-                                ? labelOf(
-                                    message.toolResult.toolName ?? '',
-                                    message.toolResult.args
-                                  )
-                                : undefined}
-                              paths={toolPaths}
-                              slice={toolSlice}
-                              step={entry.step ?? 0}
-                              used={usedSteps.has(entry.step ?? 0)}
-                              {nodes}
-                              selectedId={focus.details?.node.id}
-                              onSelect={(ref) => revealFromAgent(ref.id)}
-                              onActivate={() => {
-                                conversation.chosenBlock = b;
-                                focus.showing = 'thread';
-                                if (!showToolGraph(message.toolResult?.content) && nodes[0])
-                                  revealFromAgent(nodes[0].id);
-                              }}
-                              onHover={(hovered) => {
-                                // Only the steps of the thread in the code can stand out there
-                                focus.highlightedStep =
-                                  hovered && isActive ? (entry.step ?? null) : null;
-                              }}
-                            />
-                          {/if}
-                        {/each}
-                      {/if}
-                    {/each}
-                    {#if running && !displayContent}
-                      <!-- What the agent does right now: the call it waits for, or thinking -->
-                      <div
-                        class="flex min-w-0 items-center gap-1.5 py-1 text-xs text-gray-500"
-                        aria-live="polite"
-                      >
-                        <span class="flex w-2.5 shrink-0 justify-center" aria-hidden="true">
-                          <span class="h-1.5 w-1.5 rounded-full bg-teal-500"></span>
-                        </span>
-                        <span class="min-w-0 flex-1 truncate">{@render labelText(liveLabel)}</span>
-                        <span class="shrink-0 text-gray-400 tabular-nums">{duration(b)}</span>
-                      </div>
-                    {/if}
-                    {#each answers as entry (entry.index)}
-                      <!-- What the model reasoned before its answer ends the thread -->
-                      {@render reasoning(entry.message)}
-                    {/each}
-                  </div>
-                {/if}
-
-                {#if block.entries.some((e) => e.index === suggestionAnchorIndex)}
-                  <!-- The pending concept suggestions of the agent, to accept or reject. They stay in
-                  view when the steps are folded -->
-                  <div class="my-1 overflow-hidden rounded border border-gray-200">
-                    <ConceptChecklist
-                      bind:items={suggestions}
-                      onApplySuggestions={handleApplyAndReload}
-                      onHighlightNode={revealFromAgent}
-                    />
-                  </div>
-                {/if}
-
-                {#each answers as entry (entry.index)}
-                  <!-- The answer (or an error). With steps, its reasoning ends their thread -->
-                  {#if stepCount === 0}
-                    {@render reasoning(entry.message)}
-                  {/if}
-                  <div class="max-w-none min-w-0 py-1.5 text-gray-800">
-                    <MarkdownRenderer
-                      content={entry.message.content}
-                      citations={conversation.citedRefs}
-                      onCite={openCitation}
-                      onCiteHover={hoverCitation}
-                      compact
-                    />
-                  </div>
-                {/each}
-
-                {#if running && displayContent}
-                  <!-- What the agent writes right now: the start of its answer, or what it is about
-                  to do, which stands between its groups once it calls a tool -->
-                  <div class="max-w-none min-w-0 py-1.5 text-gray-800">
-                    <MarkdownRenderer
-                      content={displayContent}
-                      citations={conversation.citedRefs}
-                      onCite={openCitation}
-                      onCiteHover={hoverCitation}
-                      compact
-                    />
-                  </div>
-                  <!-- The agent is not done until its run ends, also after the text has stopped: it
-                  may still check the reply or continue. The time keeps counting until then -->
-                  <div
-                    class="flex items-center gap-1.5 pb-1 text-xs text-gray-400 tabular-nums"
-                    title="The agent is still working"
-                  >
-                    <span class="flex w-2.5 shrink-0 justify-center" aria-hidden="true">
-                      <span class="h-1.5 w-1.5 rounded-full bg-teal-500"></span>
-                    </span>
-                    {duration(b)}
-                  </div>
-                {/if}
-
-                {#if !running && answers.some((e) => e.message.contentType === 'text')}
-                  {@render evidenceRow(b)}
-                {:else if !running && answers.length === 0}
-                  <p class="pb-0.5 text-xs text-gray-500">
-                    No answer: the agent was stopped or ended without one.
-                  </p>
-                {/if}
-              </div>
-            </section>
-          {/each}
+          <NotConfigured />
+        </div>
+      {:else}
+        <div
+          class="flex min-h-0 flex-1 flex-col"
+          role="tabpanel"
+          id="panel-agent"
+          aria-labelledby="tab-agent"
+        >
+          <AgentThread
+            {conversation}
+            {messages}
+            {isLoading}
+            {streamingContent}
+            {activity}
+            canAsk={!!selectedModel}
+            bind:suggestions
+            selectedId={focus.details?.node.id}
+            onAsk={ask}
+            onAskAgain={(question) => {
+              conversation.chosenBlock = null;
+              onMessageChange(question.content);
+              onSendMessage(question.context, question.contextLabel);
+            }}
+            onReveal={revealFromAgent}
+            onCite={openCitation}
+            onCiteHover={hoverCitation}
+            onApplySuggestions={handleApplyAndReload}
+            onStepActivate={(b, result, nodes) => {
+              conversation.chosenBlock = b;
+              focus.showing = 'thread';
+              if (!showToolGraph(result) && nodes[0]) revealFromAgent(nodes[0].id);
+            }}
+            onHighlightStep={(step) => (focus.highlightedStep = step)}
+            hasGraph={(b) => graphSteps(conversation.timeline[b]).length > 0}
+            onStepThrough={stepThrough}
+            onShowGraph={(b) => {
+              conversation.chosenBlock = b;
+              focus.showing = 'thread';
+              showEvidence(b);
+            }}
+          />
         </div>
 
         <!-- Input -->
-        <div class="shrink-0 border-t border-gray-200 px-3 pt-2 pb-2">
+        <div class="shrink-0 border-t border-line px-3 pt-2 pb-2">
           {#if contextNode}
             <!-- The selected node, which is sent along with the question -->
             <div class="mb-1.5 flex">
-              <span
-                class="flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-slate-100 pr-0.5 pl-2 text-[11px] text-slate-700"
+              <Chip
                 title="Sent as context: {describeNode(contextNode)}"
+                removeLabel="Do not send the selected node as context"
+                onremove={() => (dismissedContextId = contextNode.id)}
               >
-                <svg
-                  class="h-3 w-3 shrink-0 text-slate-500"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.75"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" /></svg
-                >
+                <Icon name="code" size={12} class="text-ink-muted" />
                 <span class="min-w-0 truncate font-mono font-medium"
                   >{contextNode.name || contextNode.code}</span
                 >
                 {#if contextNode.fileName}
-                  <span class="shrink-0 text-slate-400"
+                  <span class="shrink-0 text-ink-muted"
                     >{fileName(contextNode.fileName)}:{contextNode.startLine}</span
                   >
                 {/if}
-                <button
-                  type="button"
-                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-                  onclick={() => (dismissedContextId = contextNode.id)}
-                  aria-label="Do not send the selected node as context"
-                  title="Remove"
-                >
-                  ×
-                </button>
-              </span>
+              </Chip>
             </div>
           {/if}
           <MessageInput
@@ -2671,7 +1822,9 @@ folded, so that it does not read like what the model wrote in between; opened, i
             onValueChange={onMessageChange}
             placeholder={!selectedModel
               ? 'No LLM provider configured — check application.conf'
-              : 'Ask about the code...'}
+              : agentSession.mcpCapabilities?.prompts.length
+                ? 'Ask about the code, or type / for a prompt'
+                : 'Ask about the code'}
             disabled={!selectedModel}
             running={isLoading}
             {onStop}
@@ -2704,69 +1857,5 @@ folded, so that it does not read like what the model wrote in between; opened, i
 {/if}
 
 {#if citeHover}
-  <!-- The preview of the hovered citation: where it is and its code, the cited lines emphasized -->
-  {@const ref = citeHover.ref}
-  <div
-    class="pointer-events-none fixed z-[60] w-[22rem] overflow-hidden rounded-md border border-gray-200 bg-white shadow-lg"
-    style:left="{Math.max(8, Math.min(citeHover.chip.left, window.innerWidth - 360))}px"
-    style:top="{citeHover.chip.bottom + 6}px"
-  >
-    <div class="flex items-center gap-2 border-b border-gray-100 px-2.5 py-1.5 text-[11px]">
-      <span class="font-mono text-gray-700"
-        >{ref.fileName ?? ref.name}{ref.startLine >= 1 ? `:${ref.startLine}` : ''}</span
-      >
-      <span class="text-gray-400">{ref.type}</span>
-      {#if ref.isInferred || !ref.translationUnitId}
-        <span class="ml-auto text-orange-600" title="Not part of the analysed code">↗ external</span
-        >
-      {/if}
-    </div>
-    {#if previewLines.length > 0}
-      <pre
-        class="m-0 overflow-hidden bg-gray-50 py-1 font-mono text-[11px] leading-[1.15rem]">{#each previewLines as line (line.number)}<div
-            class="flex px-2 {line.cited ? 'bg-teal-50 text-gray-900' : 'text-gray-500'}"><span
-              class="mr-2 w-6 shrink-0 text-right text-gray-400 select-none">{line.number}</span
-            ><span class="overflow-hidden text-ellipsis whitespace-pre">{line.text}</span
-            ></div>{/each}</pre>
-    {:else}
-      <div class="truncate px-2.5 py-1.5 font-mono text-[11px] text-gray-700">
-        {ref.code || ref.name}
-      </div>
-    {/if}
-    <div class="px-2.5 py-1 text-[10.5px] text-gray-400">Click to show it in the code</div>
-  </div>
+  <CitationPreview ref={citeHover.ref} chip={citeHover.chip} lines={previewLines} />
 {/if}
-
-<style>
-  /* The tool call the agent is running: a light that runs over the text, as long as it runs */
-  .activity {
-    color: rgb(55, 65, 81);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .activity {
-      background: linear-gradient(
-          90deg,
-          rgb(75, 85, 99) 0%,
-          rgb(75, 85, 99) 40%,
-          rgb(209, 213, 219) 50%,
-          rgb(75, 85, 99) 60%,
-          rgb(75, 85, 99) 100%
-        )
-        0 0 / 250% 100%;
-      background-clip: text;
-      -webkit-background-clip: text;
-      color: transparent;
-      animation: activity-shimmer 2.2s linear infinite;
-    }
-  }
-
-  @keyframes activity-shimmer {
-    from {
-      background-position: 100% 0;
-    }
-    to {
-      background-position: -150% 0;
-    }
-  }
-</style>

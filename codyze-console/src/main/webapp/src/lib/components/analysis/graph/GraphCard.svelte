@@ -44,11 +44,13 @@
       overlayNames.length > 0 && {
         icon: '◆',
         word: overlayNames[0] + (overlayNames.length > 1 ? ` +${overlayNames.length - 1}` : ''),
-        title: statement.overlays.map((o) => `${o.overlayKind ?? ''} ${o.name || o.type}`).join('\n'),
-        cls: 'text-purple-600'
+        title: statement.overlays
+          .map((o) => `${o.overlayKind ?? ''} ${o.name || o.type}`)
+          .join('\n'),
+        cls: 'text-concept'
       },
-      statement.warning && { icon: '⚠', word: 'warning', cls: 'text-amber-600' },
-      statement.external && !stub && { icon: '↗', word: 'external', cls: 'text-amber-600' }
+      statement.warning && { icon: '⚠', word: 'warning', cls: 'text-warn' },
+      statement.external && !stub && { icon: '↗', word: 'external', cls: 'text-ink-muted' }
     ].filter((b): b is { icon: string; word: string; title?: string; cls: string } => !!b)
   );
 </script>
@@ -62,15 +64,15 @@ graph. Expanding by double click is a shortcut, the button at the border does th
   class="relative h-14 w-39 px-2.5 py-1.5 text-left transition-opacity {overlay
     ? 'rounded-2xl'
     : 'rounded-lg'} {card.selected
-    ? 'border-2 border-blue-500 bg-blue-50 shadow-[0_0_0_3px_rgba(59,130,246,0.15)]'
+    ? 'border-2 border-brand bg-brand-soft shadow-[0_0_0_3px_var(--cz-brand-soft)]'
     : overlay
-      ? 'border border-gray-300 bg-white shadow-sm'
+      ? 'border border-line-strong bg-surface shadow-sm'
       : stub
-        ? 'border border-dashed border-gray-400 bg-gray-50'
+        ? 'border border-dashed border-line-strong bg-canvas'
         : branch
-          ? 'border border-gray-300 bg-slate-50 shadow-sm'
-          : 'border border-gray-300 bg-white shadow-sm'} {card.hovered && !card.selected
-    ? 'ring-2 ring-blue-300'
+          ? 'border border-line-strong bg-canvas shadow-sm'
+          : 'border border-line-strong bg-surface shadow-sm'} {card.hovered && !card.selected
+    ? 'ring-2 ring-brand-line'
     : ''} {card.offPath && !card.selected
     ? 'opacity-35'
     : card.faded && !card.selected
@@ -81,12 +83,12 @@ graph. Expanding by double click is a shortcut, the button at the border does th
 >
   <Handle type="target" position={Position.Top} class="statement-handle" />
   <div
-    class="flex h-4 items-center gap-1 text-[10.5px] leading-none text-gray-500 group-[.graph-far]/flow:h-full group-[.graph-far]/flow:content-center group-[.graph-far]/flow:justify-center group-[.graph-far]/flow:gap-x-2 group-[.graph-far]/flow:gap-y-1 {card.otherFile
+    class="flex h-4 items-center gap-1 text-[10.5px] leading-none text-ink-muted group-[.graph-far]/flow:h-full group-[.graph-far]/flow:content-center group-[.graph-far]/flow:justify-center group-[.graph-far]/flow:gap-x-2 group-[.graph-far]/flow:gap-y-1 {card.otherFile
       ? 'group-[.graph-far]/flow:flex-wrap'
       : ''}"
   >
     {#if stub}
-      <span class="hidden text-4xl text-gray-500 group-[.graph-far]/flow:inline"
+      <span class="hidden text-4xl text-ink-muted group-[.graph-far]/flow:inline"
         >{statement.external ? '↗' : '↪'}</span
       >
       <span class="truncate group-[.graph-far]/flow:hidden"
@@ -95,13 +97,13 @@ graph. Expanding by double click is a shortcut, the button at the border does th
           : `${locationOf(statement)} · other file`}</span
       >
     {:else if overlay}
-      <span class="text-purple-600 group-[.graph-far]/flow:text-4xl">◆</span>
+      <span class="text-concept group-[.graph-far]/flow:text-4xl">◆</span>
       <span class="truncate group-[.graph-far]/flow:hidden"
         >{statement.node.overlayKind ?? 'Overlay'} · L{statement.startLine}</span
       >
     {:else}
       <span
-        class="font-medium tabular-nums group-[.graph-far]/flow:font-semibold group-[.graph-far]/flow:text-gray-700 {card.otherFile
+        class="font-medium tabular-nums group-[.graph-far]/flow:font-semibold group-[.graph-far]/flow:text-ink-soft {card.otherFile
           ? 'group-[.graph-far]/flow:text-2xl'
           : 'group-[.graph-far]/flow:text-4xl'}">L{statement.startLine}</span
       >
@@ -109,20 +111,20 @@ graph. Expanding by double click is a shortcut, the button at the border does th
         <!-- Zoomed far out, the file tells statements of other files apart from the ones on the
         same line of the root's file -->
         <span
-          class="truncate text-gray-400 group-[.graph-far]/flow:order-last group-[.graph-far]/flow:basis-full group-[.graph-far]/flow:text-center group-[.graph-far]/flow:text-lg"
+          class="truncate text-ink-muted group-[.graph-far]/flow:order-last group-[.graph-far]/flow:basis-full group-[.graph-far]/flow:text-center group-[.graph-far]/flow:text-lg"
           >{card.otherFile}</span
         >
       {/if}
       {#if branch}
         <span
-          class="rounded bg-gray-200 px-1 text-[9.5px] text-gray-600 group-[.graph-far]/flow:hidden"
+          class="rounded bg-muted px-1 text-[9.5px] text-ink-soft group-[.graph-far]/flow:hidden"
           >{branchName(statement)}</span
         >
       {/if}
     {/if}
     {#each badges as badge (badge.word)}
       <span
-        class="rounded px-1 text-[10px] group-[.graph-far]/flow:text-3xl {badge.cls}"
+        class="rounded px-1 text-label group-[.graph-far]/flow:text-3xl {badge.cls}"
         title={badge.title ?? badge.word}
         >{badge.icon}<span class="group-[.graph-far]/flow:hidden"
           >{badges.length === 1 ? ` ${badge.word}` : ''}</span
@@ -131,13 +133,11 @@ graph. Expanding by double click is a shortcut, the button at the border does th
     {/each}
   </div>
   {#if overlay}
-    <div
-      class="mt-1 truncate text-[12px] font-semibold text-gray-900 group-[.graph-far]/flow:hidden"
-    >
+    <div class="mt-1 truncate text-ui font-semibold text-ink group-[.graph-far]/flow:hidden">
       {statement.node.name || statement.node.type}
     </div>
   {:else}
-    <div class="mt-1 truncate font-mono text-[10.5px] text-gray-900 group-[.graph-far]/flow:hidden">
+    <div class="mt-1 truncate font-mono text-label text-ink group-[.graph-far]/flow:hidden">
       {statement.code}
     </div>
   {/if}
@@ -145,7 +145,7 @@ graph. Expanding by double click is a shortcut, the button at the border does th
     <!-- Statements beyond the border of the slice -->
     <button
       type="button"
-      class="nodrag nopan absolute -right-2 -bottom-2 rounded-full border border-blue-200 bg-white px-1.5 text-[10px] leading-4 text-blue-700 shadow-sm hover:bg-blue-50"
+      class="nodrag nopan absolute -right-2 -bottom-2 rounded-full border border-brand-line bg-surface px-1.5 text-label leading-4 text-brand shadow-sm hover:bg-brand-soft"
       title="Show {statement.more} more {statement.more === 1
         ? 'statement'
         : 'statements'} around this one"

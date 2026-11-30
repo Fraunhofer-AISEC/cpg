@@ -116,7 +116,7 @@
   {#each functions as fn (fn.function.id)}
     {#if isVisible(fn.function.startLine, fn.function.startLine)}
       <span
-        class="absolute z-[22] font-sans text-[11px] whitespace-nowrap text-gray-400 italic transition-opacity"
+        class="absolute z-[22] font-sans text-[11px] whitespace-nowrap text-ink-muted italic transition-opacity"
         class:opacity-35={dimmed}
         style:top="{top(fn.function.startLine)}rem"
         style:line-height="{lineHeight}rem"
@@ -127,7 +127,7 @@
           {#if part.count > 0}
             <button
               type="button"
-              class="pointer-events-auto cursor-pointer italic hover:text-blue-600 hover:underline"
+              class="pointer-events-auto cursor-pointer italic hover:text-brand hover:underline"
               title={part.title}
               onclick={(e) => {
                 e.stopPropagation();
@@ -150,8 +150,8 @@
       <div
         class:opacity-35={dimmed}
         class="absolute z-[21] border-b-2 transition-opacity {call.status === 'EXTERNAL'
-          ? 'border-dashed border-orange-500'
-          : 'border-dotted border-red-500'}"
+          ? 'border-dashed border-ink-muted'
+          : 'border-dotted border-warn'}"
         style:top="{top(call.region.startLine)}rem"
         style:height="{lineHeight - 0.1}rem"
         style:left="{call.region.startColumn * charWidth + offsetLeft}rem"
@@ -165,7 +165,7 @@
     {#if isVisible(entry.line, entry.line)}
       <button
         type="button"
-        class="pointer-events-auto absolute z-[26] flex cursor-pointer items-center justify-center font-sans text-[11px] text-purple-600 hover:text-purple-800"
+        class="pointer-events-auto absolute z-[26] flex cursor-pointer items-center justify-center font-sans text-[11px] text-concept hover:brightness-75"
         style:top="{top(entry.line)}rem"
         style:height="{lineHeight}rem"
         style:left="{glyphLeft}rem"

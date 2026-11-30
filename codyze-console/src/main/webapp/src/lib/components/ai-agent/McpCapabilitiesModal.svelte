@@ -1,212 +1,187 @@
 <script lang="ts">
-  import TabNavigation from '$lib/components/navigation/TabNavigation.svelte';
-  import type { McpCapabilities } from '$lib/types';
+  import { Dialog, Icon, PanelTabs } from '$lib/components/ide';
+  import type { McpCapabilities, McpToolInfo } from '$lib/types';
 
   interface Props {
+    open: boolean;
     capabilities: McpCapabilities;
     onClose: () => void;
   }
 
-  let { capabilities, onClose }: Props = $props();
+  let { open, capabilities, onClose }: Props = $props();
 
-  let activeTab = $state('tools');
+  type TabId = 'mcp-tools' | 'mcp-prompts' | 'mcp-resources';
+  let activeTab = $state<TabId>('mcp-tools');
 
-  const tabs = $derived([
-    { id: 'tools', label: 'Tools', count: capabilities.tools.length },
-    { id: 'prompts', label: 'Prompts', count: capabilities.prompts.length },
-    { id: 'resources', label: 'Resources', count: capabilities.resources.length }
-  ]);
+  const tabs: { id: TabId; label: string }[] = [
+    { id: 'mcp-tools', label: 'Tools' },
+    { id: 'mcp-prompts', label: 'Prompts' },
+    { id: 'mcp-resources', label: 'Resources' }
+  ];
 
-  /** Extracts the properties of the MCP tool definitions */
-  function getMcpToolProps(schema: any): { name: string; type: string; required: boolean }[] {
-    if (!schema?.properties) return [];
-    const required: string[] = schema.required ?? [];
-    return Object.entries(schema.properties).map(([name, def]: [string, any]) => ({
-      name,
-      type: def?.type ?? 'any',
-      required: required.includes(name)
-    }));
-  }
+  const counts = $derived<Record<string, number>>({
+    'mcp-tools': capabilities.tools.length,
+    'mcp-prompts': capabilities.prompts.length,
+    'mcp-resources': capabilities.resources.length
+  });
 
-  /** Descriptions longer than this are truncated in the collapsed state */
-  function shouldTruncateDescription(text: string | undefined): boolean {
-    return !!text && text.length > 120;
-  }
-
-  /** Only close when clicking the backdrop itself, not its children */
-  function handleBackdropClick(e: MouseEvent) {
-    if (e.target === e.currentTarget) onClose();
-  }
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') onClose();
+  /** The parameters of a tool from its JSON schema */
+  function parameters(schema: McpToolInfo['inputSchema']) {
+    const required = schema?.required ?? [];
+    return Object.entries(schema?.properties ?? {}).map(([name, def]) => {
+      const type = (def as { type?: unknown } | null)?.type;
+      return {
+        name,
+        type: typeof type === 'string' ? type : 'any',
+        required: required.includes(name)
+      };
+    });
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+{#snippet sectionTitle(title: string)}
+  <p class="mb-1 text-label font-semibold tracking-wider text-ink-muted uppercase">{title}</p>
+{/snippet}
 
-<div
-  class="fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4 backdrop-blur-[2px]"
-  role="presentation"
-  onclick={handleBackdropClick}
-  onkeydown={handleKeydown}
->
-  <!-- Modal -->
-  <div class="flex w-full max-w-2xl flex-col rounded-2xl bg-white shadow-2xl max-h-[80vh]">
-    <!-- Header -->
-    <div class="flex shrink-0 items-center justify-between border-b border-gray-200 px-5 py-4">
-      <div class="flex items-center gap-3">
-        <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M5.25 14.25h13.5m-13.5 0a3 3 0 01-3-3m3 3a3 3 0 100 6h13.5a3 3 0 100-6m-16.5-3a3 3 0 013-3h13.5a3 3 0 013 3m-19.5 0a4.5 4.5 0 01.9-2.7L5.737 5.1a3.375 3.375 0 012.7-1.35h7.126c1.062 0 2.062.5 2.7 1.35l2.587 3.45a4.5 4.5 0 01.9 2.7m0 0a3 3 0 01-3 3m0 3h.008v.008h-.008v-.008zm0-6h.008v.008h-.008v-.008zm-3 6h.008v.008h-.008v-.008zm0-6h.008v.008h-.008v-.008z" />
-          </svg>
-        </div>
-        <div>
-          <h2 class="text-sm font-semibold text-gray-900">{capabilities.serverName}</h2>
-          {#if capabilities.serverVersion}
-            <p class="text-xs text-gray-400">v{capabilities.serverVersion}</p>
-          {/if}
-        </div>
-      </div>
-      <button
-        class="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
-        onclick={onClose}
-        aria-label="Close"
-      >
-        <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-        </svg>
-      </button>
-    </div>
+{#snippet requirement(required: boolean | undefined)}
+  <span class="text-label text-ink-muted">{required ? 'required' : 'optional'}</span>
+{/snippet}
 
-    <!-- Tabs -->
-    <div class="shrink-0 px-5 pt-3">
-      <TabNavigation {tabs} {activeTab} onTabChange={(id) => (activeTab = id)} />
-    </div>
+{#snippet empty(text: string)}
+  <p class="p-4 text-ui text-ink-muted">{text}</p>
+{/snippet}
 
-    <!-- Content -->
-    <div class="flex-1 overflow-y-auto px-5 py-3">
-      {#if activeTab === 'tools'}
-        {#if capabilities.tools.length === 0}
-          <p class="py-4 text-center text-sm text-gray-400">No tools registered.</p>
-        {:else}
-          <ul class="space-y-2">
-            {#each capabilities.tools as tool}
-              {@const params = getMcpToolProps(tool.inputSchema)}
-              <li class="rounded-xl border border-gray-200 bg-gray-50">
-                <details class="group">
-                  <summary class="flex cursor-pointer list-none items-start gap-3 px-4 py-3">
-                    <!-- chevron -->
-                    <svg
-                      class="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform duration-150 group-open:rotate-90"
-                      fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"
-                    >
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-                    </svg>
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-2">
-                        <span class="font-mono text-xs font-semibold text-gray-900">{tool.name}</span>
-                        {#if params.length > 0}
-                          <span class="rounded-full bg-gray-200 px-1.5 py-0.5 text-xs text-gray-500">
-                            {params.length} param{params.length !== 1 ? 's' : ''}
-                          </span>
-                        {/if}
-                      </div>
-                      {#if tool.description}
-                        {#if shouldTruncateDescription(tool.description)}
-                          <p class="mt-1 line-clamp-2 text-xs leading-snug text-gray-500 group-open:line-clamp-none">
-                            {tool.description}
-                          </p>
-                        {:else}
-                          <p class="mt-1 text-xs leading-snug text-gray-500">{tool.description}</p>
-                        {/if}
-                      {/if}
-                    </div>
-                  </summary>
+<Dialog {open} title={capabilities.serverName} onclose={onClose} class="w-[40rem]">
+  {#snippet meta()}
+    {#if capabilities.serverVersion}
+      <span class="text-ui text-ink-muted">v{capabilities.serverVersion}</span>
+    {/if}
+  {/snippet}
 
-                  {#if params.length > 0}
-                    <div class="border-t border-gray-200 px-4 pb-3 pt-2.5">
-                      <p class="mb-2 text-xs font-medium uppercase tracking-wide text-gray-400">Parameters</p>
-                      <ul class="space-y-1.5">
-                        {#each params as param}
-                          <li class="flex items-center gap-2">
-                            <span class="font-mono text-xs font-medium text-blue-700">{param.name}</span>
-                            <span class="rounded bg-gray-200 px-1 py-0.5 font-mono text-xs text-gray-500">{param.type}</span>
-                            {#if param.required}
-                              <span class="rounded bg-orange-100 px-1.5 py-0.5 text-xs font-medium text-orange-700">required</span>
-                            {/if}
-                          </li>
-                        {/each}
-                      </ul>
-                    </div>
-                  {/if}
-                </details>
-              </li>
-            {/each}
-          </ul>
-        {/if}
+  <PanelTabs
+    label="Capabilities of the MCP server"
+    {tabs}
+    value={activeTab}
+    onchange={(id) => (activeTab = id as TabId)}
+  >
+    {#snippet badge(id)}
+      <span class="font-normal tracking-normal text-ink-muted tabular-nums">{counts[id]}</span>
+    {/snippet}
+  </PanelTabs>
 
-      {:else if activeTab === 'prompts'}
-        {#if capabilities.prompts.length === 0}
-          <p class="py-4 text-center text-sm text-gray-400">No prompts registered.</p>
-        {:else}
-          <ul class="space-y-2">
-            {#each capabilities.prompts as prompt}
-              <li class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
-                <div class="flex items-center gap-2">
-                  <span class="font-mono text-xs font-semibold text-gray-900">{prompt.name}</span>
-                  <span class="rounded-full bg-purple-100 px-1.5 py-0.5 text-xs font-medium text-purple-700">prompt</span>
+  <div
+    role="tabpanel"
+    id="panel-{activeTab}"
+    aria-labelledby="tab-{activeTab}"
+    class="min-h-0 flex-1 overflow-y-auto"
+  >
+    {#if activeTab === 'mcp-tools'}
+      <ul class="divide-y divide-line-soft">
+        {#each capabilities.tools as tool (tool.name)}
+          {@const params = parameters(tool.inputSchema)}
+          <li>
+            {#if params.length > 0}
+              <details class="group">
+                <summary
+                  class="flex cursor-pointer list-none gap-2 px-4 py-2 hover:bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+                >
+                  <Icon
+                    name="chevron-right"
+                    size={12}
+                    class="mt-0.5 text-ink-muted transition-transform group-open:rotate-90 motion-reduce:transition-none"
+                  />
+                  {@render toolHead(tool, params.length)}
+                </summary>
+                <div class="pr-4 pb-2 pl-9">
+                  {@render sectionTitle('Parameters')}
+                  <ul class="space-y-0.5">
+                    {#each params as param (param.name)}
+                      <li class="flex items-baseline gap-2">
+                        <span class="font-mono text-ui text-ink">{param.name}</span>
+                        <span class="font-mono text-ui text-ink-muted">{param.type}</span>
+                        {@render requirement(param.required)}
+                      </li>
+                    {/each}
+                  </ul>
                 </div>
-                {#if prompt.description}
-                  <p class="mt-1 text-xs leading-snug text-gray-500">{prompt.description}</p>
-                {/if}
-                {#if prompt.arguments && prompt.arguments.length > 0}
-                  <div class="mt-2.5">
-                    <p class="mb-1.5 text-xs font-medium uppercase tracking-wide text-gray-400">Arguments</p>
-                    <ul class="space-y-1">
-                      {#each prompt.arguments as arg}
-                        <li class="flex items-center gap-2">
-                          <span class="font-mono text-xs font-medium text-blue-700">{arg.name}</span>
-                          {#if arg.required}
-                            <span class="rounded bg-orange-100 px-1.5 py-0.5 text-xs font-medium text-orange-700">required</span>
-                          {:else}
-                            <span class="rounded bg-gray-200 px-1.5 py-0.5 text-xs text-gray-500">optional</span>
-                          {/if}
-                          {#if arg.description}
-                            <span class="truncate text-xs text-gray-400">{arg.description}</span>
-                          {/if}
-                        </li>
-                      {/each}
-                    </ul>
-                  </div>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-
-      {:else if activeTab === 'resources'}
-        {#if capabilities.resources.length === 0}
-          <p class="py-4 text-center text-sm text-gray-400">No resources registered.</p>
+              </details>
+            {:else}
+              <div class="flex gap-2 py-2 pr-4 pl-9">{@render toolHead(tool, 0)}</div>
+            {/if}
+          </li>
         {:else}
-          <ul class="space-y-2">
-            {#each capabilities.resources as resource}
-              <li class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
-                <span class="block font-mono text-xs font-semibold text-gray-900">{resource.uri}</span>
-                {#if resource.name}
-                  <span class="mt-0.5 block text-xs font-medium text-gray-700">{resource.name}</span>
-                {/if}
-                {#if resource.description}
-                  <span class="mt-0.5 block text-xs text-gray-500">{resource.description}</span>
-                {/if}
-                {#if resource.mimeType}
-                  <span class="mt-1.5 inline-block rounded bg-gray-200 px-1.5 py-0.5 font-mono text-xs text-gray-600">{resource.mimeType}</span>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      {/if}
-    </div>
+          {@render empty('No tools registered.')}
+        {/each}
+      </ul>
+    {:else if activeTab === 'mcp-prompts'}
+      <ul class="divide-y divide-line-soft">
+        {#each capabilities.prompts as prompt (prompt.name)}
+          <li class="px-4 py-2">
+            <p class="font-mono text-ui text-ink">{prompt.name}</p>
+            {#if prompt.description}
+              <p class="text-ui text-ink-muted">{prompt.description}</p>
+            {/if}
+            {#if prompt.arguments?.length}
+              <div class="mt-1.5">
+                {@render sectionTitle('Arguments')}
+                <ul class="space-y-0.5">
+                  {#each prompt.arguments as arg (arg.name)}
+                    <li class="flex items-baseline gap-2">
+                      <span class="font-mono text-ui text-ink">{arg.name}</span>
+                      {@render requirement(arg.required)}
+                      {#if arg.description}
+                        <span class="truncate text-ui text-ink-muted">{arg.description}</span>
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </li>
+        {:else}
+          {@render empty('No prompts registered.')}
+        {/each}
+      </ul>
+    {:else}
+      <ul class="divide-y divide-line-soft">
+        {#each capabilities.resources as resource (resource.uri)}
+          <li class="px-4 py-2">
+            <p class="flex items-baseline gap-2">
+              <span class="min-w-0 truncate font-mono text-ui text-ink">{resource.uri}</span>
+              {#if resource.mimeType}
+                <span class="shrink-0 font-mono text-label text-ink-muted">{resource.mimeType}</span
+                >
+              {/if}
+            </p>
+            {#if resource.name}
+              <p class="text-ui text-ink-soft">{resource.name}</p>
+            {/if}
+            {#if resource.description}
+              <p class="text-ui text-ink-muted">{resource.description}</p>
+            {/if}
+          </li>
+        {:else}
+          {@render empty('No resources registered.')}
+        {/each}
+      </ul>
+    {/if}
   </div>
-</div>
+</Dialog>
+
+{#snippet toolHead(tool: McpToolInfo, paramCount: number)}
+  <div class="min-w-0 flex-1">
+    <p class="flex items-baseline gap-2">
+      <span class="font-mono text-ui text-ink">{tool.name}</span>
+      {#if paramCount > 0}
+        <span class="text-label text-ink-muted tabular-nums"
+          >{paramCount} param{paramCount === 1 ? '' : 's'}</span
+        >
+      {/if}
+    </p>
+    {#if tool.description}
+      <p class="line-clamp-2 text-ui text-ink-muted group-open:line-clamp-none">
+        {tool.description}
+      </p>
+    {/if}
+  </div>
+{/snippet}

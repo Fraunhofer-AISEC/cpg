@@ -28,10 +28,10 @@
   const path = $derived(roundedPath(edge.points));
 
   // Data dependences are solid and dark, control dependences dashed and light, and the selected
-  // statement's edges are blue and thicker. The link of an overlay to its statement is dotted
+  // statement's edges are in the brand color and thicker. The link of an overlay to its statement is dotted
   const stroke = $derived(edgeColor(edge.kind, edge.active, edge.marked, edge.agent));
   const width = $derived(
-    edge.active || edge.marked || edge.agent ? 3 : edge.kind === 'OVERLAY' ? 2.5 : 2
+    edge.active || edge.marked ? 3 : edge.agent || edge.kind === 'OVERLAY' ? 2.5 : 2
   );
   const dashes: Record<GraphEdgeData['kind'], string> = {
     DATA: '',
@@ -58,15 +58,15 @@
       type="button"
       class="rounded-sm px-1 text-[10.5px] leading-4 group-[.graph-far]/flow:hidden {edge.agent &&
       !edge.active
-        ? 'bg-teal-50 text-teal-700 ring-1 ring-teal-200'
-        : 'bg-gray-50'} {edge.kind === 'DATA' ? 'font-mono' : 'italic'} {edge.agent
+        ? 'bg-surface text-ink ring-1 ring-ink-soft'
+        : 'bg-canvas'} {edge.kind === 'DATA' ? 'font-mono' : 'italic'} {edge.agent
         ? ''
         : edge.kind === 'DATA'
-          ? 'text-slate-600'
-          : 'text-gray-500'} {edge.faded && !edge.marked ? 'opacity-40' : ''} {edge.active
-        ? 'text-blue-700'
+          ? 'text-ink-soft'
+          : 'text-ink-muted'} {edge.faded && !edge.marked ? 'opacity-40' : ''} {edge.active
+        ? 'text-brand'
         : ''}"
-      title={edge.agent ? "The agent's answer relies on this dependence" : undefined}
+      title={edge.agent ? 'On the path of the answer' : undefined}
       onmouseenter={() => edge.kind === 'DATA' && edge.onHoverVariable(edge.text)}
       onmouseleave={() => edge.onHoverVariable(null)}
     >

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Icon, IconButton } from '$lib/components/ide';
   import type { NodeJSON } from '$lib/types';
   import {
     dependencesOf,
@@ -38,12 +39,13 @@
   const paths = $derived(panel.paths);
 
   const title = $derived.by(() => {
-    if (paths) return `Agent: ${paths.description}`;
+    if (paths?.kind === 'evidence') return '✦ Evidence of the answer';
+    if (paths) return paths.description.charAt(0).toUpperCase() + paths.description.slice(1);
     const where = root && root.startLine > 0 ? `line ${root.startLine}` : 'this statement';
     return backward ? `What affects ${where}?` : `What does ${where} affect?`;
   });
   const evidence = $derived(panel.evidence);
-  // Whether all statements of the evidence show more than the ones the answer relies on
+  // Whether all statements of the evidence show more than the path of the answer
   const evidenceNarrowed = $derived(
     !!evidence?.path && evidence.path.size < evidence.all.nodes.length
   );
@@ -61,13 +63,13 @@
           }`
   );
 
-  // The notes about a statement: framed in the color of the analysis, with its icon. What limits
-  // the analysis is amber, concepts are purple
+  // The notes about a statement, framed in the color of what they are about, with its icon. Code
+  // outside of the analysis is neutral: it is a fact, not a problem
   const tones = {
-    red: { icon: '!', cls: 'text-amber-600', frame: 'border-amber-200' },
-    purple: { icon: '◆', cls: 'text-purple-600', frame: 'border-purple-200' },
-    orange: { icon: '↗', cls: 'text-amber-600', frame: 'border-amber-200' },
-    gray: { icon: '↪', cls: 'text-gray-400', frame: 'border-gray-200' }
+    warn: { icon: '!', cls: 'text-warn', frame: 'border-warn-line' },
+    concept: { icon: '◆', cls: 'text-concept', frame: 'border-concept-line' },
+    external: { icon: '↗', cls: 'text-ink-muted', frame: 'border-line-strong' },
+    other: { icon: '↪', cls: 'text-ink-muted', frame: 'border-line' }
   };
 
   function notesOf(node: GraphNode): { tone: keyof typeof tones; text: string }[] {
@@ -76,25 +78,25 @@
       notes.push(
         node.external
           ? {
-              tone: 'orange',
+              tone: 'external',
               text: 'The dependence leaves the analysed code here. Everything after this point is invisible to the analysis.'
             }
-          : { tone: 'gray', text: 'This statement is in another file. Opening it shows it there.' }
+          : { tone: 'other', text: 'This statement is in another file. Opening it shows it there.' }
       );
       return notes;
     }
     if (node.warning) {
-      notes.push({ tone: 'red', text: 'The analysis could not handle some of this code.' });
+      notes.push({ tone: 'warn', text: 'The analysis could not handle some of this code.' });
     }
     if (node.external) {
       notes.push({
-        tone: 'orange',
+        tone: 'external',
         text: 'A call in this statement goes to code that is not part of the analysis.'
       });
     }
     if (node.kind === 'OVERLAY') {
       notes.push({
-        tone: 'purple',
+        tone: 'concept',
         text: `${node.node.overlayKind ?? 'Overlay'} ${node.node.name || node.node.type} is attached to line ${node.startLine}. Inspecting it shows what it belongs to.`
       });
     } else if (node.overlays.length > 0) {
@@ -102,7 +104,7 @@
       const list =
         names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
       notes.push({
-        tone: 'purple',
+        tone: 'concept',
         text: `${list} ${names.length > 1 ? 'are' : 'is'} attached to this statement.`
       });
     }
@@ -162,37 +164,33 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<aside class="flex h-full min-h-0 w-full flex-col bg-gray-50" aria-label="Dependence graph">
+<aside class="flex h-full min-h-0 w-full flex-col bg-canvas" aria-label="Dependence graph">
   <!-- Header: the question with the buttons of the panel, below it how far to look. The controls
   wrap in a narrow panel, the buttons of the panel always stay visible -->
-  <header class="shrink-0 border-b border-gray-200 bg-white">
-    <div class="flex h-11 items-center gap-2 pr-2 pl-3">
+  <header class="shrink-0 border-b border-line bg-surface">
+    <div class="flex h-9 items-center gap-2 pr-2 pl-2">
       {#if panel.history.length > 0}
-        <button
-          type="button"
-          class="shrink-0 rounded px-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
-          onclick={() => panel.back()}
-          aria-label="Back to the previous slice"
-          title="Back to the previous slice"
-        >
-          ←
-        </button>
+        <IconButton label="Back to the previous slice" onclick={() => panel.back()}>
+          <Icon name="arrow-left" />
+        </IconButton>
       {/if}
-      <div class="min-w-0 flex-1">
-        <div class="truncate text-[13px] font-semibold text-gray-900" {title}>{title}</div>
-        <div class="truncate font-mono text-[11px] text-gray-500" title={subtitle}>{subtitle}</div>
+      <div class="flex min-w-0 flex-1 items-baseline gap-2 pl-1">
+        <span class="truncate text-ui font-semibold text-ink" {title}>{title}</span>
+        <span class="shrink-[2] truncate font-mono text-label text-ink-muted" title={subtitle}
+          >{subtitle}</span
+        >
       </div>
       {#if evidence && evidenceNarrowed}
         <!-- The path the answer leads along, or everything the steps of the agent found -->
-        <div class="flex shrink-0 rounded border border-gray-200 text-[11px]" role="group">
-          {#each [{ all: false, label: '✦ Answer', title: 'Only the statements the answer relies on' }, { all: true, label: 'All', title: 'All statements the steps of the agent found, what the answer relies on in teal' }] as option (option.label)}
+        <div class="flex shrink-0 rounded border border-line text-label" role="group">
+          {#each [{ all: false, label: '✦ Evidence', title: 'Only the statements the answer cites and the path between them' }, { all: true, label: 'All', title: 'All statements the steps of the agent found, with the path of the answer drawn stronger' }] as option (option.label)}
             <button
               type="button"
               class="px-1.5 py-0.5 {panel.evidenceAll === option.all
                 ? option.all
-                  ? 'bg-gray-100 text-gray-900'
-                  : 'bg-teal-50 text-teal-700'
-                : 'text-gray-500 hover:text-gray-900'}"
+                  ? 'bg-sunken text-ink'
+                  : 'bg-muted text-ink'
+                : 'text-ink-muted hover:text-ink'}"
               aria-pressed={panel.evidenceAll === option.all}
               title={option.title}
               onclick={() => panel.setEvidenceAll(option.all)}
@@ -203,52 +201,41 @@
         </div>
       {/if}
       {#if !paths}
-        <button
-          type="button"
-          class="flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-500 hover:bg-gray-100 hover:text-gray-900 {panel.pinned
-            ? 'bg-gray-200 text-gray-900'
-            : ''}"
-          aria-pressed={panel.pinned}
+        <IconButton
+          label="Pin the graph"
+          pressed={panel.pinned}
           onclick={() => (panel.pinned = !panel.pinned)}
-          aria-label="Pin the graph"
           title={panel.pinned
             ? 'Pinned: the graph stays when another node is inspected'
             : 'Pin the graph, so that it stays when another node is inspected'}
         >
           <svg
-            class="h-4 w-4"
+            class="h-3.5 w-3.5"
             viewBox="0 0 24 24"
             fill={panel.pinned ? 'currentColor' : 'none'}
             stroke="currentColor"
             stroke-width="1.8"
             stroke-linecap="round"
             stroke-linejoin="round"
+            aria-hidden="true"
           >
             <path d="M9 4h6l-1 6 4 3H6l4-3zM12 13v7" />
           </svg>
-        </button>
+        </IconButton>
       {/if}
-      <button
-        type="button"
-        class="flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-500 hover:bg-gray-100 hover:text-gray-900"
-        onclick={() => panel.close()}
-        aria-label="Close the graph"
-        title="Close (Esc)"
-      >
-        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path stroke-linecap="round" d="M6 6l12 12M18 6L6 18" />
-        </svg>
-      </button>
+      <IconButton label="Close the graph" title="Close (Esc)" onclick={() => panel.close()}>
+        <Icon name="close" size={12} />
+      </IconButton>
     </div>
     {#if !paths}
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-2">
-        <div class="flex gap-0.5 rounded-md bg-gray-100 p-0.5" role="group" aria-label="Graph">
+        <div class="flex gap-0.5 rounded bg-sunken p-0.5" role="group" aria-label="Graph">
           {#each graphOptions as option (option.graph)}
             <button
               type="button"
-              class="h-6 rounded px-1.5 text-[11px] {panel.graph === option.graph
-                ? 'bg-white text-gray-900 shadow-sm'
-                : 'text-gray-500 hover:text-gray-800'}"
+              class="h-6 rounded px-1.5 text-label {panel.graph === option.graph
+                ? 'bg-surface text-ink shadow-sm'
+                : 'text-ink-muted hover:text-ink'}"
               aria-pressed={panel.graph === option.graph}
               title={option.title}
               onclick={() => panel.setGraph(option.graph)}
@@ -258,12 +245,12 @@
           {/each}
         </div>
         <label
-          class="flex h-6 cursor-pointer items-center gap-1 text-[11px] text-gray-600 select-none"
+          class="flex h-6 cursor-pointer items-center gap-1 text-label text-ink-soft select-none"
           title="Follow the dependences into other functions, or stay in the function of the statement"
         >
           <input
             type="checkbox"
-            class="h-3 w-3 accent-blue-600"
+            class="h-3 w-3 accent-brand"
             checked={panel.scope === 'interprocedural'}
             onchange={(e) =>
               panel.setScope(e.currentTarget.checked ? 'interprocedural' : 'intraprocedural')}
@@ -272,9 +259,9 @@
         </label>
         <button
           type="button"
-          class="h-6 rounded-md px-1.5 text-[11px] {panel.showOverlays
-            ? 'bg-gray-200 text-gray-900'
-            : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'}"
+          class="h-6 rounded px-1.5 text-label {panel.showOverlays
+            ? 'bg-muted text-ink'
+            : 'text-ink-muted hover:bg-sunken hover:text-ink'}"
           aria-pressed={panel.showOverlays}
           title={panel.showOverlays
             ? 'Concepts and operations are shown as nodes of their own. Click to show them only as badges of their statements'
@@ -284,14 +271,14 @@
           ◆ Concepts
         </button>
         <div class="flex items-center gap-1.5">
-          <span class="text-[11px] text-gray-500">Hops</span>
-          <div class="flex gap-0.5 rounded-md bg-gray-100 p-0.5" role="group" aria-label="Hops">
+          <span class="text-label text-ink-muted">Hops</span>
+          <div class="flex gap-0.5 rounded bg-sunken p-0.5" role="group" aria-label="Hops">
             {#each hopOptions as hops (hops)}
               <button
                 type="button"
-                class="h-6 w-6 rounded text-xs {panel.hops === hops
-                  ? 'bg-white text-gray-900 shadow-sm'
-                  : 'text-gray-500 hover:text-gray-800'}"
+                class="h-6 w-6 rounded text-ui {panel.hops === hops
+                  ? 'bg-surface text-ink shadow-sm'
+                  : 'text-ink-muted hover:text-ink'}"
                 aria-pressed={panel.hops === hops}
                 onclick={() => panel.setHops(hops)}
               >
@@ -310,56 +297,55 @@
 
   <!-- The selected statement -->
   <footer
-    class="max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-t border-gray-200 bg-white px-3 py-2.5"
+    class="max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-t border-line bg-surface px-3 py-2.5"
   >
-    <div class="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-gray-500">
+    <div class="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-label text-ink-muted">
       {#if paths || panel.graph !== 'CDG'}
         <span class="flex items-center gap-1.5">
-          <span class="h-0.5 w-5.5 bg-slate-600"></span>data dependence
+          <span class="h-0.5 w-5.5 bg-ink-soft"></span>data dependence
         </span>
       {/if}
       {#if paths ? slice?.edges.some((e) => e.kind === 'CONTROL') : panel.graph !== 'DFG'}
         <span class="flex items-center gap-1.5">
-          <span class="w-5.5 border-t-2 border-dashed border-slate-400"></span>control dependence
+          <span class="w-5.5 border-t-2 border-dashed border-line-strong"></span>control dependence
         </span>
       {/if}
       <span class="flex items-center gap-1.5">
-        <span class="h-2.5 w-3.5 rounded-sm border border-dashed border-gray-400"></span>
+        <span class="h-2.5 w-3.5 rounded-sm border border-dashed border-line-strong"></span>
         leaves the function
       </span>
     </div>
     {#if selected}
       <div class="flex items-center gap-2">
         <span
-          class="rounded bg-gray-100 px-1.5 py-px font-mono text-[10.5px] font-semibold text-gray-700"
+          class="rounded bg-sunken px-1.5 py-px font-mono text-label font-semibold text-ink-soft"
           >{selected.node.type}</span
         >
-        <span class="min-w-0 truncate font-mono text-[11.5px] text-gray-500"
-          >{locationOf(selected)}</span
+        <span class="min-w-0 truncate font-mono text-ui text-ink-muted">{locationOf(selected)}</span
         >
       </div>
-      <div class="font-mono text-[12.5px] break-words text-gray-900">{selected.code}</div>
+      <div class="font-mono text-ui break-words text-ink">{selected.code}</div>
       <!-- The dependences of the statement, by direction and by what they are on. Each statement
       can be selected -->
       {#if dependences.from.length > 0 || dependences.to.length > 0}
-        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-ui">
           {#each [{ title: 'From', groups: dependences.from }, { title: 'To', groups: dependences.to }] as row (row.title)}
             {#if row.groups.length > 0}
-              <dt class="text-gray-500">{row.title}</dt>
+              <dt class="text-ink-muted">{row.title}</dt>
               <dd class="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5">
                 {#each row.groups as group (group.kind + (group.label ?? ''))}
                   <span class="whitespace-nowrap">
                     {#if group.kind === 'DATA'}
-                      <span class="font-mono text-gray-800">{group.label ?? 'value'}</span>
+                      <span class="font-mono text-ink">{group.label ?? 'value'}</span>
                     {:else}
-                      <span class="text-gray-500 italic"
+                      <span class="text-ink-muted italic"
                         >{group.label ? `if ${group.label}` : 'control'}</span
                       >
                     {/if}
                     {#each group.statements as s, i (s.node.id)}{#if i > 0},{/if}
                       <button
                         type="button"
-                        class="text-blue-700 hover:underline"
+                        class="text-brand hover:underline"
                         onclick={() => selectStatement(s.node)}>{s.place}</button
                       >{/each}
                   </span>
@@ -369,11 +355,11 @@
           {/each}
         </dl>
       {:else}
-        <div class="text-xs text-gray-500">No dependences in this slice</div>
+        <div class="text-ui text-ink-muted">No dependences in this slice</div>
       {/if}
       {#each notes as note (note.text)}
         <div
-          class="flex gap-1.5 rounded-md border px-2 py-1 text-xs text-gray-700 {tones[note.tone]
+          class="flex gap-1.5 rounded-md border px-2 py-1 text-ui text-ink-soft {tones[note.tone]
             .frame}"
         >
           <span class="w-3 shrink-0 text-center {tones[note.tone].cls}"
@@ -387,7 +373,7 @@
         {#if selected.kind === 'STUB' && canOpen}
           <button
             type="button"
-            class="h-7 rounded-md border border-gray-300 bg-white px-2.5 text-xs text-gray-700 hover:bg-gray-50"
+            class="h-7 rounded border border-line-strong bg-surface px-2.5 text-ui text-ink-soft hover:bg-canvas"
             onclick={() => onInspect(selected.node)}
           >
             Open {selected.node.fileName ?? 'file'}
@@ -400,7 +386,7 @@
             {@const count = counts?.[option.key]}
             <button
               type="button"
-              class="h-7 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-xs text-blue-700 hover:bg-blue-100 disabled:border-gray-200 disabled:bg-white disabled:text-gray-400"
+              class="h-7 rounded border border-brand-line bg-brand-soft px-2.5 text-ui text-brand hover:bg-brand-line/60 disabled:border-line disabled:bg-surface disabled:text-ink-muted"
               disabled={count === 0 ||
                 (selected.id === slice?.root && panel.direction === option.direction)}
               onclick={() => panel.reroot(selected.id, option.direction)}
@@ -411,7 +397,7 @@
         {/if}
       </div>
     {:else}
-      <div class="text-xs text-gray-400">Select a statement to see its details.</div>
+      <div class="text-ui text-ink-muted">Select a statement to see its details.</div>
     {/if}
   </footer>
 </aside>

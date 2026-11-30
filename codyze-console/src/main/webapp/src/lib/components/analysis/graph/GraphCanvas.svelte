@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { token } from '$lib/theme/tokens';
   import {
     Background,
     Controls,
@@ -136,8 +137,9 @@
       const route = laid.edges.get(edgeKey(e));
       if (!route) return [];
       const overlay = e.kind === 'OVERLAY';
-      // A dependence between two statements of the path the agent's answer leads along
-      const agent = !overlay && !!path && path.has(e.from) && path.has(e.to);
+      // A dependence between two statements of the path the agent's answer leads along. It only
+      // stands out among all the statements the steps found; alone, every edge is one
+      const agent = panel.evidenceAll && !overlay && !!path && path.has(e.from) && path.has(e.to);
       // With the edges of the inspected node, only they belong to the selection
       const active =
         !overlay &&
@@ -151,7 +153,8 @@
         kind: e.kind,
         active,
         faded:
-          (fadeBySelection && selectedId !== null && !active) || (!!path && !agent && !overlay),
+          (fadeBySelection && selectedId !== null && !active) ||
+          (panel.evidenceAll && !!path && !agent && !overlay),
         marked,
         agent,
         onHoverVariable: (name) => (hoveredVariable = name)
@@ -181,9 +184,9 @@
 
   function nodeColor(node: Node): string {
     const statement = (node.data as GraphCardData).statement;
-    if (statement.id === selectedId) return '#3b82f6';
-    if (statement.kind === 'OVERLAY') return '#c4b5fd';
-    return statement.kind === 'STUB' ? '#d1d5db' : '#94a3b8';
+    if (statement.id === selectedId) return token('brand');
+    if (statement.kind === 'OVERLAY') return token('concept-line');
+    return statement.kind === 'STUB' ? token('line') : token('line-strong');
   }
 </script>
 
@@ -214,7 +217,7 @@
       onnodepointerleave={() => (panel.hoveredId = null)}
       onmove={(_, viewport) => (zoom = viewport.zoom)}
     >
-      <Background gap={16} size={1} bgColor="#fbfbfc" patternColor="#e2e5ea" />
+      <Background gap={16} size={1} bgColor="var(--cz-canvas)" patternColor="var(--cz-line)" />
       <Controls showLock={false} position="bottom-left" />
       <!-- The minimap only shows while the mouse is over the graph, so that it does not cover the
       cards of a graph that fits into the view -->
@@ -222,7 +225,7 @@
         pannable
         zoomable
         {nodeColor}
-        maskColor="rgba(241, 245, 249, 0.7)"
+        maskColor="color-mix(in srgb, var(--cz-sunken) 70%, transparent)"
         position="bottom-right"
         class="!h-24 !w-36 opacity-0 transition-opacity group-hover/flow:opacity-100"
       />
@@ -236,17 +239,19 @@
   {/if}
 
   {#if panel.loading && !layout}
-    <div class="absolute inset-0 flex items-center justify-center text-xs text-gray-400">
+    <div class="absolute inset-0 flex items-center justify-center text-xs text-ink-muted">
       Loading the dependence graph…
     </div>
   {:else if panel.error}
     <div
-      class="absolute inset-x-4 top-4 rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700"
+      class="absolute inset-x-4 top-4 rounded border border-bad-line bg-bad-soft p-2 text-xs text-bad"
     >
       {panel.error}
     </div>
   {:else if layout && layout.slice.edges.length === 0}
-    <div class="pointer-events-none absolute inset-x-0 bottom-12 text-center text-xs text-gray-500">
+    <div
+      class="pointer-events-none absolute inset-x-0 bottom-12 text-center text-xs text-ink-muted"
+    >
       No dependences in this function
     </div>
   {/if}
@@ -255,7 +260,7 @@
     <!-- More of the slice, one hop further -->
     <button
       type="button"
-      class="absolute top-3 right-3 z-10 rounded-full border border-blue-200 bg-white px-2 py-0.5 text-[11px] text-blue-700 shadow-sm hover:bg-blue-50"
+      class="absolute top-3 right-3 z-10 rounded-full border border-brand-line bg-surface px-2 py-0.5 text-[11px] text-brand shadow-sm hover:bg-brand-soft"
       onclick={() => panel.setHops(panel.hops + 1)}
     >
       + {panel.more}
@@ -266,7 +271,7 @@
 
   {#if panel.slice?.truncated}
     <div
-      class="absolute top-3 left-3 z-10 rounded border border-gray-200 bg-white px-2 py-0.5 text-[11px] text-gray-500"
+      class="absolute top-3 left-3 z-10 rounded border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-muted"
     >
       The slice was cut off, some statements are missing
     </div>

@@ -4,8 +4,8 @@
 import {
   checkDiagnostics,
   extractCitations,
-  extractNodeIds,
-  resolveNodes
+  resolveNodes,
+  toolStepResult
 } from '$lib/agentEvidence';
 import type { ChatMessage, EvidenceDiagnosticJSON, NodeJSON } from '$lib/types';
 
@@ -109,7 +109,7 @@ export class ConversationEvidence {
   blockEvidence: BlockEvidence[] = $derived(
     this.timeline.map((block) => {
       const steps = block.entries.flatMap((e) =>
-        e.step ? [{ step: e.step, ids: extractNodeIds(e.message.toolResult?.content) }] : []
+        e.step ? [{ step: e.step, ids: toolStepResult(e.message.toolResult).ids }] : []
       );
       const returned = new Set(steps.flatMap((s) => s.ids));
       const cited = block.entries.flatMap((e) =>
