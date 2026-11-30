@@ -55,7 +55,10 @@
               tone: 'orange',
               text: 'The dependence leaves the analysed code here. Everything after this point is invisible to the analysis.'
             }
-          : { tone: 'gray', text: 'This statement is in another file. Opening it shows it there.' }
+          : {
+              tone: 'gray',
+              text: 'This statement is outside of the function of the slice. Opening it shows it there.'
+            }
       );
       return notes;
     }

@@ -12,6 +12,8 @@
     faded: boolean;
     /** The statement is the root of the slice */
     root: boolean;
+    /** The file of the statement if it differs from the file of the root, otherwise `null` */
+    otherFile: string | null;
     onExpand: (id: string) => void;
   }
 </script>
@@ -66,7 +68,7 @@ by double click is a shortcut, the button at the border does the same -->
       <span class="truncate group-[.graph-far]/flow:hidden"
         >{statement.external
           ? 'outside the analysed code'
-          : `${locationOf(statement)} · other file`}</span
+          : `${locationOf(statement)} · ${card.otherFile ? 'other file' : 'outside this function'}`}</span
       >
     {:else}
       <span

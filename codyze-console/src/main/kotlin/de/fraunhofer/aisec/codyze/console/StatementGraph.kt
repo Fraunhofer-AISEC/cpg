@@ -29,6 +29,7 @@ import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.Operation
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
+import de.fraunhofer.aisec.cpg.graph.declarations.Parameter
 import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
 import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
@@ -37,6 +38,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
 import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
+import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
@@ -73,9 +75,13 @@ private fun Node.isBodyOf(parent: Node): Boolean =
  * the position of a statement, e.g. an element of [Block.statements]. The header of an if or a loop
  * (its condition, the initializer and iteration of a for loop) belongs to it, while its body
  * consists of statements of their own. Likewise, the variables of a declaration with their
- * initializers belong to the declaration.
+ * initializers belong to the declaration, and the parameters of a function to the function.
  */
 internal fun Node.enclosingStatement(): Node {
+    if (this is Parameter)
+        (astParent as? Function)?.let {
+            return it
+        }
     var current: Node = this
     while (true) {
         val parent = current.astParent ?: return current
@@ -146,11 +152,13 @@ fun Slice.toStatementGraph(hops: Int): StatementGraphJSON {
 
     // The dependences between statements. Only the nodes of the function and the boundary are
     // shown: the nodes of called functions are left out, the summaries of the dependences through
-    // them connect the statements of the function instead
+    // them connect the statements of the function instead. The memory the analysis models (e.g. the
+    // value a parameter points to) is no code and not shown either
     val shownNodes =
         identitySetOf<Node>().apply {
             addAll(nodes)
             addAll(boundary)
+            removeIf { it is MemoryAddress }
         }
     val dependences = LinkedHashMap<List<Any?>, StatementDependence>()
     for (dependence in this.dependences) {

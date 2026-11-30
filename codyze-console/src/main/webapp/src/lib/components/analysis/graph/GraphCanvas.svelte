@@ -68,6 +68,7 @@
       if (e.from === selectedId) connected.add(e.to);
       if (e.to === selectedId) connected.add(e.from);
     }
+    const rootFile = slice.nodes.find((n) => n.node.id === slice.root)?.node.fileName;
     return slice.nodes.flatMap((statement) => {
       const position = laid.positions.get(statement.node.id);
       if (!position) return [];
@@ -80,6 +81,10 @@
           statement.node.id !== selectedId &&
           !connected.has(statement.node.id),
         root: statement.node.id === slice.root,
+        otherFile:
+          statement.node.fileName && statement.node.fileName !== rootFile
+            ? statement.node.fileName
+            : null,
         onExpand: (id) => panel.expand(id)
       };
       return [
