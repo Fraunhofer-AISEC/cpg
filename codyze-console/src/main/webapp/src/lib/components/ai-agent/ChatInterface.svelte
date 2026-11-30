@@ -30,9 +30,9 @@
   import type { ThreadNode } from '$lib/stores/codeFocus.svelte';
   import CommandPalette, { type PaletteCommand } from './CommandPalette.svelte';
   import { clearNodeDetailsCache, getNodeDetails } from '$lib/nodeDetails';
-  import { PdgPanel } from '$lib/stores/pdgPanel.svelte';
-  import { clearPdgCache, getPdgCounts, type PdgCounts, type PdgNode } from '$lib/pdg';
-  import PdgPanelView from '$lib/components/analysis/pdg/PdgPanel.svelte';
+  import { GraphPanel } from '$lib/stores/graphPanel.svelte';
+  import { clearGraphCache, getSliceCounts, type SliceCounts, type GraphNode } from '$lib/graph';
+  import GraphPanelView from '$lib/components/analysis/graph/GraphPanel.svelte';
   import CodeContextMenu, {
     type ContextMenuItem
   } from '$lib/components/analysis/CodeContextMenu.svelte';
@@ -285,7 +285,7 @@
       return;
     }
     if (isTyping(event)) return;
-    if (event.key === 'Escape' && !pdg.open) {
+    if (event.key === 'Escape' && !graph.open) {
       // Deselects, unless something else used the key (e.g. closing a popup). That is only known
       // once all listeners have run
       setTimeout(() => {
@@ -430,25 +430,25 @@
         run: () => layers.toggle(layer.id)
       })),
       {
-        id: 'pdg-backward',
+        id: 'graph-backward',
         category: 'Graph',
-        label: `PDG: What affects this?${pdgPreview(pdgCounts?.backward)}`,
-        disabledReason: noSelection ?? pdgDisabledReason(pdgCounts?.backward),
-        run: () => details && pdg.show(details.node.id, 'BACKWARD')
+        label: `PDG: What affects this?${slicePreview(sliceCounts?.backward)}`,
+        disabledReason: noSelection ?? graphDisabledReason(sliceCounts?.backward),
+        run: () => details && graph.show(details.node.id, 'BACKWARD')
       },
       {
-        id: 'pdg-forward',
+        id: 'graph-forward',
         category: 'Graph',
-        label: `PDG: What does this affect?${pdgPreview(pdgCounts?.forward)}`,
-        disabledReason: noSelection ?? pdgDisabledReason(pdgCounts?.forward),
-        run: () => details && pdg.show(details.node.id, 'FORWARD')
+        label: `PDG: What does this affect?${slicePreview(sliceCounts?.forward)}`,
+        disabledReason: noSelection ?? graphDisabledReason(sliceCounts?.forward),
+        run: () => details && graph.show(details.node.id, 'FORWARD')
       },
       {
-        id: 'pdg-close',
+        id: 'graph-close',
         category: 'Graph',
         label: 'Close the dependence graph',
-        disabledReason: pdg.open ? undefined : 'No graph is shown',
-        run: () => pdg.close()
+        disabledReason: graph.open ? undefined : 'No graph is shown',
+        run: () => graph.close()
       },
       {
         id: 'path-next',
@@ -560,18 +560,18 @@
     // The applied concepts change the details of the nodes they are attached to, the annotations
     // and the counts in the file tree
     clearNodeDetailsCache();
-    clearPdgCache();
+    clearGraphCache();
     focus.invalidate();
   }
 
   // The dependence graph of a statement, shown next to the code
-  const pdg = new PdgPanel();
-  const pdgWidthKey = 'codyze-agent-pdg-width';
-  let pdgWidth = $state(loadPdgWidth());
+  const graph = new GraphPanel();
+  const graphWidthKey = 'codyze-agent-graph-width';
+  let graphWidth = $state(loadGraphWidth());
 
-  function loadPdgWidth(): number {
+  function loadGraphWidth(): number {
     try {
-      const stored = Number(localStorage.getItem(pdgWidthKey));
+      const stored = Number(localStorage.getItem(graphWidthKey));
       if (stored >= 360) return stored;
     } catch {
       // Storage is not available, e.g. during SSR or in a private window
@@ -579,20 +579,20 @@
     return 540;
   }
 
-  function startPdgResize(event: PointerEvent) {
+  function startGraphResize(event: PointerEvent) {
     event.preventDefault();
     const startX = event.clientX;
-    const startWidth = pdgWidth;
+    const startWidth = graphWidth;
     const move = (e: PointerEvent) => {
       const max = Math.max(400, window.innerWidth * 0.6);
-      pdgWidth = Math.round(Math.min(max, Math.max(360, startWidth + startX - e.clientX)));
+      graphWidth = Math.round(Math.min(max, Math.max(360, startWidth + startX - e.clientX)));
     };
     const stop = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', stop);
       document.body.style.removeProperty('cursor');
       try {
-        localStorage.setItem(pdgWidthKey, String(pdgWidth));
+        localStorage.setItem(graphWidthKey, String(graphWidth));
       } catch {
         // Not remembering the width is fine
       }
@@ -605,7 +605,7 @@
   // The graph needs room, so the file tree makes way for it while it is shown
   let sidebarHiddenByGraph = false;
   $effect(() => {
-    const open = pdg.open;
+    const open = graph.open;
     untrack(() => {
       if (open && sidebarOpen) {
         sidebarOpen = false;
@@ -618,21 +618,21 @@
   });
 
   // How many statements are in the slices of the inspected node, to preview them in the commands
-  let pdgCounts = $state.raw<PdgCounts | null>(null);
+  let sliceCounts = $state.raw<SliceCounts | null>(null);
   $effect(() => {
     const id = focus.details?.node.id;
     void focus.revision;
-    const hops = pdg.hops;
-    pdgCounts = null;
+    const hops = graph.hops;
+    sliceCounts = null;
     if (!id) return;
-    getPdgCounts(id, hops)
+    getSliceCounts(id, hops)
       .then((counts) => {
-        if (id === focus.details?.node.id) pdgCounts = counts;
+        if (id === focus.details?.node.id) sliceCounts = counts;
       })
       .catch(() => {});
   });
 
-  function pdgPreview(count: number | undefined): string {
+  function slicePreview(count: number | undefined): string {
     return count === undefined
       ? ''
       : count > 0
@@ -640,14 +640,14 @@
         : '';
   }
 
-  function pdgDisabledReason(count: number | undefined): string | undefined {
+  function graphDisabledReason(count: number | undefined): string | undefined {
     return count === 0 ? 'None in this function' : undefined;
   }
 
   // The statement of the slice a node belongs to: the statement itself, or the innermost one that
   // contains the start of the node
-  function sliceNodeFor(node: NodeJSON): PdgNode | null {
-    const nodes = pdg.slice?.nodes ?? [];
+  function sliceNodeFor(node: NodeJSON): GraphNode | null {
+    const nodes = graph.slice?.nodes ?? [];
     const exact = nodes.find((n) => n.id === node.id);
     if (exact || node.startLine < 1) return exact ?? null;
     return (
@@ -668,29 +668,29 @@
   $effect(() => {
     const details = focus.details;
     untrack(() => {
-      if (!pdg.open || !details) return;
+      if (!graph.open || !details) return;
       const hit = sliceNodeFor(details.node);
       if (hit) {
-        if (pdg.selectedId !== hit.id) pdg.select(hit.id);
+        if (graph.selectedId !== hit.id) graph.select(hit.id);
         return;
       }
       // Functions and nodes outside of functions have no slice of their own
       const fn = details.enclosingFunction;
-      if (pdg.pinned || !fn || fn.id === details.node.id) return;
-      pdg.show(details.node.id, pdg.direction, pdg.hops);
+      if (graph.pinned || !fn || fn.id === details.node.id) return;
+      graph.show(details.node.id, graph.direction, graph.hops);
     });
   });
 
   // Clicking a statement in the graph inspects it, which shows it in the code
-  function selectPdgNode(node: PdgNode) {
+  function selectGraphNode(node: GraphNode) {
     if (node.kind === 'STUB') return;
     if (contextTab !== 'inspector' || contextCollapsed) markInspectorUnseen();
     focus.inspect(() => getNodeDetails(node.id), true);
   }
 
   // The statements of the slice in the open file, shown as tinted lines in the code
-  const pdgSlice = $derived.by(() => {
-    const slice = pdg.open ? pdg.slice : null;
+  const graphSlice = $derived.by(() => {
+    const slice = graph.open ? graph.slice : null;
     const unit = openedUnit;
     if (!slice || !unit) return undefined;
     return {
@@ -704,9 +704,9 @@
           last: n.endLine,
           label: `Dependence graph: ${n.code}`
         })),
-      selectedId: pdg.selectedId,
-      hoveredId: pdg.hoveredId,
-      onHover: (id: string | null) => (pdg.hoveredId = id)
+      selectedId: graph.selectedId,
+      hoveredId: graph.hoveredId,
+      onHover: (id: string | null) => (graph.hoveredId = id)
     };
   });
 
@@ -715,12 +715,12 @@
     details: NodeDetailsJSON;
     x: number;
     y: number;
-    counts: PdgCounts | null;
+    counts: SliceCounts | null;
   } | null>(null);
 
   function openCodeMenu(target: { details: NodeDetailsJSON; x: number; y: number }) {
     codeMenu = { ...target, counts: null };
-    getPdgCounts(target.details.node.id, pdg.hops)
+    getSliceCounts(target.details.node.id, graph.hops)
       .then((counts) => {
         if (codeMenu?.details === target.details) codeMenu = { ...codeMenu, counts };
       })
@@ -749,13 +749,13 @@
         label: 'PDG: What affects this?',
         hint: size(counts?.backward),
         disabledReason: none(counts?.backward),
-        run: () => pdg.show(details.node.id, 'BACKWARD')
+        run: () => graph.show(details.node.id, 'BACKWARD')
       },
       {
         label: 'PDG: What does this affect?',
         hint: size(counts?.forward),
         disabledReason: none(counts?.forward),
-        run: () => pdg.show(details.node.id, 'FORWARD')
+        run: () => graph.show(details.node.id, 'FORWARD')
       },
       {
         label: 'Show callers',
@@ -782,7 +782,7 @@
     ];
   });
 
-  function askAboutPdgNode(node: NodeJSON) {
+  function askAboutGraphNode(node: NodeJSON) {
     showAgent();
     onMessageChange(
       `How does ${describeNode(node)} depend on the rest of its function? Look at its data and control dependences: what affects it, and what does it affect?`
@@ -1543,25 +1543,25 @@
           onAsk={askAboutSelection}
           {askDisabledReason}
           {askRequest}
-          slice={pdgSlice}
+          slice={graphSlice}
           onCodeContextMenu={openCodeMenu}
         >
           {#snippet layerActions()}
             {@const details = focus.details}
             <button
               type="button"
-              class="h-6 rounded-md border px-2.5 text-[11.5px] disabled:text-gray-300 {pdg.open
+              class="h-6 rounded-md border px-2.5 text-[11.5px] disabled:text-gray-300 {graph.open
                 ? 'border-blue-200 bg-blue-50 text-blue-700'
                 : 'border-gray-200 text-gray-500 hover:text-gray-800'}"
-              aria-pressed={pdg.open}
-              disabled={!pdg.open && !details}
-              title={pdg.open
+              aria-pressed={graph.open}
+              disabled={!graph.open && !details}
+              title={graph.open
                 ? 'Close the dependence graph (Esc)'
                 : details
                   ? 'Show what affects the selected node in the program dependence graph'
                   : 'Select a node first'}
               onclick={() =>
-                pdg.open ? pdg.close() : details && pdg.show(details.node.id, 'BACKWARD')}
+                graph.open ? graph.close() : details && graph.show(details.node.id, 'BACKWARD')}
             >
               PDG
             </button>
@@ -1584,19 +1584,19 @@
   </div>
 
   <!-- The dependence graph, which narrows the code -->
-  {#if pdg.open && openedUnit}
+  {#if graph.open && openedUnit}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="w-1 shrink-0 cursor-col-resize border-l border-gray-200 hover:bg-blue-200"
-      onpointerdown={startPdgResize}
+      onpointerdown={startGraphResize}
       title="Drag to resize"
     ></div>
-    <div class="min-h-0 min-w-[18.75rem]" style:flex="0 1 {pdgWidth}px">
-      <PdgPanelView
-        panel={pdg}
+    <div class="min-h-0 min-w-[18.75rem]" style:flex="0 1 {graphWidth}px">
+      <GraphPanelView
+        panel={graph}
         onInspect={selectRef}
-        onAsk={askAboutPdgNode}
-        onSelectNode={selectPdgNode}
+        onAsk={askAboutGraphNode}
+        onSelectNode={selectGraphNode}
       />
     </div>
   {/if}

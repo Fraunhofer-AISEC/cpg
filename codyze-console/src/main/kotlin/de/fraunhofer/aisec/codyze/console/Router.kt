@@ -296,12 +296,12 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
             val direction =
                 when (call.parameters["direction"]?.lowercase()) {
                     null,
-                    "backward" -> PdgDirection.BACKWARD
-                    "forward" -> PdgDirection.FORWARD
+                    "backward" -> SliceDirection.BACKWARD
+                    "forward" -> SliceDirection.FORWARD
                     else -> return@get call.respond(HttpStatusCode.BadRequest)
                 }
             val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
-            val slice = service.getPdgSlice(id, direction, hops)
+            val slice = service.getSlice(id, direction, hops)
             if (slice != null) {
                 call.respond(slice)
             } else {
@@ -313,7 +313,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         get("/node/{id}/pdg-counts") {
             val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
-            val counts = service.getPdgCounts(id, hops)
+            val counts = service.getSliceCounts(id, hops)
             if (counts != null) {
                 call.respond(counts)
             } else {

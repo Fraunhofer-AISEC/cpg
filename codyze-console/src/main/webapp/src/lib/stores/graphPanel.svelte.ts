@@ -1,22 +1,28 @@
-import { getPdgSlice, mergeSlice, type PdgDirection, type PdgNode, type PdgSlice } from '$lib/pdg';
+import {
+  getGraphSlice,
+  mergeSlice,
+  type GraphDirection,
+  type GraphNode,
+  type GraphSlice
+} from '$lib/graph';
 
 /** A view of the panel that can be returned to, e.g. before the slice was re-rooted. */
-interface PdgView {
+interface GraphView {
   nodeId: string;
-  direction: PdgDirection;
+  direction: GraphDirection;
   hops: number;
   selectedId: string | null;
 }
 
 /**
- * The state of the PDG panel: which slice is shown, what is selected in it and where to go back
+ * The state of the graph panel: which slice is shown, what is selected in it and where to go back
  * to. The slice is loaded from the backend whenever its root, direction or hops change.
  */
-export class PdgPanel {
+export class GraphPanel {
   open = $state(false);
-  direction = $state<PdgDirection>('BACKWARD');
+  direction = $state<GraphDirection>('BACKWARD');
   hops = $state(2);
-  slice = $state.raw<PdgSlice | null>(null);
+  slice = $state.raw<GraphSlice | null>(null);
   selectedId = $state<string | null>(null);
   /** The statement under the mouse, in the graph or in the code */
   hoveredId = $state<string | null>(null);
@@ -24,17 +30,17 @@ export class PdgPanel {
   error = $state<string | null>(null);
   /** Whether the slice stays when another node is inspected, instead of following it */
   pinned = $state(false);
-  history = $state.raw<PdgView[]>([]);
+  history = $state.raw<GraphView[]>([]);
 
   // The node the slice was asked for, and a counter to discard answers that arrived too late
   private nodeId: string | null = null;
   private request = 0;
 
-  get root(): PdgNode | null {
+  get root(): GraphNode | null {
     return this.slice?.nodes.find((n) => n.id === this.slice?.root) ?? null;
   }
 
-  get selected(): PdgNode | null {
+  get selected(): GraphNode | null {
     return this.slice?.nodes.find((n) => n.id === this.selectedId) ?? null;
   }
 
@@ -44,7 +50,7 @@ export class PdgPanel {
   }
 
   /** Shows the slice around a node. A slice shown before can be returned to with [back]. */
-  async show(nodeId: string, direction: PdgDirection, hops = this.hops, selectedId?: string) {
+  async show(nodeId: string, direction: GraphDirection, hops = this.hops, selectedId?: string) {
     if (this.open && this.slice && this.nodeId !== nodeId) this.remember();
     await this.load(nodeId, direction, hops, selectedId ?? null);
   }
@@ -62,7 +68,7 @@ export class PdgPanel {
 
   private async load(
     nodeId: string,
-    direction: PdgDirection,
+    direction: GraphDirection,
     hops: number,
     selectedId: string | null
   ) {
@@ -71,7 +77,7 @@ export class PdgPanel {
     this.loading = true;
     this.error = null;
     try {
-      const slice = await getPdgSlice(nodeId, direction, hops);
+      const slice = await getGraphSlice(nodeId, direction, hops);
       if (request !== this.request) return;
       if (!slice) {
         this.error = 'The node is not part of the analysis any more';
@@ -97,7 +103,7 @@ export class PdgPanel {
   }
 
   /** Shows the slice around a statement of the slice in the given direction. */
-  reroot(nodeId: string, direction: PdgDirection) {
+  reroot(nodeId: string, direction: GraphDirection) {
     this.show(nodeId, direction, this.hops, nodeId);
   }
 
@@ -109,7 +115,7 @@ export class PdgPanel {
   async expand(id: string) {
     const slice = this.slice;
     if (!slice) return;
-    const extra = await getPdgSlice(id, slice.direction, 1).catch(() => null);
+    const extra = await getGraphSlice(id, slice.direction, 1).catch(() => null);
     // The slice may have changed meanwhile
     if (extra && this.slice === slice) this.slice = mergeSlice(slice, extra, id);
   }

@@ -102,23 +102,23 @@ class WorkbenchDemoIntegrationTest {
         val backward =
             client
                 .get("/api/node/${encrypt.node.id}/pdg?direction=backward&hops=2")
-                .body<PdgSliceJSON>()
+                .body<GraphSliceJSON>()
         val root = backward.nodes.first { it.id == backward.root }
         assertTrue("encrypt" in root.code, "root: ${root.code}")
         val getKey = backward.nodes.firstOrNull { "get_key" in it.code }
         assertNotNull(getKey, "nodes: ${backward.nodes.map { it.code }}")
         assertTrue(
             backward.edges.any {
-                it.kind == PdgEdgeKind.DATA && it.from == getKey.id && it.label == "key"
+                it.kind == GraphEdgeKind.DATA && it.from == getKey.id && it.label == "key"
             },
             "edges: ${backward.edges}",
         )
         val condition = backward.nodes.firstOrNull { "cfg.secure" in it.code }
         assertNotNull(condition, "nodes: ${backward.nodes.map { it.code }}")
-        assertEquals(PdgNodeKind.BRANCH, condition.kind)
+        assertEquals(GraphNodeKind.BRANCH, condition.kind)
         assertTrue(
             backward.edges.any {
-                it.kind == PdgEdgeKind.CONTROL && it.from == condition.id && it.label == "true"
+                it.kind == GraphEdgeKind.CONTROL && it.from == condition.id && it.label == "true"
             },
             "edges: ${backward.edges}",
         )
@@ -126,7 +126,7 @@ class WorkbenchDemoIntegrationTest {
 
         // What the key affects: the encryption, the plain copy and the log
         val forward =
-            client.get("/api/node/${getKey.id}/pdg?direction=forward&hops=3").body<PdgSliceJSON>()
+            client.get("/api/node/${getKey.id}/pdg?direction=forward&hops=3").body<GraphSliceJSON>()
         val affected = forward.nodes.map { it.code }
         assertTrue(affected.any { "encrypt" in it }, "affected: $affected")
         assertTrue(affected.any { "copy_plain" in it }, "affected: $affected")
@@ -134,7 +134,7 @@ class WorkbenchDemoIntegrationTest {
 
         // The counts of the context menu
         val counts =
-            client.get("/api/node/${encrypt.node.id}/pdg-counts?hops=2").body<PdgCountsJSON>()
+            client.get("/api/node/${encrypt.node.id}/pdg-counts?hops=2").body<SliceCountsJSON>()
         assertTrue(counts.backward > 0 && counts.forward >= 0, "counts: $counts")
 
         // Evidence that passes through the external call of get_key relies on code that is not

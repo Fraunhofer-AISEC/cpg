@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { NodeJSON } from '$lib/types';
-  import { describeDependences, locationOf, type PdgNode } from '$lib/pdg';
-  import type { PdgPanel } from '$lib/stores/pdgPanel.svelte';
+  import { describeDependences, locationOf, type GraphNode } from '$lib/graph';
+  import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import { isTyping } from '$lib/utils/keyboard';
-  import PdgGraph from './PdgGraph.svelte';
+  import GraphCanvas from './GraphCanvas.svelte';
 
   /**
    * The panel next to the code with the program dependence graph of a statement: what affects it
@@ -11,13 +11,13 @@
    * look, and the details of the selected statement under it.
    */
   interface Props {
-    panel: PdgPanel;
+    panel: GraphPanel;
     /** Inspects the node of a statement, opening its file if it is in another one */
     onInspect: (node: NodeJSON) => void;
     /** Asks the agent about the node of a statement */
     onAsk: (node: NodeJSON) => void;
     /** Called when a statement is clicked in the graph, to show it in the code */
-    onSelectNode?: (node: PdgNode) => void;
+    onSelectNode?: (node: GraphNode) => void;
   }
 
   let { panel, onInspect, onAsk, onSelectNode }: Props = $props();
@@ -45,7 +45,7 @@
     gray: 'border-gray-200 bg-gray-50 text-gray-600'
   };
 
-  function notesOf(node: PdgNode): { tone: keyof typeof tones; text: string }[] {
+  function notesOf(node: GraphNode): { tone: keyof typeof tones; text: string }[] {
     const notes: { tone: keyof typeof tones; text: string }[] = [];
     if (node.kind === 'STUB') {
       notes.push(
@@ -166,7 +166,7 @@
   </header>
 
   <div class="relative min-h-0 flex-1">
-    <PdgGraph {panel} {onSelectNode} />
+    <GraphCanvas {panel} {onSelectNode} />
   </div>
 
   <!-- The selected statement -->
