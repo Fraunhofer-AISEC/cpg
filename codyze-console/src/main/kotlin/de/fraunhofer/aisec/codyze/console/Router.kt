@@ -60,8 +60,8 @@ import kotlinx.serialization.json.JsonObject
  *   for a translation unit.
  * - GET `/api/component/{component_name}/translation-unit/{id}/overlay-nodes`: Retrieves all
  *   overlay nodes for a translation unit.
- * - POST `/api/nodes`: Retrieves the nodes with the given IDs (without DFG edges). Unknown node IDs
- *   are omitted.
+ * - POST `/api/nodes/batch`: Retrieves the nodes with the given IDs (without DFG edges). Unknown
+ *   node IDs are omitted.
  * - GET `/api/component/{component_name}/translation-unit/{id}/functions`: Retrieves the functions
  *   of a translation unit with their key figures (callers, callees, external and unresolved calls).
  * - GET `/api/component/{component_name}/translation-unit/{id}/calls`: Retrieves the calls of a
@@ -76,7 +76,7 @@ import kotlinx.serialization.json.JsonObject
  *   `/api/component/{component_name}/translation-unit/{id}/node-at?line=&column=[&endLine=&endColumn=]`:
  *   Retrieves the details of the innermost node at the given position, or, with an end position, of
  *   the innermost node containing the whole range.
- * - GET `/api/node/{id}`: Retrieves the details of a node (calls, direct dataflows, overlays and
+ * - GET `/api/nodes/{id}`: Retrieves the details of a node (calls, direct dataflows, overlays and
  *   analysis warnings).
  * - GET `/api/nodes/{id}/pdg?direction=backward|forward&hops=1..3`: Retrieves the slice of the
  *   program dependence graph around the statement of the node, limited to its function.
@@ -254,7 +254,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         }
 
         // The endpoint to get multiple nodes by IDs (batch fetch)
-        post("/nodes") {
+        post("/nodes/batch") {
             try {
                 val nodeIds = call.receive<List<String>>()
                 call.respond(service.getNodes(nodeIds))
@@ -267,7 +267,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         }
 
         // The endpoint to get the details of a single node (calls, dataflows, overlays, warnings)
-        get("/node/{id}") {
+        get("/nodes/{id}") {
             val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             val details = service.getNodeDetails(id)
             if (details != null) {

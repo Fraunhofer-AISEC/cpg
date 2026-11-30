@@ -148,7 +148,7 @@ export interface OverlayJSON {
   concept?: NodeJSON;
 }
 
-/** Everything the backend knows about a single node, see `GET /api/node/{id}`. */
+/** Everything the backend knows about a single node, see `GET /api/nodes/{id}`. */
 export interface NodeDetailsJSON {
   node: NodeJSON;
   enclosingFunction?: NodeJSON;

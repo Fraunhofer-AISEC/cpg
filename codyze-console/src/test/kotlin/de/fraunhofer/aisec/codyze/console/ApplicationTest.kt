@@ -324,15 +324,15 @@ class ApplicationTest {
         val client = createClient { install(ContentNegotiation) { json() } }
 
         val open = assertNotNull(mockTu.calls["open"])
-        val response = client.get("/api/node/${open.id}")
+        val response = client.get("/api/nodes/${open.id}")
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals(open.id, response.body<NodeDetailsJSON>().node.id)
 
         assertEquals(
             HttpStatusCode.NotFound,
-            client.get("/api/node/00000000-0000-0000-0000-000000000000").status,
+            client.get("/api/nodes/00000000-0000-0000-0000-000000000000").status,
         )
-        assertEquals(HttpStatusCode.NotFound, client.get("/api/node/not-a-uuid").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/nodes/not-a-uuid").status)
     }
 
     @Test
@@ -388,7 +388,7 @@ class ApplicationTest {
         val open = assertNotNull(mockTu.calls["open"])
         val unknownId = "00000000-0000-0000-0000-000000000000"
         val response =
-            client.post("/api/nodes") {
+            client.post("/api/nodes/batch") {
                 contentType(ContentType.Application.Json)
                 setBody(listOf(open.id.toString(), unknownId))
             }
@@ -455,7 +455,7 @@ class ApplicationTest {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
         val response =
-            client.post("/api/nodes") {
+            client.post("/api/nodes/batch") {
                 contentType(ContentType.Application.Json)
                 setBody(emptyList<String>())
             }
@@ -468,7 +468,7 @@ class ApplicationTest {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
         val response =
-            client.post("/api/nodes") {
+            client.post("/api/nodes/batch") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"not": "a list"}""")
             }

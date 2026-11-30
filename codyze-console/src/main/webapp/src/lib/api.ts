@@ -23,6 +23,8 @@ function withQuery(path: string, params: Record<string, string | number | undefi
 const node = (id: string) => `/api/nodes/${enc(id)}`;
 
 export const endpoints = {
+  nodesBatch: '/api/nodes/batch',
+  node,
   slice: (id: string, graph: 'pdg', params: SliceParams = {}) =>
     withQuery(`${node(id)}/${graph}`, { ...params }),
   sliceCounts: (id: string, params: Omit<SliceParams, 'direction'> = {}) =>

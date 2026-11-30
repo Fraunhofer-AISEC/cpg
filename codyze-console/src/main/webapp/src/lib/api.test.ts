@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { endpoints } from './api';
 
 describe('endpoints', () => {
+  it('builds the paths of nodes', () => {
+    expect(endpoints.node('n1')).toBe('/api/nodes/n1');
+    expect(endpoints.nodesBatch).toBe('/api/nodes/batch');
+  });
+
   it('builds slices and their counts below the node', () => {
     expect(endpoints.slice('n1', 'pdg', { direction: 'forward', hops: 2 })).toBe(
       '/api/nodes/n1/pdg?direction=forward&hops=2'
