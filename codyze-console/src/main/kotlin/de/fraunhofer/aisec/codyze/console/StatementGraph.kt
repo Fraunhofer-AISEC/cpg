@@ -29,18 +29,19 @@ import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.Operation
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
-import de.fraunhofer.aisec.cpg.graph.declarations.Parameter
-import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
+import de.fraunhofer.aisec.cpg.graph.declarations.Namespace
+import de.fraunhofer.aisec.cpg.graph.declarations.Record
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
-import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
 import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
+import de.fraunhofer.aisec.cpg.graph.expressions.Try
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
 import de.fraunhofer.aisec.cpg.serialization.CallStatus
 import de.fraunhofer.aisec.cpg.serialization.Slice
@@ -59,55 +60,63 @@ import kotlin.uuid.Uuid
 /** Upper bound for the statements of a graph, so that hub statements do not blow up the view. */
 private const val MAX_STATEMENTS = 80
 
-/** Whether this node is the body of the control flow statement [parent], e.g. its then branch. */
+/**
+ * Whether this node is the body of [parent], e.g. the then branch of an if, the body of a loop, of
+ * a catch clause or of a function.
+ */
 private fun Node.isBodyOf(parent: Node): Boolean =
     when (parent) {
         is IfElse -> this === parent.thenStatement || this === parent.elseStatement
         is Loop -> this === parent.statement || this === parent.elseStatement
         is Switch -> this === parent.statement
+        is CatchClause -> this === parent.body
+        is Function -> this === parent.body
         else -> false
     }
 
 /**
- * The statement a node belongs to: the outermost expression that is not part of another statement.
- *
- * The CPG has no type for statements, they are expressions as well. A statement is an expression in
- * the position of a statement, e.g. an element of [Block.statements]. The header of an if or a loop
- * (its condition, the initializer and iteration of a for loop) belongs to it, while its body
- * consists of statements of their own. Likewise, the variables of a declaration with their
- * initializers belong to the declaration, and the parameters of a function to the function.
+ * Whether this node stands in the position of a statement in [parent]: as an element of the
+ * statements or declarations of a block, a translation unit, a namespace or a record, as a body
+ * (see [isBodyOf]), or as a clause or block of a try statement.
  */
-internal fun Node.enclosingStatement(): Node {
-    if (this is Parameter)
-        (astParent as? Function)?.let {
-            return it
-        }
+private fun Node.isStatementIn(parent: Node): Boolean =
+    when (parent) {
+        is Block,
+        is TranslationUnit,
+        is Namespace,
+        is Record -> true
+        is Try -> this is CatchClause || this is Block
+        else -> isBodyOf(parent)
+    }
+
+/**
+ * The statement a node belongs to: the node itself or the ancestor that stands in the position of a
+ * statement (see [isStatementIn]).
+ *
+ * The CPG has no type for statements, they are expressions as well; a statement is an expression in
+ * the position of a statement, e.g. an element of [Block.statements]. A node belongs to the
+ * statement whose subtree contains it without a statement in between: the condition of an if or a
+ * loop (and the initializer and iteration of a for loop) belongs to it, while its body consists of
+ * statements of their own. Likewise, a variable and its initializer belong to the statement that
+ * declares it, and the parameters of a function to the function, its header.
+ */
+fun Node.enclosingStatement(): Node {
     var current: Node = this
     while (true) {
         val parent = current.astParent ?: return current
-        if (parent.isDeclaredInStatement) {
-            current = parent
-            continue
+        when {
+            current.isStatementIn(parent) -> return current
+            // The parameters of a function, and everything in them, belong to its header
+            parent is Function -> return parent
         }
-        if (parent !is Expression || parent is Block || current.isBodyOf(parent)) return current
         current = parent
     }
 }
 
-/**
- * Whether this is a variable declared by a statement, e.g. by a declaration statement. A variable
- * is no expression, so it would otherwise end the search for the statement of its initializer.
- */
-private val Node.isDeclaredInStatement: Boolean
-    get() =
-        this is ValueDeclaration &&
-            this !is Function &&
-            astParent.let { it is Expression && it !is Block }
-
-/** The nodes of a statement, without the statements in its body or in nested blocks. */
+/** The nodes of a statement, without the statements nested in it, e.g. in its body. */
 private fun Node.statementNodes(): List<Node> =
     (this as? AstNode)?.allChildren<Node>(
-        stopAtNode = { it !== this && (it is Block || it.astParent?.let(it::isBodyOf) == true) }
+        stopAtNode = { it !== this && it.astParent?.let(it::isStatementIn) == true }
     ) ?: listOf(this)
 
 private val Node.isBranching: Boolean
