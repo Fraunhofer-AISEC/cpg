@@ -27,7 +27,7 @@
 </script>
 
 <div class="py-12 text-center">
-  <div class="mx-auto mb-4 h-16 w-16 rounded-full bg-gray-100 p-3 text-gray-500">
+  <div class="mx-auto mb-4 h-16 w-16 rounded-full bg-sunken p-3 text-ink-muted">
     <svg
       xmlns="http://www.w3.org/2000/svg"
       class="h-full w-full"
@@ -42,14 +42,14 @@
       {/if}
     </svg>
   </div>
-  <h3 class="text-lg font-medium text-gray-900">{title}</h3>
-  <p class="mt-2 text-sm text-gray-600">{description}</p>
+  <h3 class="text-lg font-medium text-ink">{title}</h3>
+  <p class="mt-2 text-sm text-ink-soft">{description}</p>
 
   {#if actionText && actionHref}
     <div class="mt-6">
       <a
         href={actionHref}
-        class="inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:outline-none"
+        class="inline-flex items-center rounded-md bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong focus:ring-2 focus:ring-brand focus:ring-offset-2 focus:outline-none"
       >
         <svg class="mr-2 -ml-1 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path

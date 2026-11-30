@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import './lib/theme/theme.css';
 @plugin '@tailwindcss/forms';
 @plugin '@tailwindcss/typography';
 

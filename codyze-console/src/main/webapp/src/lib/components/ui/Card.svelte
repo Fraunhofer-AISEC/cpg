@@ -30,8 +30,8 @@
 
 <div
   class="
-  rounded-lg bg-white
-  {border ? 'border border-gray-200' : ''}
+  rounded-lg bg-surface
+  {border ? 'border border-line' : ''}
   {shadow ? 'shadow-sm' : ''}
   {hover ? 'transition-shadow hover:shadow-md' : ''}
   {paddingClasses[padding]}
@@ -40,10 +40,10 @@
   {#if title || subtitle}
     <div class="mb-4">
       {#if title}
-        <h3 class="text-lg font-medium text-gray-900">{title}</h3>
+        <h3 class="text-lg font-medium text-ink">{title}</h3>
       {/if}
       {#if subtitle}
-        <p class="mt-1 text-sm text-gray-500">{subtitle}</p>
+        <p class="mt-1 text-sm text-ink-muted">{subtitle}</p>
       {/if}
     </div>
   {/if}

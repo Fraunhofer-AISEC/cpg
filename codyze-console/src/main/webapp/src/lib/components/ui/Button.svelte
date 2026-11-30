@@ -29,12 +29,12 @@
     'inline-flex items-center justify-center font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 transition-colors';
 
   const variantClasses = {
-    primary: 'bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500 disabled:bg-blue-300',
-    secondary: 'bg-gray-600 text-white hover:bg-gray-700 focus:ring-gray-500 disabled:bg-gray-300',
+    primary: 'bg-brand text-white hover:bg-brand-strong focus:ring-brand disabled:bg-brand-line',
+    secondary: 'bg-ink-soft text-white hover:bg-ink focus:ring-ink-muted disabled:bg-line-strong',
     outline:
-      'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 focus:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400',
+      'border border-line-strong bg-surface text-ink-soft hover:bg-canvas focus:ring-brand disabled:bg-canvas disabled:text-ink-muted',
     ghost:
-      'text-gray-500 hover:text-gray-700 hover:bg-gray-100 focus:ring-gray-500 disabled:text-gray-300'
+      'text-ink-muted hover:text-ink-soft hover:bg-sunken focus:ring-ink-muted disabled:text-ink-faint'
   };
 
   const sizeClasses = {
@@ -43,7 +43,9 @@
     lg: 'px-6 py-3 text-base'
   };
 
-  const combinedClasses = $derived(`${baseClasses} ${variantClasses[variant]} ${sizeClasses[size]}`);
+  const combinedClasses = $derived(
+    `${baseClasses} ${variantClasses[variant]} ${sizeClasses[size]}`
+  );
   const isDisabled = $derived(disabled || loading);
 </script>
 

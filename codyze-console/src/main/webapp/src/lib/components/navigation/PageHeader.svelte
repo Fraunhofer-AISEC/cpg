@@ -27,7 +27,7 @@
   }
 </script>
 
-<header class="mb-6 border-b border-gray-200 pb-4">
+<header class="mb-6 border-b border-line pb-4">
   {#if breadcrumbText && breadcrumbHref}
     <div class="mb-4">
       <Button variant="secondary" onclick={handleBreadcrumbClick}>
@@ -38,9 +38,9 @@
 
   <div class="flex items-center justify-between">
     <div>
-      <h1 class="text-2xl font-bold text-gray-900">{title}</h1>
+      <h1 class="text-2xl font-bold text-ink">{title}</h1>
       {#if subtitle}
-        <p class="mt-1 text-sm text-gray-600">{subtitle}</p>
+        <p class="mt-1 text-sm text-ink-soft">{subtitle}</p>
       {/if}
     </div>
 

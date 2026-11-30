@@ -12,23 +12,23 @@
   // Status styling configuration
   const statusConfig = {
     FULFILLED: {
-      badgeColor: 'bg-green-100 text-green-800',
+      badgeColor: 'bg-ok-soft text-ok',
       icon: '✓'
     },
     NOT_FULFILLED: {
-      badgeColor: 'bg-red-100 text-red-800',
+      badgeColor: 'bg-bad-soft text-bad-strong',
       icon: '✕'
     },
     REJECTED: {
-      badgeColor: 'bg-orange-100 text-orange-800',
+      badgeColor: 'bg-muted text-ink-soft',
       icon: '⚠'
     },
     UNDECIDED: {
-      badgeColor: 'bg-yellow-100 text-yellow-800',
+      badgeColor: 'bg-warn-soft text-warn',
       icon: '?'
     },
     NOT_YET_EVALUATED: {
-      badgeColor: 'bg-gray-100 text-gray-800',
+      badgeColor: 'bg-sunken text-ink-muted',
       icon: '⏳'
     }
   };

@@ -21,21 +21,21 @@
 </script>
 
 <div class="mb-4">
-  <label for={id} class="mb-1 block text-sm font-medium text-gray-700">
+  <label for={id} class="mb-1 block text-sm font-medium text-ink-soft">
     {label}
     {#if required}
-      <span class="text-red-500">*</span>
+      <span class="text-bad">*</span>
     {/if}
   </label>
   <input
     {type}
     {id}
     bind:value
-    class="w-full rounded-md border border-gray-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 focus:outline-none"
+    class="w-full rounded-md border border-line-strong px-3 py-2 shadow-sm focus:border-brand focus:ring-brand focus:outline-none"
     {placeholder}
     {required}
   />
   {#if helpText}
-    <p class="mt-1 text-sm text-gray-500">{helpText}</p>
+    <p class="mt-1 text-sm text-ink-muted">{helpText}</p>
   {/if}
 </div>
