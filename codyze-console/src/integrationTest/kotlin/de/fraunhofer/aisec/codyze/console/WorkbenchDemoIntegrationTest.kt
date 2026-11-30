@@ -123,6 +123,12 @@ class WorkbenchDemoIntegrationTest {
             "edges: ${backward.edges}",
         )
         assertTrue(getKey.external, "get_key should be marked as external")
+        // The initializer of a variable is part of its declaration, not a statement of its own
+        val keyLine = positionOf("char *key = get_key(&cfg)").first
+        val atKeyLine =
+            backward.nodes.filter { it.kind != GraphNodeKind.STUB && it.startLine == keyLine }
+        assertEquals(1, atKeyLine.size, "statements at the key: ${atKeyLine.map { it.code }}")
+        assertTrue("char" in atKeyLine.single().code, "statement: ${atKeyLine.single().code}")
 
         // What the key affects: the encryption, the plain copy and the log
         val forward =
