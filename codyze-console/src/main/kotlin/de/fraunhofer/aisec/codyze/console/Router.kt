@@ -30,6 +30,7 @@ import de.fraunhofer.aisec.cpg.ai.ChatService
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.listOverlayClasses
 import de.fraunhofer.aisec.cpg.sarif.Region
+import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import io.ktor.http.*
 import io.ktor.server.http.content.*
 import io.ktor.server.request.*
