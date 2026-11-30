@@ -239,7 +239,8 @@ data class CpgOverview(
     val definedFunctions: Int,
     /**
      * Functions without a body in the analyzed code, e.g. declared in a header or called from a
-     * library - the same notion of "external" as in [externalFunctionsCalled].
+     * library - the same notion of "external" as in [externalFunctionsCalled]. A prototype of a
+     * function defined in the code is not external, and each function is counted once by name.
      */
     val externalFunctions: Int,
     val records: Int,
