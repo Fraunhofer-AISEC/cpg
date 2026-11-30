@@ -10,13 +10,13 @@
 
 <a
   href={`/components/${component.name}`}
-  class="group block rounded-lg border border-gray-200 bg-white p-6 transition-all hover:border-blue-300 hover:shadow-md"
+  class="group block rounded-lg border border-line bg-surface p-6 transition-all hover:border-brand-line hover:shadow-md"
 >
   <div class="flex items-start">
     <div class="flex-shrink-0">
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        class="h-8 w-8 text-blue-600"
+        class="h-8 w-8 text-brand"
         fill="none"
         viewBox="0 0 24 24"
         stroke="currentColor"
@@ -30,13 +30,13 @@
       </svg>
     </div>
     <div class="ml-4 min-w-0 flex-1">
-      <h3 class="text-lg font-medium text-gray-900 transition-colors group-hover:text-blue-600">
+      <h3 class="text-lg font-medium text-ink transition-colors group-hover:text-brand">
         {component.name}
       </h3>
-      <p class="mt-1 truncate text-sm text-gray-500" title={component.topLevel}>
+      <p class="mt-1 truncate text-sm text-ink-muted" title={component.topLevel}>
         {component.topLevel}
       </p>
-      <div class="mt-2 flex items-center text-sm text-gray-400">
+      <div class="mt-2 flex items-center text-sm text-ink-muted">
         <svg
           xmlns="http://www.w3.org/2000/svg"
           class="mr-1 h-4 w-4"

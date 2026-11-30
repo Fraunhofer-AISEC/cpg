@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { requirementStateColors, token } from '$lib/theme/tokens';
   import { onMount } from 'svelte';
   import { Chart, registerables } from 'chart.js';
 
@@ -41,20 +42,8 @@
           {
             label: 'Requirements',
             data: [fulfilled, notFulfilled, rejected, undecided, notYetEvaluated],
-            backgroundColor: [
-              'rgb(34, 197, 94)', // green-500 - matches fulfilled cards
-              'rgb(239, 68, 68)', // red-500 - matches not fulfilled cards
-              'rgb(249, 115, 22)', // orange-500 - matches rejected cards
-              'rgb(234, 179, 8)', // yellow-500 - matches undecided cards
-              'rgb(107, 114, 128)' // gray-500 - matches not yet evaluated cards
-            ],
-            borderColor: [
-              'rgb(34, 197, 94)', // same as background for clean look
-              'rgb(239, 68, 68)',
-              'rgb(249, 115, 22)',
-              'rgb(234, 179, 8)',
-              'rgb(107, 114, 128)'
-            ],
+            backgroundColor: requirementStateColors(),
+            borderColor: requirementStateColors(),
             borderWidth: 0,
             borderRadius: 6,
             borderSkipped: false
@@ -73,10 +62,10 @@
                 family: 'Inter, ui-sans-serif, system-ui, sans-serif',
                 size: 12
               },
-              color: 'rgb(107, 114, 128)'
+              color: token('ink-muted')
             },
             grid: {
-              color: 'rgb(243, 244, 246)'
+              color: token('line-soft')
             }
           },
           x: {
@@ -85,7 +74,7 @@
                 family: 'Inter, ui-sans-serif, system-ui, sans-serif',
                 size: 12
               },
-              color: 'rgb(107, 114, 128)'
+              color: token('ink-muted')
             },
             grid: {
               display: false
@@ -97,10 +86,10 @@
             display: false
           },
           tooltip: {
-            backgroundColor: 'rgb(255, 255, 255)',
-            titleColor: 'rgb(17, 24, 39)',
-            bodyColor: 'rgb(55, 65, 81)',
-            borderColor: 'rgb(229, 231, 235)',
+            backgroundColor: token('surface'),
+            titleColor: token('ink'),
+            bodyColor: token('ink-soft'),
+            borderColor: token('line'),
             borderWidth: 1,
             cornerRadius: 8,
             titleFont: {

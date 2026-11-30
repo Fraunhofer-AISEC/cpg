@@ -10,7 +10,7 @@
 </script>
 
 <h3 class="mb-2 text-lg font-medium">Findings</h3>
-<ul class="divide-y divide-gray-200">
+<ul class="divide-y divide-line">
   {#each findings as finding, index (index)}
     <Finding {finding} />
   {/each}

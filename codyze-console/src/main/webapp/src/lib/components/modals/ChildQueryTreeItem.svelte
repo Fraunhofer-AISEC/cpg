@@ -65,19 +65,21 @@
       <!-- Status pill -->
       <ConfidencePill confidence={queryTree.confidence} size="sm" />
 
-      <span class="bg-opacity-80 rounded bg-blue-100 px-1.5 py-0.5 font-mono text-xs text-blue-800">
+      <span
+        class="bg-opacity-80 rounded bg-brand-soft px-1.5 py-0.5 font-mono text-xs text-brand-strong"
+      >
         {queryTree.queryTreeType}
       </span>
 
       <span
-        class="bg-opacity-80 rounded border border-gray-300 bg-white px-2 py-1 font-mono text-xs"
+        class="bg-opacity-80 rounded border border-line-strong bg-surface px-2 py-1 font-mono text-xs"
       >
         {queryTree.operator}
       </span>
     </div>
 
     <svg
-      class="h-4 w-4 flex-shrink-0 text-gray-400 transition-colors group-hover:text-gray-600"
+      class="h-4 w-4 flex-shrink-0 text-ink-muted transition-colors group-hover:text-ink-soft"
       fill="none"
       stroke="currentColor"
       viewBox="0 0 24 24"
@@ -106,10 +108,10 @@
 
     {#if queryTree.assumptions && queryTree.assumptions.length > 0}
       <div
-        class="flex items-center space-x-1 rounded border border-orange-200 bg-orange-50 px-2 py-1 text-xs"
+        class="flex items-center space-x-1 rounded border border-line-strong bg-sunken px-2 py-1 text-xs"
       >
-        <span class="text-orange-600">⚠</span>
-        <span class="font-medium text-orange-700"
+        <span class="text-ink-muted">⚠</span>
+        <span class="font-medium text-ink-muted"
           >{queryTree.assumptions.length} assumption{queryTree.assumptions.length !== 1
             ? 's'
             : ''}</span
@@ -139,8 +141,8 @@
 
   <!-- Associated Node (if present) -->
   {#if queryTree.node}
-    <div class="bg-opacity-80 mt-2 rounded border-l-2 border-purple-400 bg-purple-50 p-2 text-xs">
-      <div class="mb-2 font-medium text-purple-700">🎯 Associated Node:</div>
+    <div class="bg-opacity-80 mt-2 rounded border-l-2 border-concept bg-concept-soft p-2 text-xs">
+      <div class="mb-2 font-medium text-concept">🎯 Associated Node:</div>
       <QueryTreeNodeValue node={queryTree.node} {baseUrl} queryTreeId={queryTree.id} />
     </div>
   {/if}

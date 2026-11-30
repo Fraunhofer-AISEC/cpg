@@ -13,16 +13,16 @@
 </script>
 
 <li class="py-3">
-  <p class="text-gray-700">
+  <p class="text-ink-soft">
     <span class="font-medium">Kind:</span>
     {finding.kind}
   </p>
-  <p class="text-gray-700">
+  <p class="text-ink-soft">
     <span class="font-medium">Path: </span>
     {#if finding.component && finding.translationUnit}
       <a
         href={`/components/${finding.component}/translation-unit/${finding.translationUnit}?line=${finding.startLine}&finding=${getText(finding)}&kind=${finding.kind.toLowerCase()}`}
-        class="text-blue-600 hover:underline"
+        class="text-brand hover:underline"
       >
         {finding.path}
       </a>
@@ -30,11 +30,11 @@
       {finding.path}
     {/if}
   </p>
-  <p class="text-gray-700">
+  <p class="text-ink-soft">
     <span class="font-medium">Rule:</span>
     {finding.rule}
   </p>
-  <p class="text-gray-700">
+  <p class="text-ink-soft">
     <span class="font-medium">Location:</span>
     {finding.startLine}:{finding.startColumn} - {finding.endLine}:{finding.endColumn}
   </p>

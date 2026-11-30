@@ -12,14 +12,14 @@
 </script>
 
 <div>
-  <div class="rounded bg-white p-6 shadow-md">
+  <div class="rounded bg-surface p-6 shadow-md">
     <h2 class="mb-4 text-xl font-semibold">Analysis Results</h2>
     <div class="mb-4">
-      <p class="text-gray-700">
+      <p class="text-ink-soft">
         <span class="font-medium">Total Components:</span>
         {result.components.length}
       </p>
-      <p class="text-gray-700">
+      <p class="text-ink-soft">
         <span class="font-medium">Total Nodes:</span>
         {result.totalNodes}
       </p>

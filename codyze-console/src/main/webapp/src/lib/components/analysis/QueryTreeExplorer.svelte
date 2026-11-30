@@ -202,7 +202,7 @@
       queryTree.nodeValues.length
     );
     displayedNodeCount = newCount;
-    
+
     if (newCount >= queryTree.nodeValues.length) {
       showingAllNodes = true;
     }
@@ -211,7 +211,7 @@
   // Function to show all node values at once
   function showAllNodes() {
     if (!queryTree?.nodeValues) return;
-    
+
     displayedNodeCount = queryTree.nodeValues.length;
     showingAllNodes = true;
   }
@@ -281,7 +281,7 @@
 </script>
 
 {#if !queryTree}
-  <div class="rounded border border-red-200 bg-red-50 p-4 text-red-600">
+  <div class="rounded border border-bad-line bg-bad-soft p-4 text-bad">
     Error: QueryTree data is not available
   </div>
 {:else}
@@ -298,24 +298,24 @@
           {#if hasChildren}
             <button
               onclick={toggleExpanded}
-              class="hover:bg-opacity-50 rounded px-2 py-1 text-sm hover:bg-white"
+              class="hover:bg-opacity-50 rounded px-2 py-1 text-sm hover:bg-surface"
             >
               {isExpanded ? '▼' : '▶'}
             </button>
           {:else}
             <div
               class="flex w-6 items-center justify-center text-xs {statusConfig?.textColor ||
-                'text-gray-400'}"
+                'text-ink-muted'}"
             >
               ■
             </div>
           {/if}
 
           <div class="flex items-center space-x-2">
-            <span class="rounded bg-blue-100 px-1.5 py-0.5 font-mono text-xs text-blue-700">
+            <span class="rounded bg-brand-soft px-1.5 py-0.5 font-mono text-xs text-brand">
               {queryTree.queryTreeType}
             </span>
-            <span class="bg-opacity-60 rounded bg-white px-2 py-1 font-mono text-xs">
+            <span class="bg-opacity-60 rounded bg-surface px-2 py-1 font-mono text-xs">
               {queryTree.operator}
             </span>
             <div class="flex items-center space-x-1">
@@ -334,13 +334,13 @@
         <div class="flex items-center space-x-2">
           <button
             onclick={() => openAssumptionsModal()}
-            class="bg-opacity-60 cursor-pointer rounded bg-white px-2 py-1 text-xs transition-colors hover:bg-gray-100"
+            class="bg-opacity-60 cursor-pointer rounded bg-surface px-2 py-1 text-xs transition-colors hover:bg-sunken"
             title="Click to view assumptions for this query tree"
           >
             {queryTree.confidence}
             {#if queryTree.assumptions && queryTree.assumptions.length > 0}
               <span
-                class="ml-1 text-orange-600"
+                class="ml-1 text-ink-muted"
                 title="{queryTree.assumptions.length} assumption(s)"
               >
                 ⚠
@@ -350,7 +350,7 @@
           {#if context === 'requirements'}
             <button
               onclick={() => copyDeepLink()}
-              class="rounded bg-blue-50 px-2 py-1 text-xs text-blue-600 transition-colors hover:bg-blue-100"
+              class="rounded bg-brand-soft px-2 py-1 text-xs text-brand transition-colors hover:bg-brand-line/60"
               title="Copy link to this QueryTree node"
             >
               🔗 Copy Link
@@ -361,7 +361,7 @@
               onclick={() => {
                 showCallerDetails = !showCallerDetails;
               }}
-              class="cursor-pointer font-mono text-xs text-blue-600 hover:text-blue-800 hover:underline"
+              class="cursor-pointer font-mono text-xs text-brand hover:text-brand-strong hover:underline"
               title="Click to {showCallerDetails ? 'hide' : 'show'} file location"
             >
               {#if showCallerDetails}
@@ -383,7 +383,7 @@
       <!-- String representation -->
       {#if queryTree.stringRepresentation}
         <div
-          class="bg-opacity-40 mt-2 rounded border-l-2 border-current bg-white p-2 font-mono text-sm"
+          class="bg-opacity-40 mt-2 rounded border-l-2 border-current bg-surface p-2 font-mono text-sm"
         >
           {queryTree.stringRepresentation}
         </div>
@@ -392,9 +392,9 @@
       <!-- Node (if present) -->
       {#if queryTree.node}
         <div
-          class="bg-opacity-60 mt-2 rounded border-l-2 border-purple-300 bg-purple-50 p-2 text-xs"
+          class="bg-opacity-60 mt-2 rounded border-l-2 border-concept-line bg-concept-soft p-2 text-xs"
         >
-          <div class="mb-2 font-medium text-purple-700">🎯 Associated Node:</div>
+          <div class="mb-2 font-medium text-concept">🎯 Associated Node:</div>
           <QueryTreeNodeValue node={queryTree.node} {baseUrl} queryTreeId={queryTree.id} />
         </div>
       {/if}
@@ -402,9 +402,9 @@
       <!-- Node Values (if present) -->
       {#if queryTree.nodeValues && queryTree.nodeValues.length > 0}
         <div
-          class="bg-opacity-60 mt-2 rounded border-l-2 border-purple-300 bg-purple-50 p-2 text-xs"
+          class="bg-opacity-60 mt-2 rounded border-l-2 border-concept-line bg-concept-soft p-2 text-xs"
         >
-          <div class="mb-2 font-medium text-purple-700">
+          <div class="mb-2 font-medium text-concept">
             🔗 Found Nodes ({queryTree.nodeValues.length}):
           </div>
           <div class="space-y-1">
@@ -412,27 +412,27 @@
               <QueryTreeNodeValue {node} {baseUrl} queryTreeId={queryTree?.id} />
             {/each}
           </div>
-          
+
           <!-- Load more button for node values -->
           {#if displayedNodeCount < queryTree.nodeValues.length}
             <div class="mt-3 flex justify-center space-x-2">
               <button
                 onclick={loadMoreNodes}
-                class="inline-flex items-center rounded-md border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-medium text-purple-700 shadow-sm hover:bg-purple-100 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2"
+                class="inline-flex items-center rounded-md border border-concept-line bg-concept-soft px-3 py-1.5 text-xs font-medium text-concept shadow-sm hover:bg-concept-line/60 focus:ring-2 focus:ring-concept focus:ring-offset-2 focus:outline-none"
               >
                 Show more ({displayedNodeCount} of {queryTree.nodeValues.length})
               </button>
               {#if queryTree.nodeValues.length - displayedNodeCount > NODE_VALUES_BATCH_SIZE}
                 <button
                   onclick={showAllNodes}
-                  class="inline-flex items-center rounded-md border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-medium text-purple-700 shadow-sm hover:bg-purple-100 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2"
+                  class="inline-flex items-center rounded-md border border-concept-line bg-concept-soft px-3 py-1.5 text-xs font-medium text-concept shadow-sm hover:bg-concept-line/60 focus:ring-2 focus:ring-concept focus:ring-offset-2 focus:outline-none"
                 >
                   Show all {queryTree.nodeValues.length}
                 </button>
               {/if}
             </div>
           {:else if queryTree.nodeValues.length > NODE_VALUES_BATCH_SIZE && showingAllNodes}
-            <div class="mt-3 text-center text-xs text-purple-600">
+            <div class="mt-3 text-center text-xs text-concept">
               All {queryTree.nodeValues.length} nodes shown
             </div>
           {/if}
@@ -444,12 +444,12 @@
     {#if isExpanded && hasChildren}
       <div class="children">
         {#if loadingChildren}
-          <div class="flex items-center space-x-2 p-2 text-sm text-gray-600">
-            <div class="h-4 w-4 animate-spin rounded-full border-b-2 border-gray-600"></div>
+          <div class="flex items-center space-x-2 p-2 text-sm text-ink-soft">
+            <div class="h-4 w-4 animate-spin rounded-full border-b-2 border-ink-soft"></div>
             <span>Loading children...</span>
           </div>
         {:else if loadError}
-          <div class="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-600">
+          <div class="rounded border border-bad-line bg-bad-soft p-2 text-sm text-bad">
             <div class="font-medium">Failed to load children:</div>
             <div class="mt-1">{loadError}</div>
           </div>
@@ -471,11 +471,11 @@
               <button
                 onclick={loadMoreChildren}
                 disabled={loadingMore}
-                class="inline-flex items-center rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                class="inline-flex items-center rounded-md border border-line-strong bg-surface px-3 py-2 text-sm font-medium text-ink-soft shadow-sm hover:bg-canvas focus:ring-2 focus:ring-brand focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {#if loadingMore}
                   <div
-                    class="mr-2 h-4 w-4 animate-spin rounded-full border-b-2 border-gray-600"
+                    class="mr-2 h-4 w-4 animate-spin rounded-full border-b-2 border-ink-soft"
                   ></div>
                   Loading...
                 {:else}
@@ -484,7 +484,7 @@
               </button>
             </div>
           {:else if queryTree?.childrenIds && queryTree.childrenIds.length > BATCH_SIZE}
-            <div class="mt-4 ml-6 text-center text-sm text-gray-600">
+            <div class="mt-4 ml-6 text-center text-sm text-ink-soft">
               All {queryTree.childrenIds.length} children loaded
             </div>
           {/if}
@@ -517,7 +517,7 @@
   }
 
   .children {
-    border-left: 2px solid #e5e7eb;
+    border-left: 2px solid var(--cz-line);
     position: relative;
     margin-left: 26px; /* Move line even further to the right */
     padding-left: 24px; /* Space between line and content */
@@ -530,14 +530,14 @@
     left: -2px;
     width: 2px;
     height: 16px;
-    background: #e5e7eb;
+    background: var(--cz-line);
   }
 
   .toast-notification {
     position: fixed;
     top: 20px;
     right: 20px;
-    background: #10b981;
+    background: var(--cz-ok);
     color: white;
     padding: 12px 20px;
     border-radius: 8px;

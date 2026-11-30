@@ -10,27 +10,27 @@
   // Status styling configuration
   const statusConfig = {
     FULFILLED: {
-      bgColor: 'bg-green-50',
-      textColor: 'text-green-700',
-      badgeColor: 'bg-green-100 text-green-800',
+      bgColor: 'bg-ok-soft',
+      textColor: 'text-ok',
+      badgeColor: 'bg-ok-soft text-ok',
       icon: '✓'
     },
     NOT_FULFILLED: {
-      bgColor: 'bg-red-50',
-      textColor: 'text-red-700',
-      badgeColor: 'bg-red-100 text-red-800',
+      bgColor: 'bg-bad-soft',
+      textColor: 'text-bad',
+      badgeColor: 'bg-bad-soft text-bad-strong',
       icon: '✕'
     },
     REJECTED: {
-      bgColor: 'bg-orange-50',
-      textColor: 'text-orange-700',
-      badgeColor: 'bg-orange-100 text-orange-800',
+      bgColor: 'bg-sunken',
+      textColor: 'text-ink-muted',
+      badgeColor: 'bg-sunken text-ink-muted',
       icon: '⚠'
     },
     UNDECIDED: {
-      bgColor: 'bg-yellow-50',
-      textColor: 'text-yellow-700',
-      badgeColor: 'bg-yellow-100 text-yellow-800',
+      bgColor: 'bg-warn-soft',
+      textColor: 'text-warn',
+      badgeColor: 'bg-warn-soft text-warn',
       icon: '?'
     }
   };
@@ -40,7 +40,7 @@
   );
 </script>
 
-<div class="rounded-lg border p-6 {config.bgColor} border-gray-200">
+<div class="rounded-lg border p-6 {config.bgColor} border-line">
   <div class="flex items-start justify-between">
     <div class="flex-1">
       <div class="mb-2 flex items-center space-x-3">
@@ -55,12 +55,12 @@
         </span>
       </div>
 
-      <p class="mb-2 text-sm text-gray-600">
+      <p class="mb-2 text-sm text-ink-soft">
         <strong>ID:</strong>
         {requirement.id}
       </p>
 
-      <p class="mb-4 text-sm text-gray-600">
+      <p class="mb-4 text-sm text-ink-soft">
         <strong>Category:</strong>
         {requirement.categoryId}
       </p>

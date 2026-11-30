@@ -15,12 +15,12 @@
   function getAssumptionStatusColor(status: string): string {
     switch (status) {
       case 'Accepted':
-        return 'text-green-700 bg-green-50 border-green-200';
+        return 'text-ok bg-ok-soft border-ok-line';
       case 'Rejected':
-        return 'text-red-700 bg-red-50 border-red-200';
+        return 'text-bad bg-bad-soft border-bad-line';
       case 'Undecided':
       default:
-        return 'text-yellow-700 bg-yellow-50 border-yellow-200';
+        return 'text-warn bg-warn-soft border-warn-line';
     }
   }
 
@@ -95,7 +95,7 @@
       >
         {assumption.status}
       </span>
-      <span class="text-xs text-gray-600">
+      <span class="text-xs text-ink-soft">
         {getAssumptionTypeDisplay(assumption.assumptionType)}
       </span>
     </div>
@@ -104,7 +104,7 @@
     <div class="copy-dropdown-container relative">
       <button
         onclick={() => (showCopyDropdown = !showCopyDropdown)}
-        class="flex items-center space-x-1 rounded px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-800"
+        class="flex items-center space-x-1 rounded px-2 py-1 text-xs text-ink-soft transition-colors hover:bg-sunken hover:text-ink"
         title="Copy options"
       >
         <svg class="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -128,15 +128,15 @@
 
       {#if showCopyDropdown}
         <div
-          class="absolute top-full right-0 z-10 mt-1 min-w-48 rounded-md border border-gray-200 bg-white shadow-lg"
+          class="absolute top-full right-0 z-10 mt-1 min-w-48 rounded-md border border-line bg-surface shadow-lg"
         >
           <div class="py-1">
             <button
               onclick={copyId}
-              class="flex w-full items-center px-3 py-2 text-xs text-gray-700 transition-colors hover:bg-gray-100"
+              class="flex w-full items-center px-3 py-2 text-xs text-ink-soft transition-colors hover:bg-sunken"
             >
               <svg
-                class="mr-2 h-3 w-3 text-gray-500"
+                class="mr-2 h-3 w-3 text-ink-muted"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -152,10 +152,10 @@
             </button>
             <button
               onclick={copyAcceptDSL}
-              class="flex w-full items-center px-3 py-2 text-xs text-gray-700 transition-colors hover:bg-gray-100"
+              class="flex w-full items-center px-3 py-2 text-xs text-ink-soft transition-colors hover:bg-sunken"
             >
               <svg
-                class="mr-2 h-3 w-3 text-green-500"
+                class="mr-2 h-3 w-3 text-ok"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -171,10 +171,10 @@
             </button>
             <button
               onclick={copyRejectDSL}
-              class="flex w-full items-center px-3 py-2 text-xs text-gray-700 transition-colors hover:bg-gray-100"
+              class="flex w-full items-center px-3 py-2 text-xs text-ink-soft transition-colors hover:bg-sunken"
             >
               <svg
-                class="mr-2 h-3 w-3 text-red-500"
+                class="mr-2 h-3 w-3 text-bad"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -203,10 +203,10 @@
 
   <!-- Assumption Details -->
   {#if assumption.node || assumption.nodeId || assumption.edgeLabel || assumption.assumptionScopeId}
-    <div class="space-y-2 border-t pt-3 text-xs text-gray-600">
+    <div class="space-y-2 border-t pt-3 text-xs text-ink-soft">
       {#if assumption.node}
         <div>
-          <div class="mb-1 font-medium text-purple-700">🎯 Related Node:</div>
+          <div class="mb-1 font-medium text-concept">🎯 Related Node:</div>
           <QueryTreeNodeValue node={assumption.node} />
         </div>
       {:else if assumption.nodeId}

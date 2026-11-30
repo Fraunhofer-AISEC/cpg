@@ -21,7 +21,7 @@
   let conceptsFile = $state<string | undefined>(undefined);
 </script>
 
-<div class="mb-6 rounded bg-white p-6 shadow-md">
+<div class="mb-6 rounded bg-surface p-6 shadow-md">
   <h2 class="mb-4 text-xl font-semibold">Generate CPG</h2>
   <form
     onsubmit={(e) => {
@@ -65,6 +65,6 @@
   </form>
 
   {#if error}
-    <div class="mt-4 rounded bg-red-100 p-3 text-red-700">{error}</div>
+    <div class="mt-4 rounded bg-bad-soft p-3 text-bad">{error}</div>
   {/if}
 </div>

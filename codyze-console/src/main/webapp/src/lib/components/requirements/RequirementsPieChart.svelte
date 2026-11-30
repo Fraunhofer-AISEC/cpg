@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { requirementStateColors, token } from '$lib/theme/tokens';
   import { onMount } from 'svelte';
   import { Chart, registerables } from 'chart.js';
 
@@ -40,20 +41,8 @@
         datasets: [
           {
             data: [fulfilled, notFulfilled, rejected, undecided, notYetEvaluated],
-            backgroundColor: [
-              'rgb(34, 197, 94)', // green-500 - matches fulfilled cards
-              'rgb(239, 68, 68)', // red-500 - matches not fulfilled cards
-              'rgb(249, 115, 22)', // orange-500 - matches rejected cards
-              'rgb(234, 179, 8)', // yellow-500 - matches undecided cards
-              'rgb(107, 114, 128)' // gray-500 - matches not yet evaluated cards
-            ],
-            borderColor: [
-              'rgb(255, 255, 255)', // white borders for clean look
-              'rgb(255, 255, 255)',
-              'rgb(255, 255, 255)',
-              'rgb(255, 255, 255)',
-              'rgb(255, 255, 255)'
-            ],
+            backgroundColor: requirementStateColors(),
+            borderColor: token('surface'),
             borderWidth: 2
           }
         ]
