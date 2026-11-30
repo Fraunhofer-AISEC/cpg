@@ -1,4 +1,5 @@
 import type { CallSiteJSON, FunctionCallStatsJSON, NodeJSON, OverlayJSON } from '$lib/types';
+import { endpoints, getJsonOrNull, type TranslationUnitPart } from '$lib/api';
 
 /** What the code viewer shows about a file without any interaction. */
 export interface FileOverview {
@@ -44,10 +45,7 @@ export function overlaysInFunction(fn: FunctionCallStatsJSON, overview: FileOver
 
 /** Fetches the concepts and operations of all translation units of a component. */
 export async function getComponentOverlays(componentName: string): Promise<OverlayJSON[]> {
-  const res = await fetch(`/api/component/${encodeURIComponent(componentName)}/overlays`).catch(
-    () => null
-  );
-  return res?.ok ? res.json().catch(() => []) : [];
+  return (await getJsonOrNull<OverlayJSON[]>(endpoints.componentOverlays(componentName))) ?? [];
 }
 
 /** The number of concepts and operations per translation unit (by ID). */
@@ -69,11 +67,8 @@ export async function getFileOverview(
   componentName: string,
   unitId: string
 ): Promise<FileOverview | null> {
-  const base = `/api/component/${encodeURIComponent(componentName)}/translation-unit/${unitId}`;
-  const load = async <T>(path: string): Promise<T | null> => {
-    const res = await fetch(`${base}/${path}`).catch(() => null);
-    return res?.ok ? res.json().catch(() => null) : null;
-  };
+  const load = <T>(part: TranslationUnitPart) =>
+    getJsonOrNull<T>(endpoints.translationUnitPart(componentName, unitId, part));
   const [functions, calls, overlays] = await Promise.all([
     load<FunctionCallStatsJSON[]>('functions'),
     load<CallSiteJSON[]>('calls'),

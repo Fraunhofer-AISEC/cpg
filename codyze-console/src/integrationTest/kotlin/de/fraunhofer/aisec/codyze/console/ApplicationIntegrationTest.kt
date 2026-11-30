@@ -40,7 +40,7 @@ class ApplicationIntegrationTest {
         application { configureWebconsole(ConsoleService()) }
         val client = createClient { install(ContentNegotiation) { json() } }
         val response =
-            client.post("/api/analyze") {
+            client.post("/api/analyses") {
                 contentType(ContentType.Application.Json)
                 setBody(
                     AnalyzeRequestJSON(
@@ -56,7 +56,7 @@ class ApplicationIntegrationTest {
         var result = response.body<AnalysisResultJSON>()
         assertEquals(1, result.components.size)
 
-        client.post("/api/reanalyze") {}
+        client.post("/api/analyses/rerun") {}
         assertEquals(HttpStatusCode.OK, response.status)
 
         result = response.body<AnalysisResultJSON>()

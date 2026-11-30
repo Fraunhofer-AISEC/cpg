@@ -136,11 +136,12 @@ fun Application.configureWebconsole(
  */
 fun Application.configureRouting(service: ConsoleService, chatService: ChatService? = null) {
     routing {
-        apiRoutes(service, chatEnabled = chatService != null)
-        // Chat routes are only reachable when an LLM provider is configured (see
-        // ChatService.createIfConfigExist), so chatService won't be null.
+        apiRoutes(service)
+        // The chat needs a configured LLM provider (see ChatService.createIfConfigExist)
         if (chatService != null) {
             chatRoutes(chatService)
+        } else {
+            chatUnavailableRoutes()
         }
         frontendRoutes()
     }

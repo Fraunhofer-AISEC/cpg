@@ -1,7 +1,7 @@
 import { throwError } from '$lib/errors';
-import type { NodeJSON, TranslationUnitJSON, ConceptInfo } from '$lib/types';
-import { groupConcepts } from '$lib/concepts';
+import type { NodeJSON, TranslationUnitJSON } from '$lib/types';
 import type { PageLoad } from './$types';
+import { endpoints } from '$lib/api';
 
 export const load: PageLoad = async ({ fetch, params, parent }) => {
   // Get component data from parent layout
@@ -9,19 +9,19 @@ export const load: PageLoad = async ({ fetch, params, parent }) => {
 
   // General information about the translation unit.
   const translationUnit: TranslationUnitJSON = await fetch(
-    `/api/component/${params.componentName}/translation-unit/${params.unitId}`
+    endpoints.translationUnit(params.componentName, params.unitId)
   )
     .then(throwError)
     .then((res) => res.json());
 
   // Out node information
   const astNodes: NodeJSON[] = await fetch(
-    `/api/component/${params.componentName}/translation-unit/${params.unitId}/ast-nodes`
+    endpoints.translationUnitPart(params.componentName, params.unitId, 'ast-nodes')
   )
     .then(throwError)
     .then((res) => res.json());
   const overlayNodes: NodeJSON[] = await fetch(
-    `/api/component/${params.componentName}/translation-unit/${params.unitId}/overlay-nodes`
+    endpoints.translationUnitPart(params.componentName, params.unitId, 'overlay-nodes')
   )
     .then(throwError)
     .then((res) => res.json());

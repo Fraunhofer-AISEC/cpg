@@ -1,22 +1,26 @@
 import type { NodeDetailsJSON, NodeJSON } from '$lib/types';
+import { ApiError, endpoints, getJson } from '$lib/api';
 
 // Node details do not change during a session (except for added concepts), so requests are shared
 const cache = new Map<string, Promise<NodeDetailsJSON | null>>();
 // The same for the lookups by position, e.g. while hovering over the code
 const positionCache = new Map<string, Promise<NodeDetailsJSON | null>>();
 
+// A node that does not exist has no details; other errors are thrown
 async function fetchDetails(url: string): Promise<NodeDetailsJSON | null> {
-  const res = await fetch(url);
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Failed to load node details: ${res.statusText}`);
-  return res.json();
+  try {
+    return await getJson<NodeDetailsJSON>(url);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
 }
 
 /** Returns the details of the node with the given ID, or null if it does not exist. */
 export function getNodeDetails(nodeId: string): Promise<NodeDetailsJSON | null> {
   let request = cache.get(nodeId);
   if (!request) {
-    request = fetchDetails(`/api/node/${nodeId}`);
+    request = fetchDetails(endpoints.node(nodeId));
     request.catch(() => cache.delete(nodeId));
     cache.set(nodeId, request);
   }
@@ -35,12 +39,16 @@ export function getNodeDetailsAt(
   column: number,
   end?: { line: number; column: number }
 ): Promise<NodeDetailsJSON | null> {
-  const endQuery = end ? `&endLine=${end.line}&endColumn=${end.column}` : '';
-  const key = `${componentName}/${unitId}/${line}/${column}${endQuery}`;
+  const key = `${componentName}/${unitId}/${line}/${column}${end ? `-${end.line}/${end.column}` : ''}`;
   let request = positionCache.get(key);
   if (!request) {
     request = fetchDetails(
-      `/api/component/${encodeURIComponent(componentName)}/translation-unit/${unitId}/node-at?line=${line}&column=${column}${endQuery}`
+      endpoints.nodeAt(componentName, unitId, {
+        line,
+        column,
+        endLine: end?.line,
+        endColumn: end?.column
+      })
     ).then((details) => {
       if (details) cache.set(details.node.id, Promise.resolve(details));
       return details;

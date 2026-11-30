@@ -1,4 +1,5 @@
 import type { NodeJSON, NodePathsJSON, NodeSliceJSON } from '$lib/types';
+import { ApiError, endpoints, getJson, postJson } from '$lib/api';
 
 /**
  * Slices of the program dependence graph (PDG) of a function: the statements that affect a
@@ -71,11 +72,14 @@ export interface SliceCounts {
 const sliceCache = new Map<string, Promise<GraphSlice | null>>();
 const countsCache = new Map<string, Promise<SliceCounts | null>>();
 
+// A node that does not exist has no slice; other errors are thrown
 async function fetchJson<T>(url: string): Promise<T | null> {
-  const res = await fetch(url);
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Failed to load the dependence graph: ${res.statusText}`);
-  return res.json();
+  try {
+    return await getJson<T>(url);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
 }
 
 /** The slice around the statement of a node in the given graph. */
@@ -90,7 +94,11 @@ export function getGraphSlice(
   let request = sliceCache.get(key);
   if (!request) {
     request = fetchJson<GraphSlice>(
-      `/api/node/${nodeId}/${graph.toLowerCase()}?direction=${direction.toLowerCase()}&hops=${hops}&scope=${scope}`
+      endpoints.slice(nodeId, graph.toLowerCase() as 'pdg' | 'dfg' | 'cdg', {
+        direction: direction.toLowerCase() as 'backward' | 'forward',
+        hops,
+        scope
+      })
     );
     request.catch(() => sliceCache.delete(key));
     sliceCache.set(key, request);
@@ -107,7 +115,7 @@ export function getSliceCounts(
   const key = `${nodeId}/${hops}/${scope}`;
   let request = countsCache.get(key);
   if (!request) {
-    request = fetchJson<SliceCounts>(`/api/node/${nodeId}/pdg-counts?hops=${hops}&scope=${scope}`);
+    request = fetchJson<SliceCounts>(endpoints.sliceCounts(nodeId, { hops, scope }));
     request.catch(() => countsCache.delete(key));
     countsCache.set(key, request);
   }
@@ -289,13 +297,7 @@ export async function getEvidenceGraph(
   steps: EvidenceStep[],
   cited: string[]
 ): Promise<EvidenceGraph> {
-  const res = await fetch('/api/graph/evidence', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ steps, cited })
-  });
-  if (!res.ok) throw new Error(`Failed to load the evidence: ${res.statusText}`);
-  return res.json();
+  return postJson<EvidenceGraph>(endpoints.evidenceGraph, { steps, cited });
 }
 
 /**
@@ -303,11 +305,5 @@ export async function getEvidenceGraph(
  * [paths] is the result of the tool as it returned it.
  */
 export async function getPathsGraph(paths: NodePathsJSON): Promise<GraphSlice> {
-  const res = await fetch('/api/graph/from-paths', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(paths)
-  });
-  if (!res.ok) throw new Error(`Failed to load the paths: ${res.statusText}`);
-  return res.json();
+  return postJson<GraphSlice>(endpoints.pathsGraph, paths);
 }

@@ -179,8 +179,9 @@ The following diagram shows the interaction between the main components during a
 Frontend            Backend              LLM               MCP Server
 (Svelte)           (ChatService)      (Gemini/OpenAI)       (cpg-ai) 
    |                    |                    |                   |
-   | POST /api/chat     |                    |                   |
-   | {messages}         |                    |                   |
+   | POST /api/chat/    |                    |                   |
+   | sessions/{id}/     |                    |                   |
+   | messages           |                    |                   |
    |------------------->|                    |                   |
    |                    |                    |                   |
    |                    |  AIAgent (Koog)    |                   |
@@ -219,5 +220,6 @@ with `ChatMemory`. Besides `text` and `tool_result`, the stream contains further
 
 The analysis and the agent share one graph: after an analysis, the console registers its `TranslationResult` as the session of
 the project in the MCP server, which runs in the same process. Concepts that the agent applies therefore show up in the UI.
-The agent page itself reads the graph through the REST API of the console (e.g. `/api/node/{id}`, `.../node-at`,
-`.../functions`, `.../calls`, `.../overlays`, `/api/diagnostics` and the graph endpoints); `Router.kt` documents all endpoints.
+The agent page itself reads the graph through the REST API of the console (e.g. `/api/nodes/{id}`, `.../node-at`,
+`.../functions`, `.../calls`, `.../overlays`, `/api/diagnostics` and `/api/graphs/...`); `Router.kt` documents all endpoints
+and the scheme they follow, and `src/main/webapp/src/lib/api.ts` is the only place in the frontend that builds their paths.

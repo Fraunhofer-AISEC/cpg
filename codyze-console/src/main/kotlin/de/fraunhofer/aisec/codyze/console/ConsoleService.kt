@@ -220,15 +220,15 @@ class ConsoleService {
 
     /**
      * Returns the nodes for the given translation unit ID for the specified component as a list of
-     * [NodeJSON].
+     * [NodeJSON], or null if there is no such translation unit.
      */
     fun getNodesForTranslationUnit(
         componentName: String,
         id: String,
         overlayNodes: Boolean,
-    ): List<NodeJSON> {
-        return findTranslationUnit(componentName, id)?.cpgTU?.let { extractNodes(it, overlayNodes) }
-            ?: emptyList()
+    ): List<NodeJSON>? {
+        val translationUnit = findTranslationUnit(componentName, id) ?: return null
+        return translationUnit.cpgTU?.let { extractNodes(it, overlayNodes) } ?: emptyList()
     }
 
     /**
