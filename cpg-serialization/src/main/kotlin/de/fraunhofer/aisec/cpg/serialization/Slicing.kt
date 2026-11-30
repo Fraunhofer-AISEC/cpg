@@ -59,8 +59,10 @@ private const val MAX_VISITED_STATES = 100_000
  * @property variable For a data dependence, the name of the variable whose value flows, if any.
  * @property branch For a control dependence, the branch of the condition the dependent node is
  *   executed in, if it is a single one.
- * @property through For a dependence through a called function, the call it goes through, e.g. from
- *   an argument through the parameter and the return value of the function to the call.
+ * @property through For a summary of a dependence through a called function: the call it goes
+ *   through, e.g. from an argument through the parameter and the return value of the function to
+ *   the call. The dependences inside of the called function are part of the slice as well, with
+ *   [through] being `null`.
  */
 class SliceDependence(
     val from: Node,
@@ -72,14 +74,17 @@ class SliceDependence(
 )
 
 /**
- * A slice of the program dependence graph within a function: the nodes of the [function] that
- * affect the [criterion] ([SliceDirection.BACKWARD]) or are affected by it
- * ([SliceDirection.FORWARD]), and the dependences between them.
+ * A slice of the program dependence graph of a function: the nodes that affect the [criterion]
+ * ([SliceDirection.BACKWARD]) or are affected by it ([SliceDirection.FORWARD]), and the dependences
+ * between them. It contains the nodes of the [function] and of the functions it calls, as far as
+ * dependences of the slice lead through them.
  *
  * @property root The node the slice was computed for.
  * @property criterion The nodes the slice starts from: [root] and its parts, e.g. the arguments of
  *   a call.
  * @property nodes The nodes of the [function] in the slice, including the [criterion].
+ * @property calleeNodes The nodes in the functions called from the [function] that dependences of
+ *   the slice lead through, e.g. the parameters and return values of a called function.
  * @property boundary The nodes outside of the [function] that dependences of the slice lead to,
  *   e.g. the arguments of the callers of a parameter. Their dependences are not followed.
  * @property truncated Whether the slice is incomplete because it reached an upper bound.
@@ -90,6 +95,7 @@ class Slice(
     val direction: SliceDirection,
     val function: Function?,
     val nodes: Set<Node>,
+    val calleeNodes: Set<Node>,
     val boundary: Set<Node>,
     val dependences: List<SliceDependence>,
     val truncated: Boolean,
@@ -138,13 +144,15 @@ private class SliceState(
  *
  * A call to a function with a body is followed into that function and back to the same call, e.g.
  * from the value of the call through its return values to the parameters and the arguments that
- * flow into them. The nodes of the called function are not part of the slice: the dependence
- * connects the nodes of the function of the slice it was entered from and returned to, see
- * [SliceDependence.through]. Dependences that leave the function otherwise end in the boundary.
+ * flow into them. The nodes the traversal passes in the called function become [Slice.calleeNodes],
+ * and the nodes of the function of the slice it was entered from and returned to are connected by a
+ * summary dependence, see [SliceDependence.through]. Dependences that leave the function otherwise
+ * end in the boundary.
  */
 private class SliceCollector(val root: Node, val direction: SliceDirection) {
     val function = root.sliceFunction
     val nodes = identitySetOf<Node>()
+    val calleeNodes = identitySetOf<Node>()
     val boundary = identitySetOf<Node>()
     val dependences = LinkedHashMap<List<Any?>, SliceDependence>()
     var truncated = false
@@ -237,21 +245,22 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
                     ContextSensitive,
                 )
             for ((next, edge, context) in steps) {
+                addDependence(
+                    state.node,
+                    next,
+                    (edge as? ProgramDependence)?.dependence ?: DependenceType.DATA,
+                    (edge as? ControlDependence)?.branches?.singleOrNull(),
+                    null,
+                )
                 // Inside of a called function: part of the call it was entered from
                 if (!context.callStack.isEmpty()) {
+                    calleeNodes += next
                     val through = state.through ?: context.callStack.toList().last()
                     enqueue(SliceState(next, context, current, through))
                     continue
                 }
-                if (state.through == null) {
-                    addDependence(
-                        current,
-                        next,
-                        (edge as? ProgramDependence)?.dependence ?: DependenceType.DATA,
-                        (edge as? ControlDependence)?.branches?.singleOrNull(),
-                        null,
-                    )
-                } else {
+                // Back from a called function: the summary of the dependence through it
+                if (state.through != null) {
                     addDependence(current, next, DependenceType.DATA, null, state.through)
                 }
                 when {
@@ -269,10 +278,10 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
 }
 
 /**
- * The slice of the program dependence graph around this node within its function: the nodes that
- * affect it ([SliceDirection.BACKWARD]) or are affected by it ([SliceDirection.FORWARD]). Calls are
- * followed into the functions they call and back (see [SliceDependence.through]); other dependences
- * that leave the function end in [Slice.boundary].
+ * The slice of the program dependence graph around this node in its function: the nodes that affect
+ * it ([SliceDirection.BACKWARD]) or are affected by it ([SliceDirection.FORWARD]). Calls are
+ * followed into the functions they call and back (see [Slice.calleeNodes] and
+ * [SliceDependence.through]); other dependences that leave the function end in [Slice.boundary].
  */
 fun Node.slice(direction: SliceDirection): Slice {
     val collector = SliceCollector(this, direction)
@@ -282,6 +291,7 @@ fun Node.slice(direction: SliceDirection): Slice {
         direction = direction,
         function = collector.function,
         nodes = collector.nodes,
+        calleeNodes = collector.calleeNodes,
         boundary = collector.boundary,
         dependences = collector.dependences.values.toList(),
         truncated = collector.truncated,
@@ -296,6 +306,7 @@ fun Slice.toJSON(): SliceJSON =
         direction = direction,
         function = function?.toRefJSON(),
         nodes = nodes.map { it.toRefJSON() },
+        calleeNodes = calleeNodes.map { it.toRefJSON() },
         boundary = boundary.map { it.toRefJSON() },
         dependences =
             dependences.map {

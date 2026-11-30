@@ -39,6 +39,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
+import de.fraunhofer.aisec.cpg.helpers.identitySetOf
 import de.fraunhofer.aisec.cpg.serialization.CallStatus
 import de.fraunhofer.aisec.cpg.serialization.Slice
 import de.fraunhofer.aisec.cpg.serialization.SliceDirection
@@ -130,9 +131,10 @@ private fun Node.toStatementJSON(kind: StatementKind, depth: Int, more: Int): St
 }
 
 /**
- * Groups the nodes of this slice by their statements (see [enclosingStatement]) and keeps the
- * statements up to [hops] dependences away from the statement of [Slice.root]. A dependence between
- * nodes of two statements is a dependence between the statements; the nodes outside of the function
+ * Groups the nodes of this slice in its function by their statements (see [enclosingStatement]) and
+ * keeps the statements up to [hops] dependences away from the statement of [Slice.root]. The nodes
+ * of called functions ([Slice.calleeNodes]) are not shown. A dependence between nodes of two
+ * statements is a dependence between the statements; the nodes outside of the function
  * ([Slice.boundary]) become stubs next to the statements that depend on them or that they depend
  * on.
  */
@@ -142,10 +144,17 @@ fun Slice.toStatementGraph(hops: Int): StatementGraphJSON {
     val rootStatement = statementOf(root)
     val stubIds = boundary.mapTo(HashSet()) { statementOf(it).id }
 
-    // The dependences between statements, by the statement they lead to in the direction of the
-    // slice
+    // The dependences between statements. Only the nodes of the function and the boundary are
+    // shown: the nodes of called functions are left out, the summaries of the dependences through
+    // them connect the statements of the function instead
+    val shownNodes =
+        identitySetOf<Node>().apply {
+            addAll(nodes)
+            addAll(boundary)
+        }
     val dependences = LinkedHashMap<List<Any?>, StatementDependence>()
     for (dependence in this.dependences) {
+        if (dependence.from !in shownNodes || dependence.to !in shownNodes) continue
         val from = statementOf(dependence.from)
         val to = statementOf(dependence.to)
         if (from === to || from is Block || to is Block) continue

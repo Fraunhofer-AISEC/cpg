@@ -197,7 +197,7 @@ enum class SliceDirection {
 
 /**
  * JSON data class for a [SliceDependence]: a dependence between two nodes of a slice, by their IDs.
- * [through] is the ID of the call a dependence through a called function goes through.
+ * For a summary of a dependence through a called function, [through] is the ID of the call.
  */
 @Serializable
 data class SliceDependenceJSON(
@@ -217,6 +217,7 @@ data class SliceJSON(
     val direction: SliceDirection,
     val function: NodeJSON?,
     val nodes: List<NodeJSON>,
+    val calleeNodes: List<NodeJSON>,
     val boundary: List<NodeJSON>,
     val dependences: List<SliceDependenceJSON>,
     val truncated: Boolean,
