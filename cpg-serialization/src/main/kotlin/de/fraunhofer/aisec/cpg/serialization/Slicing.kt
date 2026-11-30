@@ -27,12 +27,14 @@ package de.fraunhofer.aisec.cpg.serialization
 
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
-import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ControlDependence
 import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ProgramDependence
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
-import de.fraunhofer.aisec.cpg.graph.expressions.Reference
+import de.fraunhofer.aisec.cpg.graph.expressions.Call
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
+import de.fraunhofer.aisec.cpg.helpers.identitySetOf
+import java.util.IdentityHashMap
 import kotlin.uuid.Uuid
 import kotlinx.serialization.Serializable
 
@@ -54,8 +56,9 @@ private val Node.sliceFunction: Function?
     get() = this as? Function ?: firstParentOrNull<Function>()
 
 /**
- * A dependence between two statements, before it is turned into JSON. Nodes are compared by their
- * ID, not structurally, see [key].
+ * A dependence between two statements, before it is turned into JSON. It is derived from a
+ * dependence between two nodes of these statements. Nodes are compared by their ID, not
+ * structurally, see [key].
  */
 private class StatementDependence(
     val from: Node,
@@ -66,7 +69,16 @@ private class StatementDependence(
     val key = listOf(from.id, to.id, kind, label)
 }
 
-private class SliceCollector(root: Node, val direction: SliceDirection, val hops: Int) {
+/**
+ * Collects the slice around [root] within its function. The traversal follows the program
+ * dependence graph from node to node, starting at the nodes of [root], and maps every node it
+ * reaches to its statement (see [enclosingStatement]). The statements and the dependences between
+ * them form the result.
+ *
+ * The distance of a statement is the number of statements a chain of dependences crosses to reach
+ * it, so dependences between nodes of the same statement do not count as a hop.
+ */
+private class SliceCollector(val root: Node, val direction: SliceDirection, val hops: Int) {
     val rootStatement = root.enclosingStatement()
     val function = rootStatement.sliceFunction
     /** The statements of the slice, by their ID, and their distance from the root */
@@ -77,95 +89,170 @@ private class SliceCollector(root: Node, val direction: SliceDirection, val hops
     val dependences = LinkedHashMap<List<Any?>, StatementDependence>()
     var truncated = false
 
+    /**
+     * The nodes the slice starts from: [root] and its parts, e.g. the arguments of a call. The name
+     * of a call stands for the call, not for the function it refers to.
+     */
+    private val criterion =
+        identitySetOf<Node>().apply {
+            val call = root.astParent as? Call
+            addAll((if (call != null && call.callee === root) call else root).statementMembers())
+        }
+
     init {
         if (function != null) collect()
     }
 
-    private fun isInFunction(statement: Node) = statement.sliceFunction === function
+    private fun isInFunction(node: Node) = node.sliceFunction === function
 
-    /** The dependences of a statement in the direction of the slice. */
-    private fun dependencesOf(statement: Node): List<StatementDependence> =
-        statement.statementMembers().flatMap { member ->
-            val edges =
-                if (direction == SliceDirection.BACKWARD) member.prevPDGEdges
-                else member.nextPDGEdges
-            edges.mapNotNull { edge ->
-                val kind =
-                    when ((edge as? ProgramDependence)?.dependence) {
-                        DependenceType.DATA -> GraphEdgeKind.DATA
-                        DependenceType.CONTROL -> GraphEdgeKind.CONTROL
-                        null -> return@mapNotNull null
+    /**
+     * The nodes that [node] depends on ([SliceDirection.BACKWARD]) or that depend on it
+     * ([SliceDirection.FORWARD]), each with the dependence between their statements, from the
+     * statement that is depended on to the dependent one.
+     *
+     * Besides the edges of the program dependence graph, a call depends on its arguments and its
+     * base. In the program dependence graph, the arguments of a call to a function with a body flow
+     * into its parameters and the call receives the return values of the function, both outside of
+     * the function of the slice. This summary connects the arguments to the call within it.
+     */
+    private fun neighbours(node: Node): List<Pair<Node, StatementDependence>> {
+        val result = mutableListOf<Pair<Node, StatementDependence>>()
+        val edges =
+            if (direction == SliceDirection.BACKWARD) node.prevPDGEdges else node.nextPDGEdges
+        for (edge in edges) {
+            val kind =
+                when ((edge as? ProgramDependence)?.dependence) {
+                    DependenceType.DATA -> GraphEdgeKind.DATA
+                    DependenceType.CONTROL -> GraphEdgeKind.CONTROL
+                    null -> continue
+                }
+            val label =
+                when (edge) {
+                    is ControlDependence -> edge.branches.singleOrNull()?.toString()
+                    else -> valueName(edge.end) ?: valueName(edge.start)
+                }
+            val other = if (direction == SliceDirection.BACKWARD) edge.start else edge.end
+            result +=
+                other to
+                    StatementDependence(
+                        edge.start.enclosingStatement(),
+                        edge.end.enclosingStatement(),
+                        kind,
+                        label,
+                    )
+        }
+        when (direction) {
+            SliceDirection.BACKWARD ->
+                if (node is Call) {
+                    for (input in node.inputs) {
+                        result += input to summaryOf(input, node)
                     }
-                val from = edge.start.enclosingStatement()
-                val to = edge.end.enclosingStatement()
-                if (from === to || from is Block || to is Block) return@mapNotNull null
-                val label =
-                    when (edge) {
-                        is ControlDependence -> edge.branches.singleOrNull()?.toString()
-                        else ->
-                            listOf(edge.end, edge.start).firstNotNullOfOrNull {
-                                (it as? Reference)?.name?.localName
-                                    ?: (it as? ValueDeclaration)?.name?.localName
-                            }
+                }
+            SliceDirection.FORWARD -> {
+                val call = node.astParent as? Call
+                if (call != null && call.inputs.any { it === node }) {
+                    result += call to summaryOf(node, call)
+                }
+            }
+        }
+        return result
+    }
+
+    /** The arguments and the base of a call, the inputs of its value. */
+    private val Call.inputs: List<Node>
+        get() = arguments + listOfNotNull((this as? MemberCall)?.base)
+
+    private fun summaryOf(input: Node, call: Call) =
+        StatementDependence(
+            input.enclosingStatement(),
+            call.enclosingStatement(),
+            GraphEdgeKind.DATA,
+            valueName(input),
+        )
+
+    /** Whether the dependences of [node] are followed. */
+    private fun isExpanded(node: Node): Boolean =
+        when {
+            node in criterion -> true
+            // Dependences that leave the function end in stubs
+            !isInFunction(node) -> false
+            // The function is the entry of the control dependences: statements outside of a branch
+            // depend on it, but not on what the function itself depends on, e.g. its return values
+            node === function -> false
+            else -> true
+        }
+
+    private fun collect() {
+        // The distance of each node in hops; nodes of the same statement are 0 hops apart, so a
+        // deque that adds those at its front visits the nodes by their distance (0-1 BFS)
+        val distances = IdentityHashMap<Node, Int>()
+        val queue = ArrayDeque<Node>()
+        for (node in criterion) {
+            distances[node] = 0
+            queue.addLast(node)
+        }
+        depths[rootStatement.id] = 0
+        statements[rootStatement.id] = rootStatement
+        // Statements beyond the hop limit, by the statement they would have been reached from
+        val border = HashMap<Uuid, MutableSet<Uuid>>()
+
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val distance = distances.getValue(node)
+            if (!isExpanded(node)) continue
+            val statement = node.enclosingStatement()
+            for ((other, dependence) in neighbours(node)) {
+                val otherStatement = other.enclosingStatement()
+                if (otherStatement is Block) continue
+                val crosses = otherStatement !== statement
+                val otherDistance = if (crosses) distance + 1 else distance
+                when {
+                    !crosses -> {}
+                    !isInFunction(other) -> {
+                        stubs[otherStatement.id] = otherStatement
+                        dependences.putIfAbsent(dependence.key, dependence)
+                        continue
                     }
-                StatementDependence(from, to, kind, label)
+                    otherDistance > hops -> {
+                        border.getOrPut(statement.id) { mutableSetOf() } += otherStatement.id
+                        dependences.putIfAbsent(dependence.key, dependence)
+                        continue
+                    }
+                    otherStatement.id !in depths && depths.size >= MAX_SLICE_NODES -> {
+                        truncated = true
+                        continue
+                    }
+                }
+                if (crosses) {
+                    dependences.putIfAbsent(dependence.key, dependence)
+                    if ((depths[otherStatement.id] ?: Int.MAX_VALUE) > otherDistance) {
+                        depths[otherStatement.id] = otherDistance
+                        statements[otherStatement.id] = otherStatement
+                    }
+                }
+                if (otherDistance < (distances[other] ?: Int.MAX_VALUE)) {
+                    distances[other] = otherDistance
+                    if (crosses) queue.addLast(other) else queue.addFirst(other)
+                }
             }
         }
 
-    private fun otherEnd(dependence: StatementDependence) =
-        if (direction == SliceDirection.BACKWARD) dependence.from else dependence.to
-
-    private fun collect() {
-        depths[rootStatement.id] = 0
-        statements[rootStatement.id] = rootStatement
-        var frontier = listOf(rootStatement)
-        for (depth in 0..hops) {
-            val next = mutableListOf<Node>()
-            for (statement in frontier) {
-                val found = dependencesOf(statement)
-                if (depth == hops) {
-                    // At the border only the dependences inside of the slice are kept, the others
-                    // are
-                    // counted
-                    found
-                        .filter { otherEnd(it).id in depths }
-                        .forEach { dependences.putIfAbsent(it.key, it) }
-                    more[statement.id] =
-                        found
-                            .map { otherEnd(it) }
-                            .filter { it.id !in depths && isInFunction(it) }
-                            .distinctBy { it.id }
-                            .size
-                    continue
-                }
-                for (dependence in found) {
-                    val other = otherEnd(dependence)
-                    when {
-                        other.id in depths -> {}
-                        !isInFunction(other) -> stubs[other.id] = other
-                        depths.size >= MAX_SLICE_NODES -> {
-                            truncated = true
-                            continue
-                        }
-                        else -> {
-                            depths[other.id] = depth + 1
-                            statements[other.id] = other
-                            next += other
-                        }
-                    }
-                    dependences.putIfAbsent(dependence.key, dependence)
-                }
-            }
-            frontier = next
+        // Only the dependences between statements of the slice (or to stubs) are shown, the others
+        // are counted at the border
+        dependences.values.removeIf { dependence ->
+            listOf(dependence.from, dependence.to).any { it.id !in depths && it.id !in stubs }
+        }
+        for ((statement, others) in border) {
+            val outside = others.count { it !in depths }
+            if (outside > 0) more[statement] = outside
         }
     }
 }
 
 /**
- * The slice of the program dependence graph around the statement of [root]: the statements of its
- * function that affect it ([SliceDirection.BACKWARD]) or are affected by it
- * ([SliceDirection.FORWARD]), up to [hops] dependences away. Dependences that leave the function
- * end in stub nodes.
+ * The slice of the program dependence graph around [root]: the statements of its function that
+ * affect it ([SliceDirection.BACKWARD]) or are affected by it ([SliceDirection.FORWARD]), up to
+ * [hops] statements away. Dependences that leave the function end in stub nodes.
  */
 fun slice(root: Node, direction: SliceDirection, hops: Int): GraphSliceJSON {
     val collector = SliceCollector(root, direction, hops)

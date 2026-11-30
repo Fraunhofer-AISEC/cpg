@@ -37,6 +37,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
 import kotlinx.serialization.Serializable
 
@@ -132,9 +133,12 @@ private fun Node.isBodyOf(parent: Node): Boolean =
 
 /**
  * The statement a node belongs to: the outermost expression that is not part of another statement.
- * The header of an if or a loop (its condition, the initializer and iteration of a for loop)
- * belongs to it, while its body consists of statements of their own. Likewise, the variables of a
- * declaration with their initializers belong to the declaration.
+ *
+ * The CPG has no type for statements, they are expressions as well. A statement is an expression in
+ * the position of a statement, e.g. an element of [Block.statements]. The header of an if or a loop
+ * (its condition, the initializer and iteration of a for loop) belongs to it, while its body
+ * consists of statements of their own. Likewise, the variables of a declaration with their
+ * initializers belong to the declaration.
  */
 internal fun Node.enclosingStatement(): Node {
     var current: Node = this
@@ -204,3 +208,11 @@ internal fun Node.toGraphNode(kind: GraphNodeKind, depth: Int, more: Int): Graph
         warning = members.any { it is ProblemNode },
     )
 }
+
+/** The name a value has when it reaches [node], to label the edge to its statement. */
+internal fun valueName(node: Node): String? =
+    when (node) {
+        is Reference,
+        is ValueDeclaration -> node.name.localName.ifEmpty { null }
+        else -> null
+    }
