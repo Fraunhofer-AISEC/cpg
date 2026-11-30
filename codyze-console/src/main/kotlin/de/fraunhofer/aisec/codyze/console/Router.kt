@@ -78,9 +78,10 @@ import kotlinx.serialization.json.JsonObject
  *   the innermost node containing the whole range.
  * - GET `/api/node/{id}`: Retrieves the details of a node (calls, direct dataflows, overlays and
  *   analysis warnings).
- * - GET `/api/node/{id}/pdg?direction=backward|forward&hops=1..3`: Retrieves the slice of the
+ * - GET `/api/nodes/{id}/pdg?direction=backward|forward&hops=1..3`: Retrieves the slice of the
  *   program dependence graph around the statement of the node, limited to its function.
- * - GET `/api/node/{id}/pdg-counts?hops=1..3`: Retrieves the size of the slice in each direction.
+ * - GET `/api/nodes/{id}/slice-counts?hops=1..3`: Retrieves the size of the slice in each
+ *   direction.
  * - POST `/api/diagnostics`: Retrieves the places where the analysis is incomplete or uncertain
  *   (unresolved or external calls, analysis problems) that the nodes with the given IDs rely on.
  * - GET `/api/classes/concepts`: Retrieves a list of all available [Concept] classes (as Java class
@@ -291,7 +292,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         }
 
         // The endpoint to get the slice of the program dependence graph around a node
-        get("/node/{id}/pdg") {
+        get("/nodes/{id}/pdg") {
             val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             val direction =
                 when (call.parameters["direction"]?.lowercase()) {
@@ -310,7 +311,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         }
 
         // The endpoint to get the size of the slices of the program dependence graph of a node
-        get("/node/{id}/pdg-counts") {
+        get("/nodes/{id}/slice-counts") {
             val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
             val counts = service.getSliceCounts(id, hops)

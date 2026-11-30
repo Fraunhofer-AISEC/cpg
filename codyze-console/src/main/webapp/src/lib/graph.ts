@@ -1,4 +1,5 @@
 import type { NodeJSON } from '$lib/types';
+import { endpoints } from '$lib/api';
 
 /**
  * Slices of the program dependence graph (PDG) of a function: the statements that affect a
@@ -71,7 +72,10 @@ export function getGraphSlice(
   let request = sliceCache.get(key);
   if (!request) {
     request = fetchJson<GraphSlice>(
-      `/api/node/${nodeId}/pdg?direction=${direction.toLowerCase()}&hops=${hops}`
+      endpoints.slice(nodeId, 'pdg', {
+        direction: direction === 'BACKWARD' ? 'backward' : 'forward',
+        hops
+      })
     );
     request.catch(() => sliceCache.delete(key));
     sliceCache.set(key, request);
@@ -84,7 +88,7 @@ export function getSliceCounts(nodeId: string, hops: number): Promise<SliceCount
   const key = `${nodeId}/${hops}`;
   let request = countsCache.get(key);
   if (!request) {
-    request = fetchJson<SliceCounts>(`/api/node/${nodeId}/pdg-counts?hops=${hops}`);
+    request = fetchJson<SliceCounts>(endpoints.sliceCounts(nodeId, { hops }));
     request.catch(() => countsCache.delete(key));
     countsCache.set(key, request);
   }
