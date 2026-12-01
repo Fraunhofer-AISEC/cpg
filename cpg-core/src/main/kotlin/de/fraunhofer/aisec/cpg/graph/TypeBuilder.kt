@@ -94,6 +94,10 @@ private val log = LoggerFactory.getLogger("de.fraunhofer.aisec.cpg.graph.TypeBui
  * wrap degenerates to a no-op, the resulting type is already in the receiver's assigned types, and
  * the cascade converges with a bounded over-approximation.
  *
+ * The bound is asymmetric for dereference: for a chain at [MAX_POINTER_CHAIN_DEPTH], `*(&x)` no
+ * longer recovers `x`'s type, because the `&`-wrap is skipped. Chains that deep only arise from
+ * diverging propagation, never from source code, so only the over-approximation is affected.
+ *
  * Meant for the *inferred* types of the address-of nodes (`UnaryOperator` with operator code `"&"`
  * and `PointerReference`); declared types are never rewritten.
  */
