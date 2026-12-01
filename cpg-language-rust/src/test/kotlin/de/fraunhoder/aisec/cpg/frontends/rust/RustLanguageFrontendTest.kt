@@ -36,10 +36,9 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Switch
 import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
-import de.fraunhofer.aisec.cpg.graph.types.SecondOrderType
-import de.fraunhofer.aisec.cpg.graph.types.Type
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.test.analyzeAndGetFirstTU
+import de.fraunhofer.aisec.cpg.test.pointerChainDepth
 import java.nio.file.Path
 import kotlin.test.Ignore
 import kotlin.test.Test
@@ -380,22 +379,14 @@ class RustLanguageFrontendTest {
         // The `&` operator's inferred types must be bounded (#3111): before the fix, each lap
         // around the loop's dataflow cycle wrapped the propagated type in one more pointer
         // layer, growing the chain until hashing it overflowed the stack. The bound is 10
-        // (MAX_POINTER_CHAIN_DEPTH, internal to cpg-core).
+        // (MAX_POINTER_CHAIN_DEPTH, internal to cpg-core and thus not referenceable here); the
+        // literal is deliberate - if the constant ever changes, this regression test should
+        // fail and be revisited.
         val addressOf = tu.allChildren<UnaryOperator>().first { it.operatorCode == "&" }
         assertTrue(addressOf.assignedTypes.isNotEmpty())
         assertTrue(
             addressOf.assignedTypes.all { pointerChainDepth(it) <= 10 },
             "expected bounded pointer chains, got ${addressOf.assignedTypes.map { it.name }}",
         )
-    }
-
-    private fun pointerChainDepth(type: Type): Int {
-        var current: Type = type
-        var depth = 0
-        while (current is SecondOrderType && depth < 100) {
-            depth++
-            current = current.elementType
-        }
-        return depth
     }
 }
