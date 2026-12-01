@@ -31,6 +31,7 @@ import de.fraunhofer.aisec.cpg.graph.HasOverloadedOperation
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.edges.ast.astEdgeOf
 import de.fraunhofer.aisec.cpg.graph.edges.unwrapping
+import de.fraunhofer.aisec.cpg.graph.pointerBounded
 import de.fraunhofer.aisec.cpg.graph.types.HasType
 import de.fraunhofer.aisec.cpg.graph.types.Type
 import de.fraunhofer.aisec.cpg.persistence.Relationship
@@ -105,7 +106,7 @@ class UnaryOperator : Expression(), HasOverloadedOperation, HasType.TypeObserver
         val type =
             when (operatorCode) {
                 "*" -> newType.dereference()
-                "&" -> newType.pointer()
+                "&" -> newType.pointerBounded()
                 else -> newType
             }
 
@@ -123,7 +124,7 @@ class UnaryOperator : Expression(), HasOverloadedOperation, HasType.TypeObserver
             assignedTypes.mapTo(mutableSetOf()) {
                 when (operatorCode) {
                     "*" -> it.dereference()
-                    "&" -> it.pointer()
+                    "&" -> it.pointerBounded()
                     else -> it
                 }
             }

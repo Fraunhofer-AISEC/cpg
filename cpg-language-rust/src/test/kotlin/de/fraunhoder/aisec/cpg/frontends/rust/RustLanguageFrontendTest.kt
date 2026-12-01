@@ -26,14 +26,18 @@
 package de.fraunhoder.aisec.cpg.frontends.rust
 
 import de.fraunhofer.aisec.cpg.frontends.rust.RustLanguage
+import de.fraunhofer.aisec.cpg.graph.allChildren
 import de.fraunhofer.aisec.cpg.graph.calls
 import de.fraunhofer.aisec.cpg.graph.collectAllPrevDFGPaths
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.expressions.Literal
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
+import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
+import de.fraunhofer.aisec.cpg.graph.types.SecondOrderType
+import de.fraunhofer.aisec.cpg.graph.types.Type
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.test.analyzeAndGetFirstTU
 import java.nio.file.Path
@@ -350,5 +354,48 @@ class RustLanguageFrontendTest {
                 "Variable '$variableName' should have DFG path to literal '$expectedLiteral'. Found: $reachableLiterals",
             )
         }
+    }
+
+    /**
+     * Regression test for #3111: a self-referential slice reassignment in a loop must not grow the
+     * assigned pointer chain without bound. The `&` operator wraps every propagated type in one
+     * more pointer layer per lap around the loop's dataflow cycle; before the fix, the chain grew
+     * until hashing it overflowed the stack inside [PointsToPass].
+     */
+    @Test
+    fun testSliceReassignment() {
+        val topLevel = Path.of("src", "test", "resources")
+        val tu =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("slice_reassignment.rs").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<RustLanguage>()
+            }
+
+        val advance = tu.functions["advance"]
+        assertNotNull(advance)
+
+        // The `&` operator's inferred types must be bounded (#3111): before the fix, each lap
+        // around the loop's dataflow cycle wrapped the propagated type in one more pointer
+        // layer, growing the chain until hashing it overflowed the stack. The bound is 10
+        // (MAX_POINTER_CHAIN_DEPTH, internal to cpg-core).
+        val addressOf = tu.allChildren<UnaryOperator>().first { it.operatorCode == "&" }
+        assertTrue(addressOf.assignedTypes.isNotEmpty())
+        assertTrue(
+            addressOf.assignedTypes.all { pointerChainDepth(it) <= 10 },
+            "expected bounded pointer chains, got ${addressOf.assignedTypes.map { it.name }}",
+        )
+    }
+
+    private fun pointerChainDepth(type: Type): Int {
+        var current: Type = type
+        var depth = 0
+        while (current is SecondOrderType && depth < 100) {
+            depth++
+            current = current.elementType
+        }
+        return depth
     }
 }

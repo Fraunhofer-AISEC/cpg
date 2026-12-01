@@ -30,11 +30,15 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Declaration
 import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.FieldDataflowGranularity
 import de.fraunhofer.aisec.cpg.graph.edges.flows.PartialDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.expressions.PointerReference
+import de.fraunhofer.aisec.cpg.graph.types.SecondOrderType
+import de.fraunhofer.aisec.cpg.graph.types.Type
 import de.fraunhofer.aisec.cpg.test.*
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class CDataflowTest {
     @Test
@@ -80,5 +84,44 @@ class CDataflowTest {
                 .toSet()
 
         assertEquals(setOf<Declaration>(i, j), fields)
+    }
+
+    /**
+     * Regression test for #3111: a self-referential address-of reassignment in a loop must not grow
+     * the assigned pointer chain without bound. The `&` (PointerReference) wraps every propagated
+     * type in one more pointer layer per lap around the loop's dataflow cycle.
+     */
+    @Test
+    fun testPointerReassignment() {
+        val file = File("src/test/resources/pointer_reassignment.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+            }
+        assertNotNull(tu)
+
+        val f = tu.functions["f"]
+        assertNotNull(f)
+
+        // The `&` (PointerReference) inferred types must be bounded (#3111): before the fix, each
+        // lap around the loop's dataflow cycle wrapped the propagated type in one more pointer
+        // layer, growing the chain until hashing it overflowed the stack. The bound is 10
+        // (MAX_POINTER_CHAIN_DEPTH, internal to cpg-core).
+        val addressOf = tu.allChildren<PointerReference>().single()
+        assertTrue(addressOf.assignedTypes.isNotEmpty())
+        assertTrue(
+            addressOf.assignedTypes.all { pointerChainDepth(it) <= 10 },
+            "expected bounded pointer chains, got ${addressOf.assignedTypes.map { it.name }}",
+        )
+    }
+
+    private fun pointerChainDepth(type: Type): Int {
+        var current: Type = type
+        var depth = 0
+        while (current is SecondOrderType && depth < 100) {
+            depth++
+            current = current.elementType
+        }
+        return depth
     }
 }
