@@ -2043,14 +2043,14 @@ fun Node.isNullCheck(refersTo: Declaration?): Boolean {
         // NULL check on our variable
         if (
             ((operator.rhs.name.localName == "NULL" ||
-                (operator.rhs as? Literal<*>)?.value == 0 ||
+                (operator.rhs as? Literal<*>)?.value in setOf(0, null) ||
                 // Hack for now until the CPG correctly parses '\0'
                 (operator.rhs as? Literal<*>)?.value == '\\') &&
                 (operator.lhs as? Reference)?.refersTo == refersTo) ||
                 // the same for the other way round
                 (((operator.lhs as? Literal<*>)?.value == '\\' ||
                     operator.lhs.name.localName == "NULL" ||
-                    (operator.lhs as? Literal<*>)?.value == 0) &&
+                    (operator.lhs as? Literal<*>)?.value in setOf(0, null)) &&
                     (operator.lhs as? Reference)?.refersTo == refersTo)
         ) {
             operatorPassedCheck = true
