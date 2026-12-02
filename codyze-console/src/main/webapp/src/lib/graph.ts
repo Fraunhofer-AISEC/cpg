@@ -61,6 +61,11 @@ export function clearGraphCache() {
   countsCache.clear();
 }
 
+/** Identifies an edge of a slice. */
+export function edgeKey(e: StatementDependenceJSON): string {
+  return `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
+}
+
 /**
  * Adds the slice of one hop around a statement to the slice, e.g. to expand it at the border. The
  * statement has no further statements then, the new ones carry their own.
@@ -72,8 +77,7 @@ export function mergeSlice(
 ): StatementGraphJSON {
   const known = new Set(slice.nodes.map((n) => n.node.id));
   const depth = slice.nodes.find((n) => n.node.id === at)?.depth ?? 0;
-  const key = (e: StatementDependenceJSON) => `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
-  const edges = new Set(slice.edges.map(key));
+  const edges = new Set(slice.edges.map(edgeKey));
   const addedNodes = extra.nodes
     .filter((n) => !known.has(n.node.id))
     .map((n) => ({ ...n, depth: depth + 1 }));
@@ -81,7 +85,7 @@ export function mergeSlice(
   return {
     ...slice,
     nodes: [...slice.nodes.map((n) => (n.node.id === at ? { ...n, more: 0 } : n)), ...addedNodes],
-    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(key(e)))],
+    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(edgeKey(e)))],
     more: Math.max(0, slice.more - revealedStatements) + extra.more
   };
 }

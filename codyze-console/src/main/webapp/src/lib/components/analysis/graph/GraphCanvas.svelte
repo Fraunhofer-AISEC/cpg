@@ -49,7 +49,10 @@
 
   $effect(() => {
     const slice = panel.slice;
-    if (!slice) return;
+    if (!slice) {
+      layout = null;
+      return;
+    }
     layoutSlice(slice).then((laid) => {
       if (panel.slice === slice) layout = { slice, laid };
     });
@@ -95,7 +98,6 @@
           selectedId !== null &&
           statement.node.id !== selectedId &&
           !connected.has(statement.node.id),
-        root: statement.node.id === slice.root,
         otherFile:
           statement.node.fileName && statement.node.fileName !== rootFile
             ? statement.node.fileName
@@ -227,7 +229,7 @@
       onclick={() => panel.setHops(panel.hops + 1)}
     >
       + {panel.more}
-      {panel.more === 1 ? 'node' : 'nodes'}
+      {panel.more === 1 ? 'statement' : 'statements'}
       {panel.direction === 'BACKWARD' ? 'upstream' : 'downstream'}
     </button>
   {/if}

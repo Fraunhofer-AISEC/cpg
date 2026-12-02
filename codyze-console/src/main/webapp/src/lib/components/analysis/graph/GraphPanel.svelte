@@ -230,8 +230,7 @@
         {/if}
         <button
           type="button"
-          class="h-7 rounded-md border border-gray-300 bg-white px-2.5 text-xs text-gray-700 hover:bg-gray-50 disabled:text-gray-300"
-          disabled={!canOpen}
+          class="h-7 rounded-md border border-gray-300 bg-white px-2.5 text-xs text-gray-700 hover:bg-gray-50"
           onclick={() => onAsk(selected.node)}
         >
           Ask agent about this

@@ -10,8 +10,6 @@
     hovered: boolean;
     /** The statement is not connected to the selected one */
     faded: boolean;
-    /** The statement is the root of the slice */
-    root: boolean;
     /** The file of the statement if it differs from the file of the root, otherwise `null` */
     otherFile: string | null;
     onExpand: (id: string) => void;
