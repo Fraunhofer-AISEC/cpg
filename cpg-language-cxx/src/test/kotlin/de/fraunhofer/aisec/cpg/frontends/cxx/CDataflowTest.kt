@@ -36,7 +36,6 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 class CDataflowTest {
     @Test
@@ -101,17 +100,16 @@ class CDataflowTest {
         val f = tu.functions["f"]
         assertNotNull(f)
 
-        // The `&` (PointerReference) inferred types must be bounded (#3111): before the fix, each
-        // lap around the loop's dataflow cycle wrapped the propagated type in one more pointer
-        // layer, growing the chain until hashing it overflowed the stack. The bound is 16
-        // (MAX_POINTER_CHAIN_DEPTH, internal to cpg-core and thus not referenceable here); the
-        // literal is deliberate - if the constant ever changes, this regression test should
-        // fail and be revisited.
+        // Each lap around the loop's dataflow cycle wraps the propagated type in one more pointer
+        // layer until the assigned types reach the bound of 16 (MAX_POINTER_CHAIN_DEPTH, internal
+        // to cpg-core and thus not referenceable here). Asserting the exact maximum shows that the
+        // growth path is exercised; the literal is deliberate - if the constant ever changes, this
+        // regression test should fail and be revisited.
         val addressOf = tu.allChildren<PointerReference>().single()
-        assertTrue(addressOf.assignedTypes.isNotEmpty())
-        assertTrue(
-            addressOf.assignedTypes.all { pointerChainDepth(it) <= 16 },
-            "expected bounded pointer chains, got ${addressOf.assignedTypes.map { it.name }}",
+        assertEquals(
+            16,
+            addressOf.assignedTypes.maxOf { pointerChainDepth(it) },
+            "unexpected pointer chains: ${addressOf.assignedTypes.map { it.name }}",
         )
     }
 }

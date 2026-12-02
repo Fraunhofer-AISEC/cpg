@@ -589,8 +589,9 @@ class TypePropagationTest {
             val tooDeep = deepest.pointer()
 
             ref.addAssignedTypes(setOf(deepest, tooDeep))
-            ref.addAssignedType(tooDeep)
+            assertEquals(setOf(deepest), ref.assignedTypes)
 
+            ref.addAssignedType(tooDeep)
             assertEquals(setOf(deepest), ref.assignedTypes)
         }
     }

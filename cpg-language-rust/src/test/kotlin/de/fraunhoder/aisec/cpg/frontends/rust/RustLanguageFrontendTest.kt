@@ -42,6 +42,7 @@ import de.fraunhofer.aisec.cpg.test.pointerChainDepth
 import java.nio.file.Path
 import kotlin.test.Ignore
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -359,7 +360,7 @@ class RustLanguageFrontendTest {
      * Regression test for #3111: a self-referential slice reassignment in a loop must not grow the
      * assigned pointer chain without bound. The `&` operator wraps every propagated type in one
      * more pointer layer per lap around the loop's dataflow cycle; before the fix, the chain grew
-     * until hashing it overflowed the stack inside [PointsToPass].
+     * until hashing it overflowed the stack inside `PointsToPass`.
      */
     @Test
     fun testSliceReassignment() {
@@ -376,17 +377,16 @@ class RustLanguageFrontendTest {
         val advance = tu.functions["advance"]
         assertNotNull(advance)
 
-        // The `&` operator's inferred types must be bounded (#3111): before the fix, each lap
-        // around the loop's dataflow cycle wrapped the propagated type in one more pointer
-        // layer, growing the chain until hashing it overflowed the stack. The bound is 16
-        // (MAX_POINTER_CHAIN_DEPTH, internal to cpg-core and thus not referenceable here); the
-        // literal is deliberate - if the constant ever changes, this regression test should
-        // fail and be revisited.
-        val addressOf = tu.allChildren<UnaryOperator>().first { it.operatorCode == "&" }
-        assertTrue(addressOf.assignedTypes.isNotEmpty())
-        assertTrue(
-            addressOf.assignedTypes.all { pointerChainDepth(it) <= 16 },
-            "expected bounded pointer chains, got ${addressOf.assignedTypes.map { it.name }}",
+        // Each lap around the loop's dataflow cycle wraps the propagated type in one more pointer
+        // layer until the assigned types reach the bound of 16 (MAX_POINTER_CHAIN_DEPTH, internal
+        // to cpg-core and thus not referenceable here). Asserting the exact maximum shows that the
+        // growth path is exercised; the literal is deliberate - if the constant ever changes, this
+        // regression test should fail and be revisited.
+        val addressOf = tu.allChildren<UnaryOperator>().single { it.operatorCode == "&" }
+        assertEquals(
+            16,
+            addressOf.assignedTypes.maxOf { pointerChainDepth(it) },
+            "unexpected pointer chains: ${addressOf.assignedTypes.map { it.name }}",
         )
     }
 }

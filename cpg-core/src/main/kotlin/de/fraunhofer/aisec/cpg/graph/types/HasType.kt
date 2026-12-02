@@ -40,6 +40,8 @@ import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator
 import de.fraunhofer.aisec.cpg.graph.unknownType
 import org.slf4j.LoggerFactory
 
+private val log = LoggerFactory.getLogger(HasType::class.java)
+
 /**
  * This interfaces denotes that the given [Node] has a "type". Currently, we only have two known
  * implementations of this class, an [Expression] and a [ValueDeclaration]. All other nodes with
@@ -121,9 +123,10 @@ interface HasType : LanguageProvider {
     }
 
     /**
-     * Whether [type] may become one of our [assignedTypes], i.e. its pointer chain is at most
-     * [MAX_POINTER_CHAIN_DEPTH] deep. Rejecting deeper types is what makes the propagation converge
-     * on a dataflow cycle whose observers keep wrapping the type (#3111).
+     * Whether [type] may become one of our [assignedTypes], i.e. it nests at most
+     * [MAX_POINTER_CHAIN_DEPTH] second-order types (pointers, references, containers). Rejecting
+     * deeper types is what makes the propagation converge on a dataflow cycle whose observers keep
+     * wrapping the type (#3111).
      */
     private fun isWithinPointerChainBound(type: Type): Boolean {
         if (type.pointerChainDepth() <= MAX_POINTER_CHAIN_DEPTH) {
@@ -132,7 +135,7 @@ interface HasType : LanguageProvider {
 
         val node = this as? Node
         log.warn(
-            "Not adding assigned type {} to {} at {}: its pointer chain exceeds {} layers, so the type propagation around a dataflow cycle did not converge",
+            "Not adding assigned type {} to {} at {}: it nests more than {} pointer, reference or container types, most likely because the type propagation around a dataflow cycle does not converge",
             type.name,
             node?.name,
             node?.location,
@@ -307,17 +310,19 @@ class InitializerTypePropagation(private var decl: HasType, private var tupleIdx
 }
 
 /**
- * Maximum depth of the pointer/reference chain of an assigned type (see [HasType.assignedTypes]).
- * C11 (5.2.4.1) only requires compilers to support 12 pointer, array and function declarators in a
- * declaration, and real code rarely nests more than four, so a deeper chain can only come from a
- * propagation that does not converge.
+ * Maximum nesting depth of second-order types (pointers, references, containers) in an assigned
+ * type (see [HasType.assignedTypes]). C11 (5.2.4.1) only requires compilers to support 12 pointer,
+ * array and function declarators in a declaration, and real code rarely nests more than four, so a
+ * deeper type almost always comes from a propagation that does not converge; a rare legitimate one
+ * is not recorded as an assigned type.
  */
 internal const val MAX_POINTER_CHAIN_DEPTH = 16
 
 /**
  * The number of [SecondOrderType] layers above the first-order type, counted up to one more than
- * [MAX_POINTER_CHAIN_DEPTH], which is all [HasType] needs to know. The walk is bounded so that it
- * terminates even on a (broken) cyclic chain.
+ * [MAX_POINTER_CHAIN_DEPTH], which is all [HasType] needs to know. Unlike
+ * [SecondOrderType.referenceDepth], the walk is bounded, so it also terminates on a (broken) cyclic
+ * chain.
  */
 internal fun Type.pointerChainDepth(): Int {
     var current = this
@@ -328,5 +333,3 @@ internal fun Type.pointerChainDepth(): Int {
     }
     return depth
 }
-
-private val log = LoggerFactory.getLogger(HasType::class.java)
