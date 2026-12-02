@@ -1,0 +1,314 @@
+/*
+ * Copyright (c) 2026, Fraunhofer AISEC. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ *                    $$$$$$\  $$$$$$$\   $$$$$$\
+ *                   $$  __$$\ $$  __$$\ $$  __$$\
+ *                   $$ /  \__|$$ |  $$ |$$ /  \__|
+ *                   $$ |      $$$$$$$  |$$ |$$$$\
+ *                   $$ |      $$  ____/ $$ |\_$$ |
+ *                   $$ |  $$\ $$ |      $$ |  $$ |
+ *                   \$$$$$   |$$ |      \$$$$$   |
+ *                    \______/ \__|       \______/
+ *
+ */
+package de.fraunhofer.aisec.cpg.serialization
+
+import de.fraunhofer.aisec.cpg.graph.Name
+import de.fraunhofer.aisec.cpg.graph.Node
+import de.fraunhofer.aisec.cpg.graph.declarations.Function
+import de.fraunhofer.aisec.cpg.graph.declarations.Parameter
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
+import de.fraunhofer.aisec.cpg.graph.declarations.Variable
+import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextIn
+import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextOut
+import de.fraunhofer.aisec.cpg.graph.edges.flows.ContextSensitiveDataflow
+import de.fraunhofer.aisec.cpg.graph.edges.flows.ControlDependence
+import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
+import de.fraunhofer.aisec.cpg.graph.expressions.Block
+import de.fraunhofer.aisec.cpg.graph.expressions.Call
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference
+import de.fraunhofer.aisec.cpg.graph.expressions.Return
+import kotlin.test.*
+
+class SlicingTest {
+    private fun ref(name: String) =
+        Reference().apply {
+            this.name = Name(name)
+            code = name
+        }
+
+    private fun dataFlow(from: Node, to: Node) {
+        from.nextPDGEdges += Dataflow(from, to)
+    }
+
+    private fun controlFlow(from: Node, to: Node, vararg branches: Boolean) {
+        from.nextPDGEdges += ControlDependence(from, to, branches.toSet())
+    }
+
+    @Test
+    fun testBackwardAndForwardSliceWithDataAndControlDependences() {
+        val cond = ref("flag")
+        val source = Variable().apply { name = Name("x") }
+        val target = ref("x")
+        val downstream = ref("y")
+        val ifStmt =
+            IfElse().apply {
+                condition = cond
+                thenStatement = Block().apply { statements += target }
+            }
+        val fn =
+            Function().apply {
+                name = Name("f")
+                body =
+                    Block().apply {
+                        statements += ifStmt
+                        statements += downstream
+                    }
+            }
+        TranslationUnit().apply { declarations += fn }
+        fn.body?.let { (it as Block).statements.add(0, ref("init")) }
+        source.astParent = fn.body
+
+        dataFlow(source, target)
+        controlFlow(ifStmt, target, true)
+        dataFlow(target, downstream)
+
+        val backward = target.slice(SliceDirection.BACKWARD)
+        assertSame(fn, backward.function)
+        assertEquals(setOf(target, source, ifStmt), backward.nodes)
+        assertFalse(backward.truncated)
+
+        val dataDep = backward.dependences.single { it.type == DependenceType.DATA }
+        assertSame(source, dataDep.from)
+        assertSame(target, dataDep.to)
+        assertEquals("x", dataDep.variable)
+        assertNull(dataDep.branch)
+        assertNull(dataDep.through)
+
+        val ctrlDep = backward.dependences.single { it.type == DependenceType.CONTROL }
+        assertSame(ifStmt, ctrlDep.from)
+        assertSame(target, ctrlDep.to)
+        assertNull(ctrlDep.variable)
+        assertEquals(true, ctrlDep.branch)
+
+        val forward = target.slice(SliceDirection.FORWARD)
+        assertEquals(setOf(target, downstream), forward.nodes)
+        val fwdDep = forward.dependences.single()
+        assertSame(target, fwdDep.from)
+        assertSame(downstream, fwdDep.to)
+        assertEquals("y", fwdDep.variable)
+    }
+
+    @Test
+    fun testCriterionExpandsCalleeToCallAndStopsAtBodies() {
+        val calleeRef = ref("foo")
+        val arg = ref("x")
+        val call =
+            Call().apply {
+                name = Name("foo")
+                callee = calleeRef
+                arguments += arg
+            }
+        val cond = ref("c")
+        val insideThen = ref("inner")
+        val ifStmt =
+            IfElse().apply {
+                condition = cond
+                thenStatement = Block().apply { statements += insideThen }
+            }
+        val fn =
+            Function().apply {
+                name = Name("f")
+                body =
+                    Block().apply {
+                        statements += call
+                        statements += ifStmt
+                    }
+            }
+        TranslationUnit().apply { declarations += fn }
+
+        // Clicking on a call's callee expands the criterion to the whole call and its arguments
+        val callSlice = calleeRef.slice(SliceDirection.BACKWARD)
+        assertEquals(setOf(call, calleeRef, arg), callSlice.criterion)
+
+        // Slicing from an if-statement includes its condition, not statements inside its body
+        val ifSlice = ifStmt.slice(SliceDirection.BACKWARD)
+        assertTrue(ifStmt in ifSlice.criterion)
+        assertTrue(cond in ifSlice.criterion)
+        assertFalse(insideThen in ifSlice.criterion)
+    }
+
+    @Test
+    fun testFollowsCallIntoCalleeAndCreatesSummaryDependence() {
+        val param = Parameter().apply { name = Name("p") }
+        val paramUse = ref("p")
+        val ret = Return().apply { returnValue = paramUse }
+        val helper =
+            Function().apply {
+                name = Name("helper")
+                parameters += param
+                body = Block().apply { statements += ret }
+            }
+
+        val arg = ref("x")
+        val call =
+            Call().apply {
+                name = Name("helper")
+                arguments += arg
+            }
+        val src = Variable().apply { name = Name("x") }
+        val dst = ref("y")
+        val caller =
+            Function().apply {
+                name = Name("main")
+                body =
+                    Block().apply {
+                        statements += call
+                        statements += dst
+                    }
+            }
+        src.astParent = caller.body
+        TranslationUnit().apply {
+            declarations += helper
+            declarations += caller
+        }
+
+        // src -> arg --(CallingContextIn)--> param -> paramUse -> ret --(CallingContextOut)--> call
+        // -> dst
+        dataFlow(src, arg)
+        arg.nextPDGEdges +=
+            ContextSensitiveDataflow(
+                arg,
+                param,
+                callingContexts = listOf(CallingContextIn(mutableListOf(call))),
+            )
+        dataFlow(param, paramUse)
+        dataFlow(paramUse, ret)
+        ret.nextPDGEdges +=
+            ContextSensitiveDataflow(
+                ret,
+                call,
+                callingContexts = listOf(CallingContextOut(mutableListOf(call))),
+            )
+        dataFlow(call, dst)
+
+        val backward = dst.slice(SliceDirection.BACKWARD)
+        assertEquals(setOf(dst, call, arg, src), backward.nodes)
+        assertEquals(setOf(ret, paramUse, param), backward.calleeNodes)
+        assertTrue(backward.boundary.isEmpty())
+
+        val summary = backward.dependences.single { it.through != null }
+        assertSame(arg, summary.from)
+        assertSame(call, summary.to)
+        assertSame(call, summary.through)
+        assertEquals(DependenceType.DATA, summary.type)
+    }
+
+    @Test
+    fun testStopsAtBoundaryNodesOutsideFunction() {
+        val outerSrc = ref("orig")
+        val callerArg = ref("arg")
+        val caller =
+            Function().apply {
+                name = Name("caller")
+                body =
+                    Block().apply {
+                        statements += outerSrc
+                        statements += callerArg
+                    }
+            }
+        val param = Parameter().apply { name = Name("p") }
+        val use = ref("p")
+        val callee =
+            Function().apply {
+                name = Name("callee")
+                parameters += param
+                body = Block().apply { statements += use }
+            }
+        TranslationUnit().apply {
+            declarations += caller
+            declarations += callee
+        }
+
+        dataFlow(outerSrc, callerArg)
+        dataFlow(callerArg, param)
+        dataFlow(param, use)
+
+        val backward = use.slice(SliceDirection.BACKWARD)
+        assertEquals(setOf(use, param), backward.nodes)
+        assertEquals(setOf(callerArg), backward.boundary)
+        assertFalse(outerSrc in backward.nodes)
+        assertFalse(outerSrc in backward.boundary)
+    }
+
+    @Test
+    fun testFunctionEntryNodeIsNotExpandedBackward() {
+        val retVal = ref("res")
+        val stmt = ref("s")
+        val fn =
+            Function().apply {
+                name = Name("f")
+                body =
+                    Block().apply {
+                        statements += stmt
+                        statements += retVal
+                    }
+            }
+        TranslationUnit().apply { declarations += fn }
+
+        // Function entry controls stmt, and retVal flows into fn (return value of function)
+        controlFlow(fn, stmt)
+        dataFlow(retVal, fn)
+
+        val backward = stmt.slice(SliceDirection.BACKWARD)
+        assertEquals(setOf(stmt, fn), backward.nodes)
+        assertFalse(
+            retVal in backward.nodes,
+            "Dependences of the function entry should not be followed",
+        )
+    }
+
+    @Test
+    fun testSliceToJsonSerializesFields() {
+        val src = ref("a")
+        val dst = ref("b")
+        val fn =
+            Function().apply {
+                name = Name("f")
+                body =
+                    Block().apply {
+                        statements += src
+                        statements += dst
+                    }
+            }
+        TranslationUnit().apply { declarations += fn }
+        dataFlow(src, dst)
+
+        val json = dst.slice(SliceDirection.BACKWARD).toJSON()
+        assertEquals(dst.id, json.root)
+        assertEquals(listOf(dst.id), json.criterion)
+        assertEquals(SliceDirection.BACKWARD, json.direction)
+        assertEquals(fn.id, json.function?.id)
+        assertEquals(setOf(dst.id, src.id), json.nodes.map { it.id }.toSet())
+        val dep = json.dependences.single()
+        assertEquals(src.id, dep.from)
+        assertEquals(dst.id, dep.to)
+        assertEquals(DependenceType.DATA, dep.type)
+        assertEquals("b", dep.variable)
+        assertFalse(json.truncated)
+    }
+}
