@@ -464,8 +464,9 @@ fun Slice.toStatementGraph(hops: Int): GraphSliceJSON {
                     to = it.to.id.toString(),
                     kind = it.kind,
                     label = it.label,
-                    fromPart = it.fromPart.asPartOf(it.from),
-                    toPart = it.toPart.asPartOf(it.to),
+                    fromPart =
+                        if (it.kind == GraphEdgeKind.DATA) it.fromPart.asPartOf(it.from) else null,
+                    toPart = if (it.kind == GraphEdgeKind.DATA) it.toPart.asPartOf(it.to) else null,
                 )
             }
     return GraphSliceJSON(
@@ -622,8 +623,12 @@ fun pathsGraph(paths: List<List<Node>>, kind: String): GraphSliceJSON {
                     to = to.statement.id.toString(),
                     kind = edgeKind,
                     label = if (edgeKind == GraphEdgeKind.DATA) valueName(to.entry) else null,
-                    fromPart = from.exit.asPartOf(from.statement),
-                    toPart = to.entry.asPartOf(to.statement),
+                    fromPart =
+                        if (edgeKind == GraphEdgeKind.DATA) from.exit.asPartOf(from.statement)
+                        else null,
+                    toPart =
+                        if (edgeKind == GraphEdgeKind.DATA) to.entry.asPartOf(to.statement)
+                        else null,
                 ),
             )
         }

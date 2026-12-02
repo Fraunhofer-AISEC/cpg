@@ -73,13 +73,15 @@
   // selection is not faded, only what the answer does not cite
   const fadeBySelection = $derived(!panel.evidence);
 
-  // The edges of the inspected node, if it is a part of the selected statement
+  // The data edges of the inspected node, if it is a part of the selected statement (e.g. an
+  // argument of a call). Control dependences apply to the whole statement, not a single part.
   const focusEdges = $derived.by((): GraphEdge[] => {
     if (!layout || !inspectedId || !selectedId) return [];
     return layout.slice.edges.filter(
       (e) =>
-        (e.to === selectedId && e.toPart?.id === inspectedId) ||
-        (e.from === selectedId && e.fromPart?.id === inspectedId)
+        e.kind === 'DATA' &&
+        ((e.to === selectedId && e.toPart?.id === inspectedId) ||
+          (e.from === selectedId && e.fromPart?.id === inspectedId))
     );
   });
   const focused = $derived(new Set(focusEdges.map(edgeKey)));
@@ -269,13 +271,5 @@
       {panel.more === 1 ? 'statement' : 'statements'}
       {panel.direction === 'BACKWARD' ? 'upstream' : 'downstream'}
     </button>
-  {/if}
-
-  {#if panel.slice?.truncated}
-    <div
-      class="absolute top-3 left-3 z-10 rounded border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-muted"
-    >
-      The slice was cut off, some statements are missing
-    </div>
   {/if}
 </div>

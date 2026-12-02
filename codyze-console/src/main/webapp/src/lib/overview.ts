@@ -20,9 +20,9 @@ export function describeOverlay(overlay: OverlayJSON): string {
     : `Concept ${overlay.overlay.type}${target}`;
 }
 
-/** A short label for the kind of the overlay, e.g. `Concept` or `Operation of File`. */
-export function overlayLabel(overlay: OverlayJSON): string {
-  return overlay.concept ? `Operation of ${overlay.concept.type}` : 'Concept';
+/** The concept an operation belongs to, e.g. `of File`, or `null` for a concept itself. */
+export function overlayLabel(overlay: OverlayJSON): string | null {
+  return overlay.concept ? `of ${overlay.concept.type}` : null;
 }
 
 /** The line of the code the overlay is attached to. */

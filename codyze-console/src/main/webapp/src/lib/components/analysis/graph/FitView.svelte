@@ -24,10 +24,10 @@
 
   // The margin of the graph
   const margin = 24;
-  // The smallest zoom at which the code of the cards can be read comfortably. A narrow view, e.g. a
-  // side panel on a laptop, accepts a somewhat smaller one, but not much: a wide graph in a tall
-  // panel would else leave the lower part of the view empty.
-  const readable = $derived(Math.min(1, Math.max(0.85, width / 600)));
+  // The smallest zoom at which the code of the cards can still be read comfortably (above the 0.4
+  // far-zoom cutoff where card text hides). Graphs that fit at or above this zoom are fitted to
+  // the panel size; only genuinely large graphs are shown at this zoom from the top.
+  const minReadableZoom = 0.55;
 
   $effect(() => {
     void trigger;
@@ -44,21 +44,21 @@
     const maxX = Math.max(...points.map((p) => p.x)) + cardWidth;
     const minY = Math.min(...points.map((p) => p.y));
     const maxY = Math.max(...points.map((p) => p.y)) + cardHeight;
-    const fit = Math.min(
-      (width - 2 * margin) / (maxX - minX),
-      (height - 2 * margin) / (maxY - minY)
-    );
-    if (fit >= readable) {
+    const graphWidth = maxX - minX;
+    const graphHeight = maxY - minY;
+    const fit = Math.min((width - 2 * margin) / graphWidth, (height - 2 * margin) / graphHeight);
+    if (fit >= minReadableZoom) {
       fitView({ padding: 0.12, maxZoom: 1, duration: 200 });
       return;
     }
-    // The graph is wider than the view: start at its left edge, so that no space is left unused,
-    // unless that would push the first card out of view
+    // The graph is too large to fit readably as a whole: show it at a readable zoom from the top,
+    // centered horizontally if its width fits or aligned to the top node otherwise.
+    const zoom = 0.6;
     const top = points.reduce((a, b) => (b.y < a.y || (b.y === a.y && b.x < a.x) ? b : a));
-    const fromLeft = margin - minX * readable;
-    const topRight = (top.x + cardWidth) * readable + fromLeft;
     const x =
-      topRight <= width - margin ? fromLeft : width / 2 - (top.x + cardWidth / 2) * readable;
-    setViewport({ x, y: margin - minY * readable, zoom: readable }, { duration: 200 });
+      graphWidth * zoom <= width - 2 * margin
+        ? (width - graphWidth * zoom) / 2 - minX * zoom
+        : Math.min(margin - minX * zoom, width / 2 - (top.x + cardWidth / 2) * zoom);
+    setViewport({ x, y: margin - minY * zoom, zoom }, { duration: 200 });
   }
 </script>
