@@ -2040,7 +2040,7 @@ fun Node.isNullCheck(refersTo: Declaration?): Boolean {
         }
 
         // If we already operate on the innermost BinaryOperator, let's see if it does a
-        // NULL check on our variable. 
+        // NULL check on our variable.
         val rhsLit = operator.rhs as? Literal<*>
         val lhsLit = operator.lhs as? Literal<*>
         if (
