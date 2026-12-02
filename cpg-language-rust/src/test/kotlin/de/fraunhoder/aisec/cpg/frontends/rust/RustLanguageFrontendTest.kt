@@ -378,14 +378,14 @@ class RustLanguageFrontendTest {
 
         // The `&` operator's inferred types must be bounded (#3111): before the fix, each lap
         // around the loop's dataflow cycle wrapped the propagated type in one more pointer
-        // layer, growing the chain until hashing it overflowed the stack. The bound is 10
+        // layer, growing the chain until hashing it overflowed the stack. The bound is 16
         // (MAX_POINTER_CHAIN_DEPTH, internal to cpg-core and thus not referenceable here); the
         // literal is deliberate - if the constant ever changes, this regression test should
         // fail and be revisited.
         val addressOf = tu.allChildren<UnaryOperator>().first { it.operatorCode == "&" }
         assertTrue(addressOf.assignedTypes.isNotEmpty())
         assertTrue(
-            addressOf.assignedTypes.all { pointerChainDepth(it) <= 10 },
+            addressOf.assignedTypes.all { pointerChainDepth(it) <= 16 },
             "expected bounded pointer chains, got ${addressOf.assignedTypes.map { it.name }}",
         )
     }

@@ -28,7 +28,6 @@ package de.fraunhofer.aisec.cpg.graph
 import de.fraunhofer.aisec.cpg.frontends.Language
 import de.fraunhofer.aisec.cpg.frontends.TranslationException
 import de.fraunhofer.aisec.cpg.graph.types.*
-import org.slf4j.LoggerFactory
 
 /**
  * Creates a new [UnknownType] and sets the appropriate language, if this [MetadataProvider]
@@ -72,62 +71,6 @@ fun Type.ref(): Type {
     val type = ReferenceType(this)
 
     return type
-}
-
-/**
- * Maximum pointer/reference chain depth that types *inferred* by an address-of (`&`) operator can
- * reach. Chains in real source code rarely nest deeper than four levels, so ten leaves ample
- * headroom, while still converging the type propagation long before recursing over such a chain
- * (e.g. hashing it) could overflow the stack (#3111).
- */
-internal const val MAX_POINTER_CHAIN_DEPTH = 10
-
-private val log = LoggerFactory.getLogger("de.fraunhofer.aisec.cpg.graph.TypeBuilder")
-
-/**
- * Wraps the type in another pointer layer, unless its pointer/reference chain already reaches
- * [MAX_POINTER_CHAIN_DEPTH] layers.
- *
- * The wrap is not idempotent: on a dataflow cycle (e.g. a loop-carried variable reassigned by `data
- * = &data[64..]`), each lap of the assigned-type observer cascade wraps the propagated type again,
- * so the chain would grow without bound until hashing it overflows the stack. At the bound, the
- * wrap degenerates to a no-op, the resulting type is already in the receiver's assigned types, and
- * the cascade converges with a bounded over-approximation.
- *
- * The bound is asymmetric for dereference: for a chain at [MAX_POINTER_CHAIN_DEPTH], `*(&x)` no
- * longer recovers `x`'s type, because the `&`-wrap is skipped. Chains that deep only arise from
- * diverging propagation, never from source code, so only the over-approximation is affected.
- *
- * Meant for the *inferred* types of the address-of nodes (`UnaryOperator` with operator code `"&"`
- * and `PointerReference`); declared types are never rewritten.
- */
-internal fun Type.pointerBounded(): Type {
-    return if (pointerChainDepth() >= MAX_POINTER_CHAIN_DEPTH) {
-        log.warn(
-            "Inferred pointer chain for {} did not converge on a dataflow cycle; capping at {} layers, further inferred types are a bounded approximation",
-            this.name,
-            MAX_POINTER_CHAIN_DEPTH,
-        )
-        this
-    } else {
-        pointer()
-    }
-}
-
-/**
- * A lower bound of the depth of the pointer/reference chain, i.e. the number of [SecondOrderType]
- * layers above the first-order type. The walk is deliberately bounded, so it terminates even on a
- * (broken) cyclic chain; the only caller needs to know whether the depth reaches
- * [MAX_POINTER_CHAIN_DEPTH], not the exact number.
- */
-internal fun Type.pointerChainDepth(): Int {
-    var current = this
-    var depth = 0
-    while (current is SecondOrderType && depth < MAX_POINTER_CHAIN_DEPTH) {
-        depth++
-        current = current.elementType
-    }
-    return depth
 }
 
 /**

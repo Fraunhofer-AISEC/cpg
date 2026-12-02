@@ -27,7 +27,7 @@ package de.fraunhofer.aisec.cpg.graph.expressions
 
 import de.fraunhofer.aisec.cpg.graph.edges.ast.astEdgeOf
 import de.fraunhofer.aisec.cpg.graph.edges.unwrapping
-import de.fraunhofer.aisec.cpg.graph.pointerBounded
+import de.fraunhofer.aisec.cpg.graph.pointer
 import de.fraunhofer.aisec.cpg.graph.types.HasType
 import de.fraunhofer.aisec.cpg.graph.types.Type
 import de.fraunhofer.aisec.cpg.persistence.Relationship
@@ -49,7 +49,7 @@ open class PointerReference : Reference() {
             return
         }
 
-        this.type = newType.pointerBounded()
+        this.type = newType.pointer()
     }
 
     override fun assignedTypeChanged(assignedTypes: Set<Type>, src: HasType) {
@@ -59,6 +59,6 @@ open class PointerReference : Reference() {
         }
 
         // Apply our operator to all assigned types and forward them to us
-        this.addAssignedTypes(assignedTypes.mapTo(mutableSetOf()) { it.pointerBounded() })
+        this.addAssignedTypes(assignedTypes.mapTo(mutableSetOf()) { it.pointer() })
     }
 }
