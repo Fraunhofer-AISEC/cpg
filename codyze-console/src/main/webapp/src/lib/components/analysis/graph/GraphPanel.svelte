@@ -17,6 +17,8 @@
    */
   interface Props {
     panel: GraphPanel;
+    /** The inspected node, whose edges are emphasized if it is a part of the selected statement */
+    inspectedId?: string | null;
     /** Inspects the node of a statement, opening its file if it is in another one */
     onInspect: (node: NodeJSON) => void;
     /** Asks the agent about the node of a statement */
@@ -25,7 +27,7 @@
     onSelectNode?: (node: GraphNode) => void;
   }
 
-  let { panel, onInspect, onAsk, onSelectNode }: Props = $props();
+  let { panel, inspectedId = null, onInspect, onAsk, onSelectNode }: Props = $props();
 
   const slice = $derived(panel.slice);
   const root = $derived(panel.root);
@@ -215,7 +217,7 @@
   </header>
 
   <div class="relative min-h-0 flex-1">
-    <GraphCanvas {panel} {onSelectNode} />
+    <GraphCanvas {panel} {inspectedId} {onSelectNode} />
   </div>
 
   <!-- The selected statement -->

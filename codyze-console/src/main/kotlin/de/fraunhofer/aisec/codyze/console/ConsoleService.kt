@@ -48,8 +48,10 @@ import de.fraunhofer.aisec.cpg.passes.concepts.config.python.PythonStdLibConfigu
 import de.fraunhofer.aisec.cpg.project.Project
 import de.fraunhofer.aisec.cpg.query.QueryTree
 import de.fraunhofer.aisec.cpg.sarif.Region
+import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
 import de.fraunhofer.aisec.cpg.serialization.NodePaths
+import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import de.fraunhofer.aisec.cpg.serialization.toJSON
 import java.io.File
 import java.nio.file.Path
@@ -300,8 +302,8 @@ class ConsoleService {
     }
 
     /**
-     * Returns the slice of the program dependence graph around the node with the given ID (see
-     * [slice]), or `null` if there is no such node.
+     * Returns the graph of statements of the slice around the node with the given ID (see
+     * [statementGraph]), or `null` if there is no such node.
      */
     fun getSlice(
         nodeId: String,
@@ -310,7 +312,7 @@ class ConsoleService {
         graph: DependenceGraph = DependenceGraph.PDG,
         interprocedural: Boolean = true,
     ): GraphSliceJSON? {
-        return findNode(nodeId)?.let { slice(it, direction, hops, graph, interprocedural) }
+        return findNode(nodeId)?.let { statementGraph(it, direction, hops, graph, interprocedural) }
     }
 
     /**

@@ -30,7 +30,9 @@ import de.fraunhofer.aisec.cpg.ai.ChatService
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.listOverlayClasses
 import de.fraunhofer.aisec.cpg.sarif.Region
+import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
 import de.fraunhofer.aisec.cpg.serialization.NodePaths
+import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import io.ktor.http.*
 import io.ktor.server.http.content.*
 import io.ktor.server.request.*
@@ -61,8 +63,8 @@ import kotlinx.serialization.json.JsonObject
  *   for a translation unit.
  * - GET `/api/component/{component_name}/translation-unit/{id}/overlay-nodes`: Retrieves all
  *   overlay nodes for a translation unit.
- * - POST `/api/nodes`: Retrieves the nodes with the given IDs (without DFG edges). Unknown node IDs
- *   are omitted.
+ * - POST `/api/nodes/batch`: Retrieves the nodes with the given IDs (without DFG edges). Unknown
+ *   node IDs are omitted.
  * - GET `/api/component/{component_name}/translation-unit/{id}/functions`: Retrieves the functions
  *   of a translation unit with their key figures (callers, callees, external and unresolved calls).
  * - GET `/api/component/{component_name}/translation-unit/{id}/calls`: Retrieves the calls of a
@@ -77,14 +79,14 @@ import kotlinx.serialization.json.JsonObject
  *   `/api/component/{component_name}/translation-unit/{id}/node-at?line=&column=[&endLine=&endColumn=]`:
  *   Retrieves the details of the innermost node at the given position, or, with an end position, of
  *   the innermost node containing the whole range.
- * - GET `/api/node/{id}`: Retrieves the details of a node (calls, direct dataflows, overlays and
+ * - GET `/api/nodes/{id}`: Retrieves the details of a node (calls, direct dataflows, overlays and
  *   analysis warnings).
  * - GET
- *   `/api/node/{id}/pdg|dfg|cdg?direction=backward|forward&hops=1..3&scope=interprocedural|intraprocedural`:
+ *   `/api/nodes/{id}/pdg|dfg|cdg?direction=backward|forward&hops=1..3&scope=interprocedural|intraprocedural`:
  *   Retrieves the slice of the program dependence graph (or of its data or control dependences)
  *   around the statement of the node, interprocedural (the default) or intraprocedural.
- * - GET `/api/node/{id}/pdg-counts?hops=1..3&scope=interprocedural|intraprocedural`: Retrieves the
- *   size of the slice in each direction.
+ * - GET `/api/nodes/{id}/slice-counts?hops=1..3&scope=interprocedural|intraprocedural`: Retrieves
+ *   the size of the slice in each direction.
  * - POST `/api/graph/from-paths`: Retrieves the paths a tool found (e.g. dataflows found by the
  *   agent) as a graph of their statements in the format of a PDG slice.
  * - POST `/api/diagnostics`: Retrieves the places where the analysis is incomplete or uncertain
@@ -259,7 +261,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         }
 
         // The endpoint to get multiple nodes by IDs (batch fetch)
-        post("/nodes") {
+        post("/nodes/batch") {
             try {
                 val nodeIds = call.receive<List<String>>()
                 call.respond(service.getNodes(nodeIds))
@@ -272,7 +274,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         }
 
         // The endpoint to get the details of a single node (calls, dataflows, overlays, warnings)
-        get("/node/{id}") {
+        get("/nodes/{id}") {
             val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             val details = service.getNodeDetails(id)
             if (details != null) {
@@ -299,7 +301,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         // The endpoints to get the slice of the program dependence graph around a node, or of its
         // data or control dependences only
         for (graph in DependenceGraph.entries) {
-            get("/node/{id}/${graph.name.lowercase()}") {
+            get("/nodes/{id}/${graph.name.lowercase()}") {
                 val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
                 val direction =
                     when (call.parameters["direction"]?.lowercase()) {
@@ -322,7 +324,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
         }
 
         // The endpoint to get the size of the slices of the program dependence graph of a node
-        get("/node/{id}/pdg-counts") {
+        get("/nodes/{id}/slice-counts") {
             val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
             val interprocedural =

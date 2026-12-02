@@ -1,4 +1,5 @@
 import type { NodeJSON, NodePathsJSON } from '$lib/types';
+import { endpoints } from '$lib/api';
 
 /**
  * Slices of the program dependence graph (PDG) of a function: the statements that affect a
@@ -42,6 +43,10 @@ export interface GraphEdge {
   kind: 'DATA' | 'CONTROL';
   /** The variable of a data dependence, or `true`/`false` for a control dependence */
   label: string | null;
+  /** The node of the `from` statement the dependence starts at, if it is not the statement itself */
+  fromPart?: NodeJSON | null;
+  /** The node of the `to` statement the dependence ends at, if it is not the statement itself */
+  toPart?: NodeJSON | null;
 }
 
 export interface GraphSlice {
@@ -51,6 +56,8 @@ export interface GraphSlice {
   function: NodeJSON | null;
   nodes: GraphNode[];
   edges: GraphEdge[];
+  /** The number of distinct statements one hop further away that are not shown */
+  more: number;
   truncated: boolean;
 }
 
@@ -82,7 +89,11 @@ export function getGraphSlice(
   let request = sliceCache.get(key);
   if (!request) {
     request = fetchJson<GraphSlice>(
-      `/api/node/${nodeId}/${graph.toLowerCase()}?direction=${direction.toLowerCase()}&hops=${hops}&scope=${scope}`
+      endpoints.slice(nodeId, graph.toLowerCase() as 'pdg' | 'dfg' | 'cdg', {
+        direction: direction === 'BACKWARD' ? 'backward' : 'forward',
+        hops,
+        scope
+      })
     );
     request.catch(() => sliceCache.delete(key));
     sliceCache.set(key, request);
@@ -95,7 +106,7 @@ export function getSliceCounts(nodeId: string, hops: number): Promise<SliceCount
   const key = `${nodeId}/${hops}`;
   let request = countsCache.get(key);
   if (!request) {
-    request = fetchJson<SliceCounts>(`/api/node/${nodeId}/pdg-counts?hops=${hops}`);
+    request = fetchJson<SliceCounts>(endpoints.sliceCounts(nodeId, { hops }));
     request.catch(() => countsCache.delete(key));
     countsCache.set(key, request);
   }
@@ -114,15 +125,17 @@ export function clearGraphCache() {
 export function mergeSlice(slice: GraphSlice, extra: GraphSlice, at: string): GraphSlice {
   const known = new Set(slice.nodes.map((n) => n.id));
   const depth = slice.nodes.find((n) => n.id === at)?.depth ?? 0;
-  const key = (e: GraphEdge) => `${e.from}>${e.to}:${e.kind}:${e.label}`;
+  const key = (e: GraphEdge) => `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
   const edges = new Set(slice.edges.map(key));
+  const addedNodes = extra.nodes
+    .filter((n) => !known.has(n.id))
+    .map((n) => ({ ...n, depth: depth + 1 }));
+  const revealedStatements = addedNodes.filter((n) => n.kind !== 'STUB').length;
   return {
     ...slice,
-    nodes: [
-      ...slice.nodes.map((n) => (n.id === at ? { ...n, more: 0 } : n)),
-      ...extra.nodes.filter((n) => !known.has(n.id)).map((n) => ({ ...n, depth: depth + 1 }))
-    ],
-    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(key(e)))]
+    nodes: [...slice.nodes.map((n) => (n.id === at ? { ...n, more: 0 } : n)), ...addedNodes],
+    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(key(e)))],
+    more: Math.max(0, slice.more - revealedStatements) + extra.more
   };
 }
 

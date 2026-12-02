@@ -103,7 +103,7 @@ class WorkbenchDemoIntegrationTest {
         val encrypt = client.nodeAt(base, "encrypt(key, buf, len)")
         val backward =
             client
-                .get("/api/node/${encrypt.node.id}/pdg?direction=backward&hops=2")
+                .get("/api/nodes/${encrypt.node.id}/pdg?direction=backward&hops=2")
                 .body<GraphSliceJSON>()
         val root = backward.nodes.first { it.id == backward.root }
         assertTrue("encrypt" in root.code, "root: ${root.code}")
@@ -125,10 +125,18 @@ class WorkbenchDemoIntegrationTest {
             "edges: ${backward.edges}",
         )
         assertTrue(getKey.external, "get_key should be marked as external")
+        // The initializer of a variable is part of its declaration, not a statement of its own
+        val keyLine = positionOf("char *key = get_key(&cfg)").first
+        val atKeyLine =
+            backward.nodes.filter { it.kind != GraphNodeKind.STUB && it.startLine == keyLine }
+        assertEquals(1, atKeyLine.size, "statements at the key: ${atKeyLine.map { it.code }}")
+        assertTrue("char" in atKeyLine.single().code, "statement: ${atKeyLine.single().code}")
 
         // What the key affects: the encryption, the plain copy and the log
         val forward =
-            client.get("/api/node/${getKey.id}/pdg?direction=forward&hops=3").body<GraphSliceJSON>()
+            client
+                .get("/api/nodes/${getKey.id}/pdg?direction=forward&hops=3")
+                .body<GraphSliceJSON>()
         val affected = forward.nodes.map { it.code }
         assertTrue(affected.any { "encrypt" in it }, "affected: $affected")
         assertTrue(affected.any { "copy_plain" in it }, "affected: $affected")
@@ -136,7 +144,7 @@ class WorkbenchDemoIntegrationTest {
 
         // The counts of the context menu
         val counts =
-            client.get("/api/node/${encrypt.node.id}/pdg-counts?hops=2").body<SliceCountsJSON>()
+            client.get("/api/nodes/${encrypt.node.id}/slice-counts?hops=2").body<SliceCountsJSON>()
         assertTrue(counts.backward > 0 && counts.forward >= 0, "counts: $counts")
 
         // Evidence that passes through the external call of get_key relies on code that is not

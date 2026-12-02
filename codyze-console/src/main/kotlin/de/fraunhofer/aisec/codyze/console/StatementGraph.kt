@@ -29,21 +29,35 @@ import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.Operation
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
-import de.fraunhofer.aisec.cpg.graph.declarations.Parameter
+import de.fraunhofer.aisec.cpg.graph.declarations.Namespace
+import de.fraunhofer.aisec.cpg.graph.declarations.Record
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
-import de.fraunhofer.aisec.cpg.graph.expressions.Expression
+import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
+import de.fraunhofer.aisec.cpg.graph.expressions.Label
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
+import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
+import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized
+import de.fraunhofer.aisec.cpg.graph.expressions.Try
+import de.fraunhofer.aisec.cpg.helpers.identitySetOf
 import de.fraunhofer.aisec.cpg.serialization.CallStatus
+import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
+import de.fraunhofer.aisec.cpg.serialization.Slice
+import de.fraunhofer.aisec.cpg.serialization.SliceDependence
+import de.fraunhofer.aisec.cpg.serialization.SliceDirection
+import de.fraunhofer.aisec.cpg.serialization.slice
 import de.fraunhofer.aisec.cpg.serialization.status
 import de.fraunhofer.aisec.cpg.serialization.toRefJSON
+import java.util.IdentityHashMap
 import kotlin.uuid.Uuid
 import kotlinx.serialization.Serializable
 
@@ -51,6 +65,9 @@ import kotlinx.serialization.Serializable
  * The graph of statements the console shows next to the code, for slices (see Slicing.kt) and for
  * the paths the tools of the agent find: the JSON models and how nodes are aggregated to statements.
  */
+
+/** Upper bound for the statements of a graph, so that hub statements do not blow up the view. */
+private const val MAX_STATEMENTS = 80
 
 enum class GraphNodeKind {
     /** A plain statement. */
@@ -102,6 +119,10 @@ data class GraphNodeJSON(
  *
  * @property label For data dependences the name of the variable, for control dependences `true` or
  *   `false` for the branch of the condition.
+ * @property fromPart The node of the [from] statement the dependence starts at, if it is not the
+ *   statement itself.
+ * @property toPart The node of the [to] statement the dependence ends at, if it is not the
+ *   statement itself.
  */
 @Serializable
 data class GraphEdgeJSON(
@@ -109,11 +130,13 @@ data class GraphEdgeJSON(
     val to: String,
     val kind: GraphEdgeKind,
     val label: String?,
+    val fromPart: NodeJSON? = null,
+    val toPart: NodeJSON? = null,
 )
 
 /**
- * A graph of statements: a slice (the statements that affect a statement or are affected by it in
- * the same function) or the statements of paths a tool found.
+ * A graph of statements: a slice (the statements that affect a statement or are affected by it) or
+ * the statements of paths a tool found.
  */
 @Serializable
 data class GraphSliceJSON(
@@ -124,84 +147,314 @@ data class GraphSliceJSON(
     val function: NodeJSON?,
     val nodes: List<GraphNodeJSON>,
     val edges: List<GraphEdgeJSON>,
+    /** The number of distinct statements one hop further away that are not shown */
+    val more: Int = 0,
     /** Whether statements are missing because the slice reached the upper bound of nodes */
     val truncated: Boolean,
 )
 
-/** Whether this node is the body of the control flow statement [parent], e.g. its then branch. */
+/**
+ * Whether this node is the body of [parent], e.g. the then branch of an if, the body of a loop, of
+ * a catch clause, of a synchronized block, of a label or of a function.
+ */
 private fun Node.isBodyOf(parent: Node): Boolean =
     when (parent) {
         is IfElse -> this === parent.thenStatement || this === parent.elseStatement
         is Loop -> this === parent.statement || this === parent.elseStatement
         is Switch -> this === parent.statement
+        is CatchClause -> this === parent.body
+        is Function -> this === parent.body
+        is Synchronized -> this === parent.block
+        is Label -> this === parent.subStatement
         else -> false
     }
 
 /**
- * The statement a node belongs to: the outermost expression that is not part of another statement.
- * The header of an if or a loop (its condition, the initializer and iteration of a for loop)
- * belongs to it, while its body consists of statements of their own. Likewise, the parameters of a
- * function belong to its header.
+ * Whether this node stands in the position of a statement in [parent]: as an element of the
+ * statements or declarations of a block, a translation unit, a namespace or a record, as a body
+ * (see [isBodyOf]), or as a clause or block of a try statement.
  */
-internal fun Node.enclosingStatement(): Node {
-    if (this is Parameter)
-        (astParent as? Function)?.let {
-            return it
-        }
+private fun Node.isStatementIn(parent: Node): Boolean =
+    when (parent) {
+        is Block,
+        is TranslationUnit,
+        is Namespace,
+        is Record -> true
+        is Try -> this is CatchClause || this is Block
+        else -> isBodyOf(parent)
+    }
+
+/**
+ * The statement a node belongs to: the node itself or the ancestor that stands in the position of a
+ * statement (see [isStatementIn]).
+ */
+fun Node.enclosingStatement(): Node {
     var current: Node = this
     while (true) {
         val parent = current.astParent ?: return current
-        if (parent !is Expression || parent is Block || current.isBodyOf(parent)) return current
+        when {
+            current.isStatementIn(parent) -> return current
+            // The parameters of a function, and everything in them, belong to its header
+            parent is Function -> return parent
+        }
         current = parent
     }
 }
 
-/** The nodes of a statement, without the statements in its body or in nested blocks. */
-internal fun Node.statementMembers(): List<Node> {
-    val members = mutableListOf<Node>()
-    fun visit(node: Node) {
-        members += node
-        (node as? AstNode)?.astChildren?.forEach { child ->
-            if (child !is Block && !child.isBodyOf(node)) visit(child)
-        }
-    }
-    visit(this)
-    return members
-}
+/** The nodes of a statement, without the statements nested in it, e.g. in its body. */
+private fun Node.statementNodes(): List<Node> =
+    (this as? AstNode)?.allChildren<Node>(
+        stopAtNode = { it !== this && it.astParent?.let(it::isStatementIn) == true }
+    ) ?: listOf(this)
 
-internal val Node.isBranching: Boolean
+private val Node.isBranching: Boolean
     get() = this is IfElse || this is Loop || this is Switch || this is CatchClause
 
-internal fun Node.toGraphNode(kind: GraphNodeKind, depth: Int, more: Int): GraphNodeJSON {
+private fun Node.toGraphNode(kind: GraphNodeKind, depth: Int, more: Int): GraphNodeJSON {
     // Stubs are shown as they are, without everything they contain
-    val members = if (kind == GraphNodeKind.STUB) listOf(this) else statementMembers()
-    val calls = members.filterIsInstance<Call>()
-    val statuses = calls.filter { it !is OperatorCall }.map { it.status }
-    val startLine = location?.region?.startLine ?: -1
-    // Branches and functions are shown by their head, without their body
+    val nodes = if (kind == GraphNodeKind.STUB) listOf(this) else statementNodes()
+    val statuses = nodes.filterIsInstance<Call>().filter { it !is OperatorCall }.map { it.status }
+    val node = toRefJSON()
+    val startLine = node.startLine
+    // Compound headers (branches, functions, try, synchronized) highlight only their header
+    // line(s),
+    // not the entire body
     val endLine =
         when {
-            isBranching ->
-                ((this as? BranchingNode)?.branchedBy?.location?.region?.endLine ?: startLine)
-            this is Function -> startLine
-            else -> location?.region?.endLine ?: startLine
+            this is DoWhile || this is Function || this is Try -> startLine
+            this is Synchronized -> expression?.location?.region?.endLine
+            isBranching -> (this as? BranchingNode)?.branchedBy?.location?.region?.endLine
+            else -> location?.region?.endLine
         }
     return GraphNodeJSON(
         id = id.toString(),
         kind = kind,
-        node = toRefJSON(),
+        node = node,
         startLine = startLine,
-        endLine = maxOf(endLine, startLine),
-        // Code that is not analysed, e.g. a function that is not declared, has no code but a name
-        code = toRefJSON().code.ifEmpty { name.localName },
+        endLine = maxOf(endLine ?: startLine, startLine),
+        code = node.code.ifEmpty { name.localName },
         depth = depth,
         more = more,
-        concept = members.any { m -> m.overlays.any { it is Concept || it is Operation } },
+        concept = nodes.any { n -> n.overlays.any { it is Concept || it is Operation } },
         unresolved = statuses.any { it == CallStatus.UNRESOLVED },
         external =
             if (kind == GraphNodeKind.STUB) isInferred || location == null
             else statuses.any { it == CallStatus.EXTERNAL },
-        warning = members.any { it is ProblemNode },
+        warning = nodes.any { it is ProblemNode },
+    )
+}
+
+/** This node as a part of [statement], or `null` if it is the statement itself. */
+private fun Node.asPartOf(statement: Node): NodeJSON? =
+    if (this === statement) null else toRefJSON()
+
+private fun DependenceType.toEdgeKind(): GraphEdgeKind =
+    when (this) {
+        DependenceType.DATA -> GraphEdgeKind.DATA
+        DependenceType.CONTROL -> GraphEdgeKind.CONTROL
+    }
+
+private fun SliceDependence.edgeLabel(): String? =
+    when (type) {
+        DependenceType.CONTROL -> branch?.toString()
+        DependenceType.DATA -> variable
+    }
+
+/**
+ * Groups the nodes of this slice by their statements (see [enclosingStatement]) and keeps the
+ * statements up to [hops] dependences away from the statement of [Slice.root]. The nodes of called
+ * functions ([Slice.calleeNodes]) are not shown. A dependence between nodes of two statements is a
+ * dependence between the statements; the nodes in [Slice.boundary] become stubs next to the
+ * statements that depend on them or that they depend on.
+ */
+fun Slice.toStatementGraph(hops: Int): GraphSliceJSON {
+    val statementOf = IdentityHashMap<Node, Node>()
+    fun statementOf(node: Node): Node = statementOf.getOrPut(node) { node.enclosingStatement() }
+    val rootStatement = statementOf(root)
+    val stubIds = boundary.mapTo(HashSet()) { statementOf(it).id }
+
+    val shownNodes =
+        identitySetOf<Node>().apply {
+            addAll(nodes)
+            addAll(boundary)
+            removeIf { it is MemoryAddress }
+        }
+    val visibleDependences =
+        this.dependences.filter { it.from in shownNodes && it.to in shownNodes }
+    val blockOut = HashMap<Uuid, MutableList<SliceDependence>>()
+    for (dependence in visibleDependences) {
+        val from = statementOf(dependence.from)
+        if (from is Block && from !== statementOf(dependence.to)) {
+            blockOut.getOrPut(from.id) { mutableListOf() } += dependence
+        }
+    }
+
+    val dependences = LinkedHashMap<List<Any?>, StatementDependence>()
+    fun recordDependence(
+        from: Node,
+        to: Node,
+        kind: GraphEdgeKind,
+        label: String?,
+        fromPart: Node,
+        toPart: Node,
+    ) {
+        if (from === to) return
+        dependences.putIfAbsent(
+            listOf(from.id, to.id, kind, label),
+            StatementDependence(from, to, kind, label, fromPart, toPart),
+        )
+    }
+
+    for (dependence in visibleDependences) {
+        val from = statementOf(dependence.from)
+        val to = statementOf(dependence.to)
+        if (from is Block) continue
+        if (to !is Block) {
+            recordDependence(
+                from,
+                to,
+                dependence.type.toEdgeKind(),
+                dependence.edgeLabel(),
+                dependence.from,
+                dependence.to,
+            )
+            continue
+        }
+        // Bridge dependences that pass through an expression block (e.g. Rust/Kotlin blocks)
+        val visitedBlocks = hashSetOf(to.id)
+        val blockQueue = ArrayDeque(listOf(to))
+        while (blockQueue.isNotEmpty()) {
+            val block = blockQueue.removeFirst()
+            for (outDep in blockOut[block.id].orEmpty()) {
+                val target = statementOf(outDep.to)
+                if (target is Block) {
+                    if (visitedBlocks.add(target.id)) blockQueue.addLast(target)
+                } else {
+                    val kind =
+                        if (
+                            dependence.type == DependenceType.DATA ||
+                                outDep.type == DependenceType.DATA
+                        )
+                            GraphEdgeKind.DATA
+                        else GraphEdgeKind.CONTROL
+                    val label = outDep.edgeLabel() ?: dependence.edgeLabel()
+                    recordDependence(from, target, kind, label, dependence.from, outDep.to)
+                }
+            }
+        }
+    }
+
+    // The statements a statement leads to in the direction of the slice, by their IDs
+    val next = HashMap<Uuid, MutableList<Node>>()
+    for (dependence in dependences.values) {
+        val (here, there) =
+            if (direction == SliceDirection.BACKWARD) dependence.to to dependence.from
+            else dependence.from to dependence.to
+        next.getOrPut(here.id) { mutableListOf() } += there
+    }
+
+    // The statements by their distance from the root, without the stubs
+    val depths = LinkedHashMap<Uuid, Int>()
+    val statements = HashMap<Uuid, Node>()
+    depths[rootStatement.id] = 0
+    statements[rootStatement.id] = rootStatement
+    var truncated = this.truncated
+    val queue = ArrayDeque(listOf(rootStatement))
+    while (queue.isNotEmpty()) {
+        val statement = queue.removeFirst()
+        val depth = depths.getValue(statement.id)
+        if (depth == hops) continue
+        for (other in next[statement.id].orEmpty()) {
+            if (other.id in depths || other.id in stubIds) continue
+            if (depths.size >= MAX_STATEMENTS) {
+                truncated = true
+                continue
+            }
+            depths[other.id] = depth + 1
+            statements[other.id] = other
+            queue.addLast(other)
+        }
+    }
+    val stubs = LinkedHashMap<Uuid, Node>()
+    for (id in depths.keys) {
+        next[id].orEmpty().filter { it.id in stubIds }.forEach { stubs[it.id] = it }
+    }
+
+    val shown = { node: Node -> node.id in depths || node.id in stubs }
+    val hiddenStatements =
+        depths.keys
+            .asSequence()
+            .flatMap { next[it].orEmpty().asSequence() }
+            .filter { !shown(it) && it.id !in stubIds }
+            .mapTo(HashSet()) { it.id }
+            .size
+    return GraphSliceJSON(
+        root = rootStatement.id.toString(),
+        direction = direction,
+        hops = hops,
+        function = function?.toRefJSON(),
+        nodes =
+            depths.map { (id, depth) ->
+                val statement = statements.getValue(id)
+                val more =
+                    next[id]
+                        .orEmpty()
+                        .distinctBy { it.id }
+                        .count { !shown(it) && it.id !in stubIds }
+                statement.toGraphNode(
+                    if (statement.isBranching) GraphNodeKind.BRANCH else GraphNodeKind.STATEMENT,
+                    depth,
+                    more,
+                )
+            } + stubs.values.map { it.toGraphNode(GraphNodeKind.STUB, hops + 1, 0) },
+        edges =
+            dependences.values
+                .filter { shown(it.from) && shown(it.to) }
+                .map {
+                    GraphEdgeJSON(
+                        from = it.from.id.toString(),
+                        to = it.to.id.toString(),
+                        kind = it.kind,
+                        label = it.label,
+                        fromPart = it.fromPart.asPartOf(it.from),
+                        toPart = it.toPart.asPartOf(it.to),
+                    )
+                },
+        more = hiddenStatements,
+        truncated = truncated,
+    )
+}
+
+/** A dependence between two statements, before it is turned into JSON. */
+private class StatementDependence(
+    val from: Node,
+    val to: Node,
+    val kind: GraphEdgeKind,
+    val label: String?,
+    val fromPart: Node,
+    val toPart: Node,
+)
+
+/**
+ * The graph of statements of the slice of [root]'s enclosing statement in [direction], see
+ * [toStatementGraph].
+ */
+fun statementGraph(
+    root: Node,
+    direction: SliceDirection,
+    hops: Int,
+    graph: DependenceGraph = DependenceGraph.PDG,
+    interprocedural: Boolean = true,
+): GraphSliceJSON =
+    root.enclosingStatement().slice(direction, graph, interprocedural).toStatementGraph(hops)
+
+/** The number of statements in the graphs of [root] in each direction, without its own. */
+fun sliceCounts(root: Node, hops: Int, interprocedural: Boolean = true): SliceCountsJSON {
+    fun count(direction: SliceDirection) =
+        statementGraph(root, direction, hops, DependenceGraph.PDG, interprocedural).nodes.size - 1
+    return SliceCountsJSON(
+        backward = count(SliceDirection.BACKWARD),
+        forward = count(SliceDirection.FORWARD),
     )
 }
 
@@ -226,27 +479,31 @@ fun pathsGraph(paths: List<List<Node>>, kind: String): GraphSliceJSON {
     val depths = mutableMapOf<Uuid, Int>()
     val edges = linkedMapOf<Pair<Uuid, Uuid>, GraphEdgeJSON>()
     val edgeKind = if (kind == "dataflow") GraphEdgeKind.DATA else GraphEdgeKind.CONTROL
+    class Step(val statement: Node, val entry: Node, var exit: Node)
     for (path in paths) {
-        // The statements of the path, each with the node the path enters it with
-        val steps = mutableListOf<Pair<Node, Node>>()
+        val steps = mutableListOf<Step>()
         for (node in path) {
             val statement = if (node.location == null) node else node.enclosingStatement()
-            if (steps.lastOrNull()?.first !== statement) steps += statement to node
+            val last = steps.lastOrNull()
+            if (last?.statement === statement) last.exit = node
+            else steps += Step(statement, node, node)
         }
-        steps.forEachIndexed { i, (statement, _) ->
-            statements.putIfAbsent(statement.id, statement)
+        steps.forEachIndexed { i, step ->
+            statements.putIfAbsent(step.statement.id, step.statement)
             val depth = steps.size - 1 - i
-            depths[statement.id] = minOf(depths[statement.id] ?: depth, depth)
+            depths[step.statement.id] = minOf(depths[step.statement.id] ?: depth, depth)
         }
         steps.zipWithNext().forEach { (from, to) ->
-            val key = from.first.id to to.first.id
+            val key = from.statement.id to to.statement.id
             edges.putIfAbsent(
                 key,
                 GraphEdgeJSON(
-                    from = from.first.id.toString(),
-                    to = to.first.id.toString(),
+                    from = from.statement.id.toString(),
+                    to = to.statement.id.toString(),
                     kind = edgeKind,
-                    label = if (edgeKind == GraphEdgeKind.DATA) valueName(to.second) else null,
+                    label = if (edgeKind == GraphEdgeKind.DATA) valueName(to.entry) else null,
+                    fromPart = from.exit.asPartOf(from.statement),
+                    toPart = to.entry.asPartOf(to.statement),
                 ),
             )
         }

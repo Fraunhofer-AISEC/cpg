@@ -9,7 +9,8 @@
     type Node
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import type { GraphNode, GraphSlice } from '$lib/graph';
+  import { SvelteSet } from 'svelte/reactivity';
+  import type { GraphEdge, GraphNode, GraphSlice } from '$lib/graph';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import {
     cardHeight,
@@ -30,11 +31,13 @@
    */
   interface Props {
     panel: GraphPanel;
+    /** The inspected node, which may be a part of a statement */
+    inspectedId?: string | null;
     /** Called when a statement is clicked, after it was selected */
     onSelectNode?: (node: GraphNode) => void;
   }
 
-  let { panel, onSelectNode }: Props = $props();
+  let { panel, inspectedId = null, onSelectNode }: Props = $props();
 
   const nodeTypes = { card: GraphCard };
   const edgeTypes = { dependence: GraphEdgeLine };
@@ -60,11 +63,22 @@
 
   const selectedId = $derived(panel.selectedId);
 
+  // The edges of the inspected node, if it is a part of the selected statement
+  const focusEdges = $derived.by((): GraphEdge[] => {
+    if (!layout || !inspectedId || !selectedId) return [];
+    return layout.slice.edges.filter(
+      (e) =>
+        (e.to === selectedId && e.toPart?.id === inspectedId) ||
+        (e.from === selectedId && e.fromPart?.id === inspectedId)
+    );
+  });
+  const focused = $derived(new SvelteSet(focusEdges.map(edgeKey)));
+
   const nodes = $derived.by((): Node[] => {
     if (!layout) return [];
     const { slice, laid } = layout;
-    const connected = new Set<string>();
-    for (const e of slice.edges) {
+    const connected = new SvelteSet<string>();
+    for (const e of focusEdges.length > 0 ? focusEdges : slice.edges) {
       if (e.from === selectedId) connected.add(e.to);
       if (e.to === selectedId) connected.add(e.from);
     }
@@ -105,7 +119,9 @@
     return slice.edges.flatMap((e) => {
       const route = laid.edges.get(edgeKey(e));
       if (!route) return [];
-      const active = selectedId !== null && (e.from === selectedId || e.to === selectedId);
+      const active =
+        selectedId !== null &&
+        (focused.size > 0 ? focused.has(edgeKey(e)) : e.from === selectedId || e.to === selectedId);
       const marked = e.kind === 'DATA' && hoveredVariable !== null && e.label === hoveredVariable;
       const data: GraphEdgeData = {
         points: route.points,
