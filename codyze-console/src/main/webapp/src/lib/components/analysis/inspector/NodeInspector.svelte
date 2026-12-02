@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
   import type { CallFilter, InspectorSection } from '$lib/stores/codeFocus.svelte';
-  import type { NodeDetailsJSON, NodeJSON } from '$lib/types';
+  import type { CallStatus, NodeDetailsJSON, NodeJSON } from '$lib/types';
   import { overlayLabel } from '$lib/overview';
   import NodeRefItem from './NodeRefItem.svelte';
   import DataflowTree from './DataflowTree.svelte';
@@ -20,7 +20,7 @@
     /** The calls of a function to list instead of all of them, e.g. the unresolved ones */
     callFilter?: CallFilter | null;
     /** The status of the calls by their node ID, to apply [callFilter] */
-    callStatus?: Map<string, string>;
+    callStatus?: Map<string, CallStatus>;
     /** Called to list all calls again */
     onClearCallFilter?: () => void;
   }

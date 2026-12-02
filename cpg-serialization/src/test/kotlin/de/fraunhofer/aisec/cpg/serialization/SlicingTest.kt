@@ -40,8 +40,10 @@ import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
+import de.fraunhofer.aisec.cpg.graph.expressions.Label
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Return
+import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized
 import kotlin.test.*
 
 class SlicingTest {
@@ -130,6 +132,19 @@ class SlicingTest {
                 condition = cond
                 thenStatement = Block().apply { statements += insideThen }
             }
+        val lock = ref("lock")
+        val syncBody = ref("syncInner")
+        val syncStmt =
+            Synchronized().apply {
+                expression = lock
+                block = Block().apply { statements += syncBody }
+            }
+        val labeledInner = ref("labeledInner")
+        val labelStmt =
+            Label().apply {
+                label = "done"
+                subStatement = labeledInner
+            }
         val fn =
             Function().apply {
                 name = Name("f")
@@ -137,6 +152,8 @@ class SlicingTest {
                     Block().apply {
                         statements += call
                         statements += ifStmt
+                        statements += syncStmt
+                        statements += labelStmt
                     }
             }
         TranslationUnit().apply { declarations += fn }
@@ -150,6 +167,15 @@ class SlicingTest {
         assertTrue(ifStmt in ifSlice.criterion)
         assertTrue(cond in ifSlice.criterion)
         assertFalse(insideThen in ifSlice.criterion)
+
+        // Synchronized and Label stop before their bodies too
+        val syncSlice = syncStmt.slice(SliceDirection.BACKWARD)
+        assertTrue(lock in syncSlice.criterion)
+        assertFalse(syncBody in syncSlice.criterion)
+
+        val labelSlice = labelStmt.slice(SliceDirection.BACKWARD)
+        assertTrue(labelStmt in labelSlice.criterion)
+        assertFalse(labeledInner in labelSlice.criterion)
     }
 
     @Test

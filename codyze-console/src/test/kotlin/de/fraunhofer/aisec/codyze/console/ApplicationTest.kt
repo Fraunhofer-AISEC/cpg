@@ -618,4 +618,40 @@ class ApplicationTest {
             body,
         )
     }
+
+    @Test
+    fun testSliceEndpointsValidationAndClamping() = testApplication {
+        val open = assertNotNull(mockTu.calls["open"])
+
+        application { configureWebconsole(mockService) }
+        val client = createClient { install(ContentNegotiation) { json() } }
+
+        // Invalid direction -> 400
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            client.get("/api/nodes/${open.id}/pdg?direction=sideways").status,
+        )
+
+        // Unknown node ID -> 404 for both /pdg and /slice-counts
+        val missingId = "00000000-0000-0000-0000-000000000000"
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/nodes/$missingId/pdg").status)
+        assertEquals(
+            HttpStatusCode.NotFound,
+            client.get("/api/nodes/$missingId/slice-counts").status,
+        )
+
+        // Hops are clamped to 1..3
+        val lowHops = client.get("/api/nodes/${open.id}/pdg?direction=backward&hops=0")
+        assertEquals(HttpStatusCode.OK, lowHops.status)
+        assertEquals(1, lowHops.body<StatementGraphJSON>().hops)
+
+        val highHops = client.get("/api/nodes/${open.id}/pdg?direction=forward&hops=99")
+        assertEquals(HttpStatusCode.OK, highHops.status)
+        assertEquals(3, highHops.body<StatementGraphJSON>().hops)
+
+        // Slice counts succeed for a known node
+        val counts = client.get("/api/nodes/${open.id}/slice-counts?hops=2")
+        assertEquals(HttpStatusCode.OK, counts.status)
+        assertEquals(SliceCountsJSON(backward = 0, forward = 0), counts.body<SliceCountsJSON>())
+    }
 }

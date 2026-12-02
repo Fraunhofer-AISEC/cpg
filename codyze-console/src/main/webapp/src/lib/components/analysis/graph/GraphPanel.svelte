@@ -4,6 +4,7 @@
   import {
     dependencesOf,
     getSliceCounts,
+    HOP_OPTIONS,
     locationOf,
     type DependenceGraph,
     type GraphNode,
@@ -129,8 +130,6 @@
     event.preventDefault();
     panel.close();
   }
-
-  const hopOptions = [1, 2, 3];
 
   const directions = [
     { direction: 'BACKWARD' as const, key: 'backward' as const, label: '← What affects it' },
@@ -273,7 +272,7 @@
         <div class="flex items-center gap-1.5">
           <span class="text-label text-ink-muted">Hops</span>
           <div class="flex gap-0.5 rounded bg-sunken p-0.5" role="group" aria-label="Hops">
-            {#each hopOptions as hops (hops)}
+            {#each HOP_OPTIONS as hops (hops)}
               <button
                 type="button"
                 class="h-6 w-6 rounded text-ui {panel.hops === hops

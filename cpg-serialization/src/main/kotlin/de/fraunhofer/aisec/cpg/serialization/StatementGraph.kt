@@ -39,7 +39,6 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
 import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
-import de.fraunhofer.aisec.cpg.graph.expressions.Label
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
 import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
@@ -172,22 +171,6 @@ data class NodeSlice(
     val dependences: List<NodeSliceDependence>,
     val truncated: Boolean,
 )
-
-/**
- * Whether this node is the body of [parent], e.g. the then branch of an if, the body of a loop, of
- * a catch clause, of a synchronized block, of a label or of a function.
- */
-private fun Node.isBodyOf(parent: Node): Boolean =
-    when (parent) {
-        is IfElse -> this === parent.thenStatement || this === parent.elseStatement
-        is Loop -> this === parent.statement || this === parent.elseStatement
-        is Switch -> this === parent.statement
-        is CatchClause -> this === parent.body
-        is Function -> this === parent.body
-        is Synchronized -> this === parent.block
-        is Label -> this === parent.subStatement
-        else -> false
-    }
 
 /**
  * Whether this node stands in the position of a statement in [parent]: as an element of the

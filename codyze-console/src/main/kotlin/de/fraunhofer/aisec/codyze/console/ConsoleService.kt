@@ -39,8 +39,6 @@ import de.fraunhofer.aisec.cpg.graph.concepts.conceptBuildHelper
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.nodes
 import de.fraunhofer.aisec.cpg.helpers.mapFlatMapped
-import de.fraunhofer.aisec.cpg.passes.ControlDependenceGraphPass
-import de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass
 import de.fraunhofer.aisec.cpg.passes.concepts.LoadPersistedConcepts
 import de.fraunhofer.aisec.cpg.passes.concepts.LoadPersistedConcepts.PersistedConceptEntry
 import de.fraunhofer.aisec.cpg.passes.concepts.LoadPersistedConcepts.PersistedConcepts
@@ -49,17 +47,19 @@ import de.fraunhofer.aisec.cpg.project.Project
 import de.fraunhofer.aisec.cpg.query.QueryTree
 import de.fraunhofer.aisec.cpg.sarif.Region
 import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
+import de.fraunhofer.aisec.cpg.serialization.GraphNodeKind
 import de.fraunhofer.aisec.cpg.serialization.GraphSliceJSON
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
 import de.fraunhofer.aisec.cpg.serialization.NodePaths
 import de.fraunhofer.aisec.cpg.serialization.SliceCountsJSON
 import de.fraunhofer.aisec.cpg.serialization.SliceDirection
+import de.fraunhofer.aisec.cpg.serialization.enclosingStatement
 import de.fraunhofer.aisec.cpg.serialization.pathsGraph
-import de.fraunhofer.aisec.cpg.serialization.slice
-import de.fraunhofer.aisec.cpg.serialization.sliceCounts
+import de.fraunhofer.aisec.cpg.serialization.statementGraph
 import de.fraunhofer.aisec.cpg.serialization.toJSON
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.script.experimental.api.ResultValue
 import kotlin.script.experimental.api.ResultWithDiagnostics
 import kotlin.script.experimental.api.ScriptDiagnostic
@@ -99,6 +99,10 @@ class ConsoleService {
     // only complete maps are assigned, and @Volatile makes a new map visible to all of them
     @Volatile private var nodeIndex: Map<Uuid, Node>? = null
 
+    // Cached statement graphs keyed by (enclosingStatement.id, direction, hops, graph,
+    // interprocedural); cleared on reanalysis and when concepts are added
+    private val sliceCache = ConcurrentHashMap<List<Any>, GraphSliceJSON>()
+
     /**
      * Analyzes the given source directory and returns the analysis result as [AnalysisResultJSON].
      */
@@ -119,9 +123,6 @@ class ConsoleService {
 
                     translation {
                         it.loadIncludes(true)
-                        // The program dependence graph, shown as a slice of the code in the UI
-                        it.registerPass<ControlDependenceGraphPass>()
-                        it.registerPass<ProgramDependenceGraphPass>()
                         it.registerPass<PythonStdLibConfigurationPass>()
                         it.registerPass<LoadPersistedConcepts>()
 
@@ -163,6 +164,7 @@ class ConsoleService {
         val json = result.toJSON()
         this@ConsoleService.analysisResult = json
         nodeIndex = null
+        sliceCache.clear()
         return json
     }
 
@@ -307,8 +309,9 @@ class ConsoleService {
     }
 
     /**
-     * Returns the slice of the program dependence graph around the node with the given ID (see
-     * [slice]), or `null` if there is no such node.
+     * Returns the graph of statements of the slice around the node with the given ID (see
+     * [statementGraph]), or `null` if there is no such node. Results are cached per enclosing
+     * statement, direction, hop count, graph and scope.
      */
     fun getSlice(
         nodeId: String,
@@ -317,19 +320,40 @@ class ConsoleService {
         graph: DependenceGraph = DependenceGraph.PDG,
         interprocedural: Boolean = true,
     ): GraphSliceJSON? {
-        return findNode(nodeId)?.let { slice(it, direction, hops, graph, interprocedural) }
+        val node = findNode(nodeId) ?: return null
+        val statement = node.enclosingStatement()
+        return sliceCache.computeIfAbsent(
+            listOf(statement.id, direction, hops, graph, interprocedural)
+        ) {
+            statementGraph(statement, direction, hops, graph, interprocedural)
+        }
     }
 
     /**
      * Returns how many statements are in the slice of the program dependence graph around the node
-     * with the given ID in each direction, or `null` if there is no such node.
+     * with the given ID in each direction, or `null` if there is no such node. Reuses [sliceCache]
+     * so opening the graph right after the context menu does not recompute the slice.
      */
     fun getSliceCounts(
         nodeId: String,
         hops: Int,
         interprocedural: Boolean = true,
     ): SliceCountsJSON? {
-        return findNode(nodeId)?.let { sliceCounts(it, hops, interprocedural) }
+        val node = findNode(nodeId) ?: return null
+        val statement = node.enclosingStatement()
+        fun count(direction: SliceDirection) =
+            sliceCache
+                .computeIfAbsent(
+                    listOf(statement.id, direction, hops, DependenceGraph.PDG, interprocedural)
+                ) {
+                    statementGraph(statement, direction, hops, DependenceGraph.PDG, interprocedural)
+                }
+                .nodes
+                .count { it.kind != GraphNodeKind.OVERLAY } - 1
+        return SliceCountsJSON(
+            backward = count(SliceDirection.BACKWARD),
+            forward = count(SliceDirection.FORWARD),
+        )
     }
 
     /**
@@ -503,6 +527,7 @@ class ConsoleService {
 
         // Build the new persisted concept entry and store it, so we can export it later
         newPersistedConcepts += request.buildPersistedConcept(concept)
+        sliceCache.clear()
     }
 
     /**

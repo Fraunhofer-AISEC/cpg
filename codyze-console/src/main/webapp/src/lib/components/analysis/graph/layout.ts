@@ -1,6 +1,8 @@
 import { token } from '$lib/theme/tokens';
-import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import type { GraphEdge, GraphSlice } from '$lib/graph';
+import type { ELK as ElkInstance, ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
+import { edgeKey, type GraphEdge, type GraphSlice } from '$lib/graph';
+
+export { edgeKey };
 
 /** The size of the card of a statement, which the layout reserves space for. */
 export const cardWidth = 156;
@@ -23,14 +25,18 @@ export interface SliceLayout {
   edges: Map<string, EdgeLayout>;
 }
 
-/** Identifies an edge of a slice. */
-export function edgeKey(e: GraphEdge): string {
-  return `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
-}
-
 /** The size of the label of an edge, which the layout keeps clear. */
 export function labelSize(label: string): { width: number; height: number } {
   return { width: label.length * 6.6 + 10, height: 16 };
+}
+
+let elkPromise: Promise<ElkInstance> | null = null;
+
+function getElk(): Promise<ElkInstance> {
+  if (!elkPromise) {
+    elkPromise = import('elkjs/lib/elk.bundled.js').then(({ default: ELK }) => new ELK());
+  }
+  return elkPromise;
 }
 
 /**
@@ -39,8 +45,7 @@ export function labelSize(label: string): { width: number; height: number } {
  * around the cards, with their labels on them. ELK is only loaded when the first slice is shown.
  */
 export async function layoutSlice(slice: GraphSlice): Promise<SliceLayout> {
-  const { default: ELK } = await import('elkjs/lib/elk.bundled.js');
-  const elk = new ELK();
+  const elk = await getElk();
   const keyed = slice.edges.map((e, i) => ({ edge: e, id: `e${i}` }));
   const graph: ElkNode = await elk.layout({
     id: 'root',
@@ -110,7 +115,7 @@ export function roundedPath(points: Point[], radius = 8): string {
  * of an overlay has the color of the concepts.
  */
 export function edgeColor(
-  kind: 'DATA' | 'CONTROL' | 'OVERLAY',
+  kind: GraphEdge['kind'],
   active: boolean,
   marked: boolean,
   agent = false

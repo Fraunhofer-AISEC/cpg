@@ -10,9 +10,7 @@
     hovered: boolean;
     /** The statement is not connected to the selected one */
     faded: boolean;
-    /** The statement is the root of the slice */
-    root: boolean;
-    /** The file of the statement, if it is another one than the file of the root */
+    /** The file of the statement if it differs from the file of the root, otherwise `null` */
     otherFile: string | null;
     /** The overlays of the statement are nodes of their own in the graph */
     overlaysShown: boolean;
@@ -24,7 +22,7 @@
 
 <script lang="ts">
   import { Handle, Position, type NodeProps } from '@xyflow/svelte';
-  import { branchName, locationOf } from '$lib/graph';
+  import { locationOf } from '$lib/graph';
 
   let { data }: NodeProps = $props();
   const card = $derived(data as GraphCardData);
@@ -55,10 +53,10 @@
   );
 </script>
 
-<!-- A statement: its line, the badges of the analysis and its code. Branches get a tag, stubs a
-dashed border. A concept or operation is rounded and tinted, with its name instead of the code, so
-that it does not look like code. Far away only the line number is shown, see the zoom class of the
-graph. Expanding by double click is a shortcut, the button at the border does the same -->
+<!-- A statement: its line, the badges of the analysis and its code. Stubs get a dashed border. A
+concept or operation is rounded and tinted, with its name instead of the code, so that it does not
+look like code. Far away only the line number is shown, see the zoom class of the graph. Expanding
+by double click is a shortcut, the button at the border does the same -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="relative h-14 w-39 px-2.5 py-1.5 text-left transition-opacity {overlay
@@ -113,12 +111,6 @@ graph. Expanding by double click is a shortcut, the button at the border does th
         <span
           class="truncate text-ink-muted group-[.graph-far]/flow:order-last group-[.graph-far]/flow:basis-full group-[.graph-far]/flow:text-center group-[.graph-far]/flow:text-lg"
           >{card.otherFile}</span
-        >
-      {/if}
-      {#if branch}
-        <span
-          class="rounded bg-muted px-1 text-[9.5px] text-ink-soft group-[.graph-far]/flow:hidden"
-          >{branchName(statement)}</span
         >
       {/if}
     {/if}

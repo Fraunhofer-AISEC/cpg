@@ -33,10 +33,13 @@ import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ProgramDependence
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
+import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
+import de.fraunhofer.aisec.cpg.graph.expressions.Label
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
+import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized
 import de.fraunhofer.aisec.cpg.helpers.IdentitySet
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
 
@@ -101,12 +104,19 @@ class Slice(
     val truncated: Boolean,
 )
 
-/** Whether this node is the body of the control flow statement [parent], e.g. its then branch. */
-private fun Node.isBodyOf(parent: Node): Boolean =
+/**
+ * Whether this node is the body of [parent], e.g. the then branch of an if, the body of a loop, of
+ * a catch clause, of a synchronized block, of a label or of a function.
+ */
+fun Node.isBodyOf(parent: Node): Boolean =
     when (parent) {
         is IfElse -> this === parent.thenStatement || this === parent.elseStatement
         is Loop -> this === parent.statement || this === parent.elseStatement
         is Switch -> this === parent.statement
+        is CatchClause -> this === parent.body
+        is Function -> this === parent.body
+        is Synchronized -> this === parent.block
+        is Label -> this === parent.subStatement
         else -> false
     }
 

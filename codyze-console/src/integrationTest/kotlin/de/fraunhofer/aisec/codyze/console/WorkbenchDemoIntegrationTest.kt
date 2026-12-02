@@ -81,18 +81,20 @@ class WorkbenchDemoIntegrationTest {
 
     @Test
     fun testWorkbenchDemo() = testApplication {
-        application { configureWebconsole(ConsoleService()) }
+        val project =
+            assertNotNull(
+                AnalysisProject.fromScript(
+                    Path("src/integrationTest/resources/workbench-demo/project.codyze.kts")
+                )
+            )
+        val service = ConsoleService()
+        val result = service.analyzeProject(project)
+
+        application { configureWebconsole(service) }
         val client = createClient {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
         }
 
-        val response =
-            client.post("/api/analyses") {
-                contentType(ContentType.Application.Json)
-                setBody(AnalyzeRequestJSON(sourceDir = demoDir, topLevel = demoDir))
-            }
-        assertEquals(HttpStatusCode.OK, response.status)
-        val result = response.body<AnalysisResultJSON>()
         val component = result.components.single()
         val main = component.translationUnits.first { it.name.endsWith("main.c") }
         val base = "/api/components/${component.name}/translation-units/${main.id}"
