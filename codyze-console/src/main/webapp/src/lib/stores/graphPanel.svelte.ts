@@ -39,9 +39,9 @@ export class GraphPanel {
     return this.slice?.nodes.find((n) => n.node.id === this.selectedId) ?? null;
   }
 
-  /** The number of the statements outside of the slice, to offer showing more of them. */
+  /** The number of distinct statements outside of the slice, to offer showing more of them. */
   get more(): number {
-    return this.slice?.nodes.reduce((sum, n) => sum + n.more, 0) ?? 0;
+    return this.slice?.more ?? 0;
   }
 
   /** Shows the slice around a node. A slice shown before can be returned to with [back]. */

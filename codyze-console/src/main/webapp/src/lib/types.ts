@@ -509,6 +509,10 @@ export interface StatementDependenceJSON {
   kind: DependenceType;
   /** The variable of a data dependence, or `true`/`false` for a control dependence */
   label: string | null;
+  /** The node of the `from` statement the dependence starts at, if it is not the statement itself */
+  fromPart?: NodeJSON | null;
+  /** The node of the `to` statement the dependence ends at, if it is not the statement itself */
+  toPart?: NodeJSON | null;
 }
 
 /** The graph of statements of a slice (`StatementGraphJSON`). */
@@ -520,6 +524,8 @@ export interface StatementGraphJSON {
   function: NodeJSON | null;
   nodes: StatementJSON[];
   edges: StatementDependenceJSON[];
+  /** The number of distinct statements one hop further away that are not shown */
+  more: number;
   truncated: boolean;
 }
 

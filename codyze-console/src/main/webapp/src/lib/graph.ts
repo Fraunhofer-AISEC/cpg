@@ -72,15 +72,17 @@ export function mergeSlice(
 ): StatementGraphJSON {
   const known = new Set(slice.nodes.map((n) => n.node.id));
   const depth = slice.nodes.find((n) => n.node.id === at)?.depth ?? 0;
-  const key = (e: StatementDependenceJSON) => `${e.from}>${e.to}:${e.kind}:${e.label}`;
+  const key = (e: StatementDependenceJSON) => `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
   const edges = new Set(slice.edges.map(key));
+  const addedNodes = extra.nodes
+    .filter((n) => !known.has(n.node.id))
+    .map((n) => ({ ...n, depth: depth + 1 }));
+  const revealedStatements = addedNodes.filter((n) => n.kind !== 'STUB').length;
   return {
     ...slice,
-    nodes: [
-      ...slice.nodes.map((n) => (n.node.id === at ? { ...n, more: 0 } : n)),
-      ...extra.nodes.filter((n) => !known.has(n.node.id)).map((n) => ({ ...n, depth: depth + 1 }))
-    ],
-    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(key(e)))]
+    nodes: [...slice.nodes.map((n) => (n.node.id === at ? { ...n, more: 0 } : n)), ...addedNodes],
+    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(key(e)))],
+    more: Math.max(0, slice.more - revealedStatements) + extra.more
   };
 }
 

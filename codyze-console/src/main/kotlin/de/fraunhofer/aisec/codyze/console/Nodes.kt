@@ -773,6 +773,10 @@ data class StatementJSON(
  *
  * @property label For data dependences the name of the variable, for control dependences `true` or
  *   `false` for the branch of the condition.
+ * @property fromPart The node of the [from] statement the dependence starts at, if it is not the
+ *   statement itself.
+ * @property toPart The node of the [to] statement the dependence ends at, if it is not the
+ *   statement itself.
  */
 @Serializable
 data class StatementDependenceJSON(
@@ -780,6 +784,8 @@ data class StatementDependenceJSON(
     @Serializable(with = UuidSerializer::class) val to: Uuid,
     val kind: DependenceType,
     val label: String?,
+    val fromPart: NodeJSON? = null,
+    val toPart: NodeJSON? = null,
 )
 
 /**
@@ -787,6 +793,7 @@ data class StatementDependenceJSON(
  *
  * @property root The ID of the node of the statement the slice starts from.
  * @property function The function the slice is limited to.
+ * @property more The number of distinct statements one hop further away that are not shown.
  * @property truncated Whether statements are missing because of an upper bound.
  */
 @Serializable
@@ -797,6 +804,7 @@ data class StatementGraphJSON(
     val function: NodeJSON?,
     val nodes: List<StatementJSON>,
     val edges: List<StatementDependenceJSON>,
+    val more: Int = 0,
     val truncated: Boolean,
 )
 
