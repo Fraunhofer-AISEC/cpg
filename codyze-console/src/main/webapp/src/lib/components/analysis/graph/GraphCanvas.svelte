@@ -10,7 +10,7 @@
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
   import { SvelteSet } from 'svelte/reactivity';
-  import type { GraphEdge, GraphNode, GraphSlice } from '$lib/graph';
+  import { MAX_HOPS, type GraphEdge, type GraphNode, type GraphSlice } from '$lib/graph';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import {
     cardHeight,
@@ -48,7 +48,10 @@
 
   $effect(() => {
     const slice = panel.slice;
-    if (!slice) return;
+    if (!slice) {
+      layout = null;
+      return;
+    }
     layoutSlice(slice).then((laid) => {
       if (panel.slice === slice) layout = { slice, laid };
     });
@@ -91,7 +94,6 @@
         selected: statement.id === selectedId,
         hovered: statement.id === panel.hoveredId,
         faded: selectedId !== null && statement.id !== selectedId && !connected.has(statement.id),
-        root: statement.id === slice.root,
         otherFile:
           statement.node.fileName && statement.node.fileName !== rootFile
             ? statement.node.fileName
@@ -214,7 +216,7 @@
     </div>
   {/if}
 
-  {#if panel.slice && panel.more > 0 && panel.hops < 3}
+  {#if panel.slice && panel.more > 0 && panel.hops < MAX_HOPS}
     <!-- More of the slice, one hop further -->
     <button
       type="button"
@@ -222,7 +224,7 @@
       onclick={() => panel.setHops(panel.hops + 1)}
     >
       + {panel.more}
-      {panel.more === 1 ? 'node' : 'nodes'}
+      {panel.more === 1 ? 'statement' : 'statements'}
       {panel.direction === 'BACKWARD' ? 'upstream' : 'downstream'}
     </button>
   {/if}

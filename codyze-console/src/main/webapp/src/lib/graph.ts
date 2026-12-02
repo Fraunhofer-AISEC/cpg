@@ -1,10 +1,14 @@
-import type { NodeJSON, NodePathsJSON } from '$lib/types';
+import type { DependenceType, NodeJSON, NodePathsJSON } from '$lib/types';
 import { endpoints } from '$lib/api';
 
 /**
  * Slices of the program dependence graph (PDG) of a function: the statements that affect a
  * statement, or that it affects, with their data and control dependences.
  */
+
+/** The hop counts offered by the graph panel (matches the backend clamp `1..3`). */
+export const HOP_OPTIONS = [1, 2, 3] as const;
+export const MAX_HOPS = HOP_OPTIONS[HOP_OPTIONS.length - 1];
 
 export type GraphDirection = 'BACKWARD' | 'FORWARD';
 
@@ -40,7 +44,7 @@ export interface GraphNode {
 export interface GraphEdge {
   from: string;
   to: string;
-  kind: 'DATA' | 'CONTROL';
+  kind: DependenceType;
   /** The variable of a data dependence, or `true`/`false` for a control dependence */
   label: string | null;
   /** The node of the `from` statement the dependence starts at, if it is not the statement itself */
@@ -118,6 +122,11 @@ export function clearGraphCache() {
   countsCache.clear();
 }
 
+/** Identifies an edge of a slice. */
+export function edgeKey(e: GraphEdge): string {
+  return `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
+}
+
 /**
  * Adds the slice of one hop around a statement to the slice, e.g. to expand it at the border. The
  * statement has no further statements then, the new ones carry their own.
@@ -125,8 +134,7 @@ export function clearGraphCache() {
 export function mergeSlice(slice: GraphSlice, extra: GraphSlice, at: string): GraphSlice {
   const known = new Set(slice.nodes.map((n) => n.id));
   const depth = slice.nodes.find((n) => n.id === at)?.depth ?? 0;
-  const key = (e: GraphEdge) => `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
-  const edges = new Set(slice.edges.map(key));
+  const edges = new Set(slice.edges.map(edgeKey));
   const addedNodes = extra.nodes
     .filter((n) => !known.has(n.id))
     .map((n) => ({ ...n, depth: depth + 1 }));
@@ -134,24 +142,9 @@ export function mergeSlice(slice: GraphSlice, extra: GraphSlice, at: string): Gr
   return {
     ...slice,
     nodes: [...slice.nodes.map((n) => (n.id === at ? { ...n, more: 0 } : n)), ...addedNodes],
-    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(key(e)))],
+    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(edgeKey(e)))],
     more: Math.max(0, slice.more - revealedStatements) + extra.more
   };
-}
-
-const branchNames: Record<string, string> = {
-  IfElse: 'if',
-  While: 'while',
-  DoWhile: 'do while',
-  For: 'for',
-  ForEach: 'for each',
-  Switch: 'switch',
-  CatchClause: 'catch'
-};
-
-/** The keyword of a branching statement, e.g. `if`. */
-export function branchName(node: GraphNode): string {
-  return branchNames[node.node.type] ?? 'branch';
 }
 
 /** The place of a statement, e.g. `main.c:16`. */
@@ -193,11 +186,11 @@ export function describeDependences(slice: GraphSlice, id: string): string {
   };
 
   const parts: string[] = [];
-  const kinds: [GraphEdge['kind'], string][] = [
-    ['DATA', 'Data'],
-    ['CONTROL', 'Control']
-  ];
-  for (const [kind, name] of kinds) {
+  const kindLabels: Record<DependenceType, string> = {
+    DATA: 'Data',
+    CONTROL: 'Control'
+  };
+  for (const [kind, name] of Object.entries(kindLabels) as [DependenceType, string][]) {
     const incoming = group(
       slice.edges.filter((e) => e.kind === kind && e.to === id),
       'from'

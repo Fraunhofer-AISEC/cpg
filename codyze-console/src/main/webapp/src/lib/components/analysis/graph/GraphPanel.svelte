@@ -2,6 +2,7 @@
   import type { NodeJSON } from '$lib/types';
   import {
     describeDependences,
+    HOP_OPTIONS,
     locationOf,
     type DependenceGraph,
     type GraphNode
@@ -102,9 +103,6 @@
     event.preventDefault();
     panel.close();
   }
-
-  const hopOptions = [1, 2, 3];
-
   // The dependences a slice can follow, see [DependenceGraph]
   const graphOptions: { graph: DependenceGraph; title: string }[] = [
     { graph: 'PDG', title: 'Data and control dependences (program dependence graph)' },
@@ -165,7 +163,7 @@
       </button>
       <span class="text-[11px] text-gray-500">Hops</span>
       <div class="flex gap-0.5 rounded-md bg-gray-100 p-0.5" role="group" aria-label="Hops">
-        {#each hopOptions as hops (hops)}
+        {#each HOP_OPTIONS as hops (hops)}
           <button
             type="button"
             class="h-6 w-6 rounded text-xs {panel.hops === hops
@@ -277,8 +275,7 @@
         {/if}
         <button
           type="button"
-          class="h-7 rounded-md border border-gray-300 bg-white px-2.5 text-xs text-gray-700 hover:bg-gray-50 disabled:text-gray-300"
-          disabled={!canOpen}
+          class="h-7 rounded-md border border-gray-300 bg-white px-2.5 text-xs text-gray-700 hover:bg-gray-50"
           onclick={() => onAsk(selected.node)}
         >
           Ask agent about this

@@ -1,5 +1,8 @@
-import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import type { GraphEdge, GraphSlice } from '$lib/graph';
+import type { ELK as ElkInstance, ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
+import type { DependenceType } from '$lib/types';
+import { edgeKey, type GraphSlice } from '$lib/graph';
+
+export { edgeKey };
 
 /** The size of the card of a statement, which the layout reserves space for. */
 export const cardWidth = 156;
@@ -22,14 +25,18 @@ export interface SliceLayout {
   edges: Map<string, EdgeLayout>;
 }
 
-/** Identifies an edge of a slice. */
-export function edgeKey(e: GraphEdge): string {
-  return `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
-}
-
 /** The size of the label of an edge, which the layout keeps clear. */
 export function labelSize(label: string): { width: number; height: number } {
   return { width: label.length * 6.6 + 10, height: 16 };
+}
+
+let elkPromise: Promise<ElkInstance> | null = null;
+
+function getElk(): Promise<ElkInstance> {
+  if (!elkPromise) {
+    elkPromise = import('elkjs/lib/elk.bundled.js').then(({ default: ELK }) => new ELK());
+  }
+  return elkPromise;
 }
 
 /**
@@ -38,8 +45,7 @@ export function labelSize(label: string): { width: number; height: number } {
  * around the cards, with their labels on them. ELK is only loaded when the first slice is shown.
  */
 export async function layoutSlice(slice: GraphSlice): Promise<SliceLayout> {
-  const { default: ELK } = await import('elkjs/lib/elk.bundled.js');
-  const elk = new ELK();
+  const elk = await getElk();
   const keyed = slice.edges.map((e, i) => ({ edge: e, id: `e${i}` }));
   const graph: ElkNode = await elk.layout({
     id: 'root',
@@ -104,7 +110,7 @@ export function roundedPath(points: Point[], radius = 8): string {
 }
 
 /** The color of an edge: the selected statement's edges are blue, data is darker than control. */
-export function edgeColor(kind: 'DATA' | 'CONTROL', active: boolean, marked: boolean): string {
+export function edgeColor(kind: DependenceType, active: boolean, marked: boolean): string {
   if (active) return '#3b82f6';
   if (marked) return '#0f172a';
   return kind === 'DATA' ? '#475569' : '#94a3b8';

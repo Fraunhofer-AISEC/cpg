@@ -40,6 +40,7 @@
     type SliceCounts,
     type GraphNode
   } from '$lib/graph';
+  import { endpoints } from '$lib/api';
   import GraphPanelView from '$lib/components/analysis/graph/GraphPanel.svelte';
   import CodeContextMenu, {
     type ContextMenuItem
@@ -79,7 +80,7 @@
 
   async function loadUnit(componentName: string, tuId: string) {
     const unit: TranslationUnitJSON | null = await fetch(
-      `/api/component/${componentName}/translation-unit/${tuId}`
+      endpoints.translationUnit(componentName, tuId)
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
@@ -645,7 +646,7 @@
     return count === undefined
       ? ''
       : count > 0
-        ? ` · ${count} ${count === 1 ? 'node' : 'nodes'}`
+        ? ` · ${count} ${count === 1 ? 'statement' : 'statements'}`
         : '';
   }
 
@@ -750,21 +751,20 @@
       count === undefined
         ? undefined
         : count > 0
-          ? `${count} ${count === 1 ? 'node' : 'nodes'}`
+          ? `${count} ${count === 1 ? 'statement' : 'statements'}`
           : undefined;
-    const none = (count: number | undefined) => (count === 0 ? 'none' : undefined);
     const hasCallees = details.callTargets.length > 0 || details.callees.length > 0;
     return [
       {
         label: 'PDG: What affects this?',
         hint: size(counts?.backward),
-        disabledReason: none(counts?.backward),
+        disabledReason: graphDisabledReason(counts?.backward),
         run: () => graph.show(details.node.id, 'BACKWARD', undefined, undefined, 'PDG')
       },
       {
         label: 'PDG: What does this affect?',
         hint: size(counts?.forward),
-        disabledReason: none(counts?.forward),
+        disabledReason: graphDisabledReason(counts?.forward),
         run: () => graph.show(details.node.id, 'FORWARD', undefined, undefined, 'PDG')
       },
       {

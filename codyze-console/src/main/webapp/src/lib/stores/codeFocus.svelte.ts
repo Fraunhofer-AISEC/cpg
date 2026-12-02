@@ -1,10 +1,10 @@
-import type { NodeDetailsJSON, NodeJSON } from '$lib/types';
+import type { CallStatus, NodeDetailsJSON, NodeJSON } from '$lib/types';
 
 /** A section of the inspector that can be revealed, e.g. from the code lens of a function. */
 export type InspectorSection = 'callers' | 'callees' | 'callTargets';
 
 /** Which of the calls in a function to list: only those to external code or unresolved ones. */
-export type CallFilter = 'EXTERNAL' | 'UNRESOLVED';
+export type CallFilter = Exclude<CallStatus, 'RESOLVED'>;
 
 /** A place in the code that was visited: a file, or a node in it. */
 export interface CodeLocation {

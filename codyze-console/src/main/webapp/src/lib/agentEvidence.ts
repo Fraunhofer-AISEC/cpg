@@ -131,7 +131,7 @@ export function checkDiagnostics(ids: string[]): Promise<EvidenceDiagnosticJSON[
   if (!key) return Promise.resolve([]);
   let diagnostics = diagnosticsCache.get(key);
   if (!diagnostics) {
-    diagnostics = fetch('/api/diagnostics', {
+    diagnostics = fetch(endpoints.diagnostics, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(key.split(','))
