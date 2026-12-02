@@ -643,11 +643,11 @@ class ApplicationTest {
         // Hops are clamped to 1..3
         val lowHops = client.get("/api/nodes/${open.id}/pdg?direction=backward&hops=0")
         assertEquals(HttpStatusCode.OK, lowHops.status)
-        assertEquals(1, lowHops.body<StatementGraphJSON>().hops)
+        assertEquals(1, lowHops.body<GraphSliceJSON>().hops)
 
         val highHops = client.get("/api/nodes/${open.id}/pdg?direction=forward&hops=99")
         assertEquals(HttpStatusCode.OK, highHops.status)
-        assertEquals(3, highHops.body<StatementGraphJSON>().hops)
+        assertEquals(3, highHops.body<GraphSliceJSON>().hops)
 
         // Slice counts succeed for a known node
         val counts = client.get("/api/nodes/${open.id}/slice-counts?hops=2")
