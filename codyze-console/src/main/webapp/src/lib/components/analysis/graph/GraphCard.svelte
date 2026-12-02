@@ -20,7 +20,7 @@
 
 <script lang="ts">
   import { Handle, Position, type NodeProps } from '@xyflow/svelte';
-  import { branchName, locationOf } from '$lib/graph';
+  import { locationOf } from '$lib/graph';
 
   let { data }: NodeProps = $props();
   const card = $derived(data as GraphCardData);
@@ -40,9 +40,9 @@
   );
 </script>
 
-<!-- A statement: its line, the badges of the analysis and its code. Branches get a tag, stubs a
-dashed border. Far away only the line number is shown, see the zoom class of the graph. Expanding
-by double click is a shortcut, the button at the border does the same -->
+<!-- A statement: its line, the badges of the analysis and its code. Stubs get a dashed border.
+Far away only the line number is shown, see the zoom class of the graph. Expanding by double click
+is a shortcut, the button at the border does the same -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="relative h-14 w-39 rounded-lg px-2.5 py-1.5 text-left transition-opacity {card.selected
@@ -75,12 +75,6 @@ by double click is a shortcut, the button at the border does the same -->
         class="font-medium tabular-nums group-[.graph-far]/flow:text-4xl group-[.graph-far]/flow:font-semibold group-[.graph-far]/flow:text-gray-700"
         >L{statement.node.startLine}</span
       >
-      {#if branch}
-        <span
-          class="rounded bg-gray-200 px-1 text-[9.5px] text-gray-600 group-[.graph-far]/flow:hidden"
-          >{branchName(statement)}</span
-        >
-      {/if}
     {/if}
     {#each badges as badge (badge.word)}
       <span

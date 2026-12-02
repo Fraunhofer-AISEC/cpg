@@ -86,21 +86,6 @@ export function mergeSlice(
   };
 }
 
-const branchNames: Record<string, string> = {
-  IfElse: 'if',
-  While: 'while',
-  DoWhile: 'do while',
-  For: 'for',
-  ForEach: 'for each',
-  Switch: 'switch',
-  CatchClause: 'catch'
-};
-
-/** The keyword of a branching statement, e.g. `if`. */
-export function branchName(node: StatementJSON): string {
-  return branchNames[node.node.type] ?? 'branch';
-}
-
 /** The place of a statement, e.g. `main.c:16`. */
 export function locationOf(node: StatementJSON): string {
   if (node.node.startLine < 1) return 'outside the analysed code';
