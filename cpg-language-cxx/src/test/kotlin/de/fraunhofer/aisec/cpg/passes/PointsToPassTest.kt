@@ -5567,6 +5567,6 @@ class PointsToPassTest {
         // B
         assertTrue(dataFlow(makeDataBCall, predicate = { it === readDataBRef }).value)
         // C
-        dataFlow(fillBoxCCall, predicate = { it === readBoxCPointerDeref })
+        assertTrue(dataFlow(fillBoxCCall, predicate = { it === readBoxCPointerDeref }).value)
     }
 }
