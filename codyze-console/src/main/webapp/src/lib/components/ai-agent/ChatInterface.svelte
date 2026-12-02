@@ -32,6 +32,7 @@
   import { clearNodeDetailsCache, getNodeDetails } from '$lib/nodeDetails';
   import { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import { clearGraphCache, getSliceCounts } from '$lib/graph';
+  import { endpoints } from '$lib/api';
   import GraphPanelView from '$lib/components/analysis/graph/GraphPanel.svelte';
   import CodeContextMenu, {
     type ContextMenuItem
@@ -72,7 +73,7 @@
 
   async function loadUnit(componentName: string, tuId: string) {
     const unit: TranslationUnitJSON | null = await fetch(
-      `/api/component/${componentName}/translation-unit/${tuId}`
+      endpoints.translationUnit(componentName, tuId)
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);

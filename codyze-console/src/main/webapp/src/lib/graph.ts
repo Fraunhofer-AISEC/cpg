@@ -12,6 +12,10 @@ import { endpoints } from '$lib/api';
  * statement, or that it affects, with their data and control dependences.
  */
 
+/** The hop counts offered by the graph panel (matches the backend clamp `1..3`). */
+export const HOP_OPTIONS = [1, 2, 3] as const;
+export const MAX_HOPS = HOP_OPTIONS[HOP_OPTIONS.length - 1];
+
 // Slices do not change during a session, except for added concepts, so requests are shared
 const sliceCache = new Map<string, Promise<StatementGraphJSON | null>>();
 const countsCache = new Map<string, Promise<SliceCountsJSON | null>>();

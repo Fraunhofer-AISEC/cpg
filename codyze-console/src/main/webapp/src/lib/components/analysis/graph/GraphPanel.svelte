@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { StatementJSON, NodeJSON } from '$lib/types';
-  import { describeDependences, locationOf } from '$lib/graph';
+  import { describeDependences, HOP_OPTIONS, locationOf } from '$lib/graph';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import { isTyping } from '$lib/utils/keyboard';
   import GraphCanvas from './GraphCanvas.svelte';
@@ -97,8 +97,6 @@
     event.preventDefault();
     panel.close();
   }
-
-  const hopOptions = [1, 2, 3];
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -123,7 +121,7 @@
     </div>
     <span class="text-[11px] text-gray-500">Hops</span>
     <div class="flex gap-0.5 rounded-md bg-gray-100 p-0.5" role="group" aria-label="Hops">
-      {#each hopOptions as hops (hops)}
+      {#each HOP_OPTIONS as hops (hops)}
         <button
           type="button"
           class="h-6 w-6 rounded text-xs {panel.hops === hops

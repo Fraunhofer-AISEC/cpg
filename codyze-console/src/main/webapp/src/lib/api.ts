@@ -24,7 +24,10 @@ const node = (id: string) => `/api/nodes/${enc(id)}`;
 
 export const endpoints = {
   nodesBatch: '/api/nodes/batch',
+  diagnostics: '/api/diagnostics',
   node,
+  translationUnit: (componentName: string, unitId: string) =>
+    `/api/component/${enc(componentName)}/translation-unit/${enc(unitId)}`,
   slice: (id: string, graph: 'pdg', params: SliceParams = {}) =>
     withQuery(`${node(id)}/${graph}`, { ...params }),
   sliceCounts: (id: string, params: Omit<SliceParams, 'direction'> = {}) =>

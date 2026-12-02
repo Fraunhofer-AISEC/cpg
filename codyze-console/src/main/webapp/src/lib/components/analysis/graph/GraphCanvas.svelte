@@ -11,6 +11,7 @@
   import '@xyflow/svelte/dist/style.css';
   import { SvelteSet } from 'svelte/reactivity';
   import type { StatementDependenceJSON, StatementJSON, StatementGraphJSON } from '$lib/types';
+  import { MAX_HOPS } from '$lib/graph';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import {
     cardHeight,
@@ -221,7 +222,7 @@
     </div>
   {/if}
 
-  {#if panel.slice && panel.more > 0 && panel.hops < 3}
+  {#if panel.slice && panel.more > 0 && panel.hops < MAX_HOPS}
     <!-- More of the slice, one hop further -->
     <button
       type="button"
