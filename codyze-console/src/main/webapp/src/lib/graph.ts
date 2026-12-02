@@ -1,4 +1,5 @@
 import type {
+  DependenceType,
   StatementDependenceJSON,
   StatementJSON,
   StatementGraphJSON,
@@ -128,11 +129,11 @@ export function describeDependences(slice: StatementGraphJSON, id: string): stri
   };
 
   const parts: string[] = [];
-  const kinds: [StatementDependenceJSON['kind'], string][] = [
-    ['DATA', 'Data'],
-    ['CONTROL', 'Control']
-  ];
-  for (const [kind, name] of kinds) {
+  const kindLabels: Record<DependenceType, string> = {
+    DATA: 'Data',
+    CONTROL: 'Control'
+  };
+  for (const [kind, name] of Object.entries(kindLabels) as [DependenceType, string][]) {
     const incoming = group(
       slice.edges.filter((e) => e.kind === kind && e.to === id),
       'from'

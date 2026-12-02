@@ -1,5 +1,5 @@
 import type { ELK as ElkInstance, ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import type { StatementGraphJSON } from '$lib/types';
+import type { DependenceType, StatementGraphJSON } from '$lib/types';
 import { edgeKey } from '$lib/graph';
 
 export { edgeKey };
@@ -110,7 +110,7 @@ export function roundedPath(points: Point[], radius = 8): string {
 }
 
 /** The color of an edge: the selected statement's edges are blue, data is darker than control. */
-export function edgeColor(kind: 'DATA' | 'CONTROL', active: boolean, marked: boolean): string {
+export function edgeColor(kind: DependenceType, active: boolean, marked: boolean): string {
   if (active) return '#3b82f6';
   if (marked) return '#0f172a';
   return kind === 'DATA' ? '#475569' : '#94a3b8';

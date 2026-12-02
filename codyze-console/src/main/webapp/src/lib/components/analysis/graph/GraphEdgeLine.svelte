@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import type { DependenceType } from '$lib/types';
   import type { Point } from './layout';
 
   /** What an edge of the graph needs to know besides its route. */
@@ -6,7 +7,7 @@
     points: Point[];
     label: Point | null;
     text: string | null;
-    kind: 'DATA' | 'CONTROL';
+    kind: DependenceType;
     /** Shown in the selection color, because it belongs to the selected statement */
     active: boolean;
     /** Shown in the background, because it does not belong to the selected statement */
