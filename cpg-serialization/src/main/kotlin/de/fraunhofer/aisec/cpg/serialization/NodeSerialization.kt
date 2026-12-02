@@ -30,6 +30,7 @@ import de.fraunhofer.aisec.cpg.graph.component
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.Operation
 import de.fraunhofer.aisec.cpg.graph.edges.Edge
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.translationUnit
 import de.fraunhofer.aisec.cpg.graph.types.HasType
@@ -240,3 +241,49 @@ val Call.status: CallStatus
             invokes.none { (it.definition ?: it).hasBody() } -> CallStatus.EXTERNAL
             else -> CallStatus.RESOLVED
         }
+
+/** In which direction the program dependence graph is followed from a node. */
+enum class SliceDirection {
+    /** To what the node depends on, i.e. what affects it. */
+    BACKWARD,
+    /** To what depends on the node, i.e. what it affects. */
+    FORWARD,
+}
+
+/**
+ * Which dependences a slice follows: both kinds (the program dependence graph), only data
+ * dependences (the dataflow) or only control dependences.
+ */
+enum class DependenceGraph {
+    PDG,
+    DFG,
+    CDG,
+}
+
+/**
+ * JSON data class for a [SliceDependence]: a dependence between two nodes of a slice, by their IDs.
+ * For a summary of a dependence through a called function, [through] is the ID of the call.
+ */
+@Serializable
+data class SliceDependenceJSON(
+    @Serializable(with = UuidSerializer::class) val from: Uuid,
+    @Serializable(with = UuidSerializer::class) val to: Uuid,
+    val type: DependenceType,
+    val variable: String? = null,
+    val branch: Boolean? = null,
+    @Serializable(with = UuidSerializer::class) val through: Uuid? = null,
+)
+
+/** JSON data class for a [Slice]: its nodes as references and the dependences between them. */
+@Serializable
+data class SliceJSON(
+    @Serializable(with = UuidSerializer::class) val root: Uuid,
+    val criterion: List<@Serializable(with = UuidSerializer::class) Uuid>,
+    val direction: SliceDirection,
+    val function: NodeJSON?,
+    val nodes: List<NodeJSON>,
+    val calleeNodes: List<NodeJSON>,
+    val boundary: List<NodeJSON>,
+    val dependences: List<SliceDependenceJSON>,
+    val truncated: Boolean,
+)

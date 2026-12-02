@@ -60,6 +60,8 @@ export interface GraphSlice {
   function: NodeJSON | null;
   nodes: GraphNode[];
   edges: GraphEdge[];
+  /** The number of distinct statements one hop further away that are not shown */
+  more?: number;
   truncated: boolean;
 }
 
@@ -134,15 +136,19 @@ export function clearGraphCache() {
 export function mergeSlice(slice: GraphSlice, extra: GraphSlice, at: string): GraphSlice {
   const known = new Set(slice.nodes.map((n) => n.id));
   const depth = slice.nodes.find((n) => n.id === at)?.depth ?? 0;
-  const key = (e: GraphEdge) => `${e.from}>${e.to}:${e.kind}:${e.label}`;
+  const key = (e: GraphEdge) => `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
   const edges = new Set(slice.edges.map(key));
+  const addedNodes = extra.nodes
+    .filter((n) => !known.has(n.id))
+    .map((n) => ({ ...n, depth: depth + 1 }));
+  const revealedStatements = addedNodes.filter(
+    (n) => n.kind !== 'STUB' && n.kind !== 'OVERLAY'
+  ).length;
   return {
     ...slice,
-    nodes: [
-      ...slice.nodes.map((n) => (n.id === at ? { ...n, more: 0 } : n)),
-      ...extra.nodes.filter((n) => !known.has(n.id)).map((n) => ({ ...n, depth: depth + 1 }))
-    ],
-    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(key(e)))]
+    nodes: [...slice.nodes.map((n) => (n.id === at ? { ...n, more: 0 } : n)), ...addedNodes],
+    edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(key(e)))],
+    more: Math.max(0, (slice.more ?? 0) - revealedStatements) + (extra.more ?? 0)
   };
 }
 
