@@ -283,6 +283,12 @@ private constructor(
         private var useDefaultPasses = false
         private var useDefaultProfiles = true
         private var enablePointsToPass = true
+        /**
+         * Position in [passes] where [defaultPasses] reserved the slot for [PointsToPass] or
+         * [ControlFlowSensitiveDFGPass]. The pass is chosen in [build], so a later call to
+         * [disablePointsToAnalysis] still has an effect.
+         */
+        private var pointsToSlot: Int? = null
         private var passConfigurations: MutableMap<KClass<out Pass<*>>, PassConfiguration> =
             mutableMapOf()
         private var frontendConfigurations:
@@ -647,8 +653,7 @@ private constructor(
             registerPass<EvaluationOrderGraphPass>() // creates EOG
             registerPass<TypeResolver>()
 
-            if (enablePointsToPass) registerPass<PointsToPass>()
-            else registerPass<ControlFlowSensitiveDFGPass>()
+            if (pointsToSlot == null) pointsToSlot = passes.size
 
             registerPass<ResolveCallAmbiguityPass>()
             registerPass<ResolveMemberAmbiguityPass>()
@@ -658,6 +663,10 @@ private constructor(
             return this
         }
 
+        /**
+         * Uses [ControlFlowSensitiveDFGPass] instead of [PointsToPass] in [defaultPasses]. [build]
+         * throws a [ConfigurationException] if [PointsToPass] is also registered explicitly.
+         */
         fun disablePointsToAnalysis(): Builder {
             enablePointsToPass = false
             return this
@@ -811,6 +820,19 @@ private constructor(
 
         @Throws(ConfigurationException::class)
         fun build(): TranslationConfiguration {
+            pointsToSlot?.let {
+                passes.add(
+                    it,
+                    if (enablePointsToPass) PointsToPass::class
+                    else ControlFlowSensitiveDFGPass::class,
+                )
+                pointsToSlot = null
+            }
+            if (!enablePointsToPass && PointsToPass::class in passes) {
+                throw ConfigurationException(
+                    "PointsToPass is registered explicitly, but disablePointsToAnalysis() was called."
+                )
+            }
             registerExtraFrontendPasses()
             registerReplacedPasses()
             // Explicitly activated profiles come last, so their types and summaries win.
