@@ -38,7 +38,6 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
 import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
-import de.fraunhofer.aisec.cpg.graph.expressions.Label
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
 import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
@@ -51,6 +50,7 @@ import de.fraunhofer.aisec.cpg.serialization.NodeJSON
 import de.fraunhofer.aisec.cpg.serialization.Slice
 import de.fraunhofer.aisec.cpg.serialization.SliceDependence
 import de.fraunhofer.aisec.cpg.serialization.SliceDirection
+import de.fraunhofer.aisec.cpg.serialization.isBodyOf
 import de.fraunhofer.aisec.cpg.serialization.slice
 import de.fraunhofer.aisec.cpg.serialization.status
 import de.fraunhofer.aisec.cpg.serialization.toRefJSON
@@ -64,22 +64,6 @@ import kotlin.uuid.Uuid
 
 /** Upper bound for the statements of a graph, so that hub statements do not blow up the view. */
 private const val MAX_STATEMENTS = 80
-
-/**
- * Whether this node is the body of [parent], e.g. the then branch of an if, the body of a loop, of
- * a catch clause or of a function.
- */
-private fun Node.isBodyOf(parent: Node): Boolean =
-    when (parent) {
-        is IfElse -> this === parent.thenStatement || this === parent.elseStatement
-        is Loop -> this === parent.statement || this === parent.elseStatement
-        is Switch -> this === parent.statement
-        is CatchClause -> this === parent.body
-        is Function -> this === parent.body
-        is Synchronized -> this === parent.block
-        is Label -> this === parent.subStatement
-        else -> false
-    }
 
 /**
  * Whether this node stands in the position of a statement in [parent]: as an element of the
