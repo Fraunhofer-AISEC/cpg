@@ -1115,6 +1115,12 @@
     ];
     const evidence = await getEvidenceGraph(steps, citations).catch(() => null);
     if (!evidence || evidence.graph.nodes.length === 0) return;
+    // Do not auto-open the graph panel after an answer when there are no dependence edges to show
+    // (manual clicks via reveal=true still open it).
+    if (!reveal && evidence.graph.edges.length === 0) {
+      if (graph.open && graph.evidence) graph.close();
+      return;
+    }
     if (!graph.open) graphByAgent = true;
     graph.showPaths(
       { description: 'the evidence of the answer', kind: 'evidence', count: steps.length },
