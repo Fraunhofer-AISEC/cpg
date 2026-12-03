@@ -26,19 +26,23 @@
 package de.fraunhoder.aisec.cpg.frontends.rust
 
 import de.fraunhofer.aisec.cpg.frontends.rust.RustLanguage
+import de.fraunhofer.aisec.cpg.graph.allChildren
 import de.fraunhofer.aisec.cpg.graph.calls
 import de.fraunhofer.aisec.cpg.graph.collectAllPrevDFGPaths
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.expressions.Literal
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
+import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.test.analyzeAndGetFirstTU
+import de.fraunhofer.aisec.cpg.test.pointerChainDepth
 import java.nio.file.Path
 import kotlin.test.Ignore
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -350,5 +354,39 @@ class RustLanguageFrontendTest {
                 "Variable '$variableName' should have DFG path to literal '$expectedLiteral'. Found: $reachableLiterals",
             )
         }
+    }
+
+    /**
+     * Regression test for #3111: a self-referential slice reassignment in a loop must not grow the
+     * assigned pointer chain without bound. The `&` operator wraps every propagated type in one
+     * more pointer layer per lap around the loop's dataflow cycle; before the fix, the chain grew
+     * until hashing it overflowed the stack inside `PointsToPass`.
+     */
+    @Test
+    fun testSliceReassignment() {
+        val topLevel = Path.of("src", "test", "resources")
+        val tu =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("slice_reassignment.rs").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<RustLanguage>()
+            }
+
+        val advance = tu.functions["advance"]
+        assertNotNull(advance)
+
+        // Each lap around the loop's dataflow cycle wraps the propagated type in one more pointer
+        // layer until the assigned types reach the bound of 16 (MAX_POINTER_CHAIN_DEPTH, internal
+        // to cpg-core and thus not referenceable here). Asserting the exact maximum shows that the
+        // growth path is exercised; the literal is deliberate - if the constant ever changes, this
+        // regression test should fail and be revisited.
+        val addressOf = tu.allChildren<UnaryOperator>().single { it.operatorCode == "&" }
+        assertEquals(
+            16,
+            addressOf.assignedTypes.maxOf { pointerChainDepth(it) },
+            "unexpected pointer chains: ${addressOf.assignedTypes.map { it.name }}",
+        )
     }
 }
