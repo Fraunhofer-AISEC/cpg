@@ -42,6 +42,7 @@ import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextIn
 import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextOut
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ContextSensitiveDataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.edges.flows.PartialDataflowGranularity
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
@@ -727,3 +728,85 @@ fun Node.toOverlayJSON(): OverlayJSON? {
         concept = (this as? Operation)?.concept?.toRefJSON(),
     )
 }
+
+/** The kind of a statement of a [StatementGraphJSON]. */
+enum class StatementKind {
+    /** A plain statement. */
+    STATEMENT,
+    /** A statement that branches, i.e. an if, a loop, a switch or a catch clause. */
+    BRANCH,
+    /** Code outside of the function of the slice, in another file or not analysed at all. */
+    STUB,
+}
+
+/**
+ * A statement of a [StatementGraphJSON]: the nodes of a slice grouped by the statement that
+ * contains them (see [enclosingStatement]). Its ID, code and start line are those of [node].
+ *
+ * @property endLine The last line of the statement. For an if, a loop, a switch or a catch clause:
+ *   the last line of its header, without its body.
+ * @property depth The number of hops from the statement of the root of the slice.
+ * @property more The number of statements further away that are not shown because of the hop limit,
+ *   so that the UI can offer to expand it.
+ * @property concept Whether a concept or operation is attached to the statement.
+ * @property unresolved Whether the statement has a call whose target is unknown.
+ * @property external Whether the statement has a call to code that is not analysed. For a stub: the
+ *   code is not part of the analysis at all.
+ * @property warning Whether the analysis could not handle the code of the statement.
+ */
+@Serializable
+data class StatementJSON(
+    val kind: StatementKind,
+    val node: NodeJSON,
+    val endLine: Int,
+    val depth: Int,
+    val more: Int,
+    val concept: Boolean,
+    val unresolved: Boolean,
+    val external: Boolean,
+    val warning: Boolean,
+)
+
+/**
+ * A dependence between two statements of a [StatementGraphJSON], from the statement that is
+ * depended on to the one that depends on it. [from] and [to] are the IDs of their nodes.
+ *
+ * @property label For data dependences the name of the variable, for control dependences `true` or
+ *   `false` for the branch of the condition.
+ * @property fromPart The node of the [from] statement the dependence starts at, if it is not the
+ *   statement itself.
+ * @property toPart The node of the [to] statement the dependence ends at, if it is not the
+ *   statement itself.
+ */
+@Serializable
+data class StatementDependenceJSON(
+    @Serializable(with = UuidSerializer::class) val from: Uuid,
+    @Serializable(with = UuidSerializer::class) val to: Uuid,
+    val kind: DependenceType,
+    val label: String?,
+    val fromPart: NodeJSON? = null,
+    val toPart: NodeJSON? = null,
+)
+
+/**
+ * The graph of statements the console shows for a slice (see [toStatementGraph]).
+ *
+ * @property root The ID of the node of the statement the slice starts from.
+ * @property function The function the slice is limited to.
+ * @property more The number of distinct statements one hop further away that are not shown.
+ * @property truncated Whether statements are missing because of an upper bound.
+ */
+@Serializable
+data class StatementGraphJSON(
+    @Serializable(with = UuidSerializer::class) val root: Uuid,
+    val direction: SliceDirection,
+    val hops: Int,
+    val function: NodeJSON?,
+    val nodes: List<StatementJSON>,
+    val edges: List<StatementDependenceJSON>,
+    val more: Int = 0,
+    val truncated: Boolean,
+)
+
+/** How many statements around a statement are affected by it or affect it, without itself. */
+@Serializable data class SliceCountsJSON(val backward: Int, val forward: Int)

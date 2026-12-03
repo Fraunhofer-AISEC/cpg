@@ -148,7 +148,7 @@ export interface OverlayJSON {
   concept?: NodeJSON;
 }
 
-/** Everything the backend knows about a single node, see `GET /api/node/{id}`. */
+/** Everything the backend knows about a single node, see `GET /api/nodes/{id}`. */
 export interface NodeDetailsJSON {
   node: NodeJSON;
   enclosingFunction?: NodeJSON;
@@ -472,4 +472,65 @@ export function getNodeLocation(
   }
 
   return baseUrl;
+}
+
+/** In which direction the program dependence graph is followed from a node (`SliceDirection`). */
+export type SliceDirection = 'BACKWARD' | 'FORWARD';
+
+/** The kind of a dependence (`DependenceType` of the CPG). */
+export type DependenceType = 'DATA' | 'CONTROL';
+
+export type StatementKind = 'STATEMENT' | 'BRANCH' | 'STUB';
+
+/**
+ * A statement of a graph of statements (`StatementJSON`): the nodes of a slice grouped by the
+ * statement that contains them. Its ID, code and start line are those of `node`.
+ */
+export interface StatementJSON {
+  kind: StatementKind;
+  node: NodeJSON;
+  /** The last line of the statement; for an if or a loop the last line of its header */
+  endLine: number;
+  /** The hops from the root of the slice */
+  depth: number;
+  /** The statements further away that are not part of the slice, to offer expanding it */
+  more: number;
+  concept: boolean;
+  unresolved: boolean;
+  /** A call to code that is not analysed; for a stub: the code is not part of the analysis */
+  external: boolean;
+  warning: boolean;
+}
+
+/** A dependence between two statements, by the IDs of their nodes (`StatementDependenceJSON`). */
+export interface StatementDependenceJSON {
+  from: string;
+  to: string;
+  kind: DependenceType;
+  /** The variable of a data dependence, or `true`/`false` for a control dependence */
+  label: string | null;
+  /** The node of the `from` statement the dependence starts at, if it is not the statement itself */
+  fromPart?: NodeJSON | null;
+  /** The node of the `to` statement the dependence ends at, if it is not the statement itself */
+  toPart?: NodeJSON | null;
+}
+
+/** The graph of statements of a slice (`StatementGraphJSON`). */
+export interface StatementGraphJSON {
+  /** The ID of the node of the statement the slice starts from */
+  root: string;
+  direction: SliceDirection;
+  hops: number;
+  function: NodeJSON | null;
+  nodes: StatementJSON[];
+  edges: StatementDependenceJSON[];
+  /** The number of distinct statements one hop further away that are not shown */
+  more: number;
+  truncated: boolean;
+}
+
+/** How many statements around a statement are affected by it or affect it. */
+export interface SliceCountsJSON {
+  backward: number;
+  forward: number;
 }

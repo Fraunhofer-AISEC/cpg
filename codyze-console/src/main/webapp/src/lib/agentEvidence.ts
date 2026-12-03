@@ -1,4 +1,5 @@
 import type { NodeJSON, EvidenceDiagnosticJSON } from '$lib/types';
+import { endpoints } from '$lib/api';
 
 /**
  * The evidence of the agent's answers: the nodes returned by its tool calls and the nodes it cites
@@ -45,7 +46,7 @@ function toRef(node: NodeJSON): NodeJSON {
 export async function resolveNodes(ids: string[]): Promise<Map<string, NodeJSON>> {
   const missing = ids.filter((id) => !resolved.has(id));
   if (missing.length > 0) {
-    const nodes: NodeJSON[] = await fetch('/api/nodes', {
+    const nodes: NodeJSON[] = await fetch(endpoints.nodesBatch, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(missing)
@@ -86,7 +87,7 @@ export function checkDiagnostics(ids: string[]): Promise<EvidenceDiagnosticJSON[
   if (!key) return Promise.resolve([]);
   let diagnostics = diagnosticsCache.get(key);
   if (!diagnostics) {
-    diagnostics = fetch('/api/diagnostics', {
+    diagnostics = fetch(endpoints.diagnostics, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(key.split(','))
