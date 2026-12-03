@@ -19,6 +19,8 @@ Guidance for AI coding agents (Claude Code, Copilot, Cursor, Codex, Gemini CLI, 
 | `codyze-compliance` | Compliance checking and reporting |
 | `codyze-console` | Web UI (Ktor backend + Svelte 5 frontend) with AI agent chat |
 
+"Frontend" means two things here: a *language frontend* (`cpg-language-*`) translates source code into the CPG, while the *web frontend* is the Svelte app in `codyze-console`.
+
 ## Commands
 
 Prefer the narrowest task that verifies your change. Full builds are slow.
@@ -57,22 +59,22 @@ pnpm run build
 
 - Formatting is done by spotless with **ktfmt (kotlinlang style)**. Run `./gradlew spotlessApply` instead of hand-formatting.
 - Every source file needs the Apache 2.0 license header. `spotlessApply` adds it to new files.
-- Prefer Kotlin idioms over Java-style patterns. Write KDoc for public APIs.
+- Prefer Kotlin idioms over Java-style patterns.
 - Import types instead of writing fully qualified names in code (`PrintWriter`, not `java.io.PrintWriter`). Qualify a name only to resolve a clash, e.g. CPG's and sarif4k's `PhysicalLocation`.
 
 ### Tests
 
 - JUnit 5 with `kotlin.test` assertions (not JUnit assertions directly).
-- Name test methods in camelCase with a `test` prefix: `fun testOpenBracketIsIncomplete()`, not ``fun `an open bracket asks for more input`()``. The rest of the repository uses this style.
+- Name test methods in camelCase with a `test` prefix, as most of the repository does: `fun testResolveMemberCall()`, not ``fun `resolves a member call`()``.
+- Use the helpers in `cpg-core` test fixtures (`cpg-core/src/testFixtures/.../test/TestUtils.kt`) before writing your own: `analyze(...)`, `analyzeAndGetFirstTU(...)`, `assertLocalName`, `assertFullName`, `assertRefersTo`, `assertInvokes`.
 - Assertions on the DFG, EOG or CDG belong in `cpg-core` tests, not in language frontend tests. Frontend tests check what the frontend produces.
 - To test non-public code, make it `internal` rather than `public`. `src/test` can see `internal` members, `src/integrationTest` cannot.
 
 ### Comments and KDoc
 
-- Describe what the code does, and a non-obvious reason in terms of the code itself. A reader without the history of the change must understand it.
-- Do not write the history of a change, a debugging story or a discussion into comments ("this caused a crash, so we now…", "as discussed", "previously…"). That belongs in the commit message or the PR description.
-- Do not copy examples from a chat or a demo into comments; keep examples general.
-- Only state a reason that you have checked. A wrong "why" (e.g. "to avoid a dependency" on a module that is already a dependency) is worse than none.
+- Write KDoc for public APIs.
+- Describe what the code does and any non-obvious reason, in terms of the code itself. Leave out the history of the change, debugging stories and discussions ("previously…", "as discussed"); they belong in the commit message or PR description. Keep examples general, not copied from a chat or demo.
+- Only state a reason that you have checked, here and in commit messages and PR descriptions. A wrong "why" is worse than none.
 
 ### Use the existing graph API
 
