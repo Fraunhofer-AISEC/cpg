@@ -25,8 +25,13 @@
  */
 package de.fraunhofer.aisec.cpg
 
+import de.fraunhofer.aisec.cpg.frontends.Language
+import de.fraunhofer.aisec.cpg.frontends.TestLanguage
+import de.fraunhofer.aisec.cpg.frontends.TestLanguageFrontend
 import de.fraunhofer.aisec.cpg.passes.ControlFlowSensitiveDFGPass
 import de.fraunhofer.aisec.cpg.passes.PointsToPass
+import de.fraunhofer.aisec.cpg.passes.configuration.RegisterExtraPass
+import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -64,4 +69,23 @@ class TranslationConfigurationTest {
 
         assertFailsWith<ConfigurationException> { builder.build() }
     }
+
+    @Test
+    fun testPointsToPassFromFrontendAndDisableThrows() {
+        val builder =
+            TranslationConfiguration.builder()
+                .registerLanguage<PointsToTestLanguage>()
+                .defaultPasses()
+                .disablePointsToAnalysis()
+
+        assertFailsWith<ConfigurationException> { builder.build() }
+    }
+}
+
+@RegisterExtraPass(PointsToPass::class)
+class PointsToTestFrontend(ctx: TranslationContext, language: Language<TestLanguageFrontend>) :
+    TestLanguageFrontend(ctx, language)
+
+class PointsToTestLanguage : TestLanguage() {
+    override val frontend: KClass<out TestLanguageFrontend> = PointsToTestFrontend::class
 }

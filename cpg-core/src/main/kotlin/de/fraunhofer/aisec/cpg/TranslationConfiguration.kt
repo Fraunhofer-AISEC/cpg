@@ -283,12 +283,6 @@ private constructor(
         private var useDefaultPasses = false
         private var useDefaultProfiles = true
         private var enablePointsToPass = true
-        /**
-         * Position in [passes] where [defaultPasses] reserved the slot for [PointsToPass] or
-         * [ControlFlowSensitiveDFGPass]. The pass is chosen in [build], so a later call to
-         * [disablePointsToAnalysis] still has an effect.
-         */
-        private var pointsToSlot: Int? = null
         private var passConfigurations: MutableMap<KClass<out Pass<*>>, PassConfiguration> =
             mutableMapOf()
         private var frontendConfigurations:
@@ -637,12 +631,16 @@ private constructor(
          * - [EvaluationOrderGraphPass]
          * - [DynamicInvokeResolver]
          * - [TypeResolver]
-         * - either [PointsToPass] (if [enablePointsToPass] is set to `true`) or
-         *   [ControlFlowSensitiveDFGPass] if [enablePointsToPass] is set to `false`.
          * - [ResolveCallAmbiguityPass]
          * - [ResolveMemberAmbiguityPass]
+         * - [BasicBlockCollectorPass]
+         * - [SccPass]
          *
-         * to be executed in the order specified by their annotations.
+         * [build] then adds either [PointsToPass] (if [enablePointsToPass] is set to `true`) or
+         * [ControlFlowSensitiveDFGPass] (if it is set to `false`) to the pass list, directly after
+         * [TypeResolver]. So [disablePointsToAnalysis] also works after [defaultPasses].
+         *
+         * All passes are executed in the order specified by their annotations.
          */
         fun defaultPasses(): Builder {
             registerPass<TypeHierarchyResolver>()
@@ -652,9 +650,6 @@ private constructor(
             registerPass<DynamicInvokeResolver>()
             registerPass<EvaluationOrderGraphPass>() // creates EOG
             registerPass<TypeResolver>()
-
-            if (pointsToSlot == null) pointsToSlot = passes.size
-
             registerPass<ResolveCallAmbiguityPass>()
             registerPass<ResolveMemberAmbiguityPass>()
             registerPass<BasicBlockCollectorPass>()
@@ -664,8 +659,9 @@ private constructor(
         }
 
         /**
-         * Uses [ControlFlowSensitiveDFGPass] instead of [PointsToPass] in [defaultPasses]. [build]
-         * throws a [ConfigurationException] if [PointsToPass] is also registered explicitly.
+         * Sets a flag. [build] then adds [ControlFlowSensitiveDFGPass] instead of [PointsToPass] to
+         * the [defaultPasses]. [build] throws a [ConfigurationException] if [PointsToPass] is
+         * registered anyway.
          */
         fun disablePointsToAnalysis(): Builder {
             enablePointsToPass = false
@@ -820,20 +816,20 @@ private constructor(
 
         @Throws(ConfigurationException::class)
         fun build(): TranslationConfiguration {
-            pointsToSlot?.let {
-                passes.add(
-                    it,
+            if (useDefaultPasses) {
+                val dataFlowPass =
                     if (enablePointsToPass) PointsToPass::class
-                    else ControlFlowSensitiveDFGPass::class,
-                )
-                pointsToSlot = null
-            }
-            if (!enablePointsToPass && PointsToPass::class in passes) {
-                throw ConfigurationException(
-                    "PointsToPass is registered explicitly, but disablePointsToAnalysis() was called."
-                )
+                    else ControlFlowSensitiveDFGPass::class
+                if (dataFlowPass !in passes) {
+                    passes.add(passes.indexOf(TypeResolver::class) + 1, dataFlowPass)
+                }
             }
             registerExtraFrontendPasses()
+            if (!enablePointsToPass && PointsToPass::class in passes) {
+                throw ConfigurationException(
+                    "PointsToPass is registered, but disablePointsToAnalysis() was called."
+                )
+            }
             registerReplacedPasses()
             // Explicitly activated profiles come last, so their types and summaries win.
             val activeProfiles = (defaultProfiles() + profiles).distinct()
