@@ -1,6 +1,6 @@
 import type { ELK as ElkInstance, ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import type { DependenceType, StatementGraphJSON } from '$lib/types';
-import { edgeKey } from '$lib/graph';
+import type { DependenceType } from '$lib/types';
+import { edgeKey, type GraphSlice } from '$lib/graph';
 
 export { edgeKey };
 
@@ -44,7 +44,7 @@ function getElk(): Promise<ElkInstance> {
  * on it: the causes of a backward slice end up above its root. Edges are routed orthogonally
  * around the cards, with their labels on them. ELK is only loaded when the first slice is shown.
  */
-export async function layoutSlice(slice: StatementGraphJSON): Promise<SliceLayout> {
+export async function layoutSlice(slice: GraphSlice): Promise<SliceLayout> {
   const elk = await getElk();
   const keyed = slice.edges.map((e, i) => ({ edge: e, id: `e${i}` }));
   const graph: ElkNode = await elk.layout({
@@ -62,7 +62,7 @@ export async function layoutSlice(slice: StatementGraphJSON): Promise<SliceLayou
       'elk.edgeLabels.inline': 'true',
       'elk.padding': '[top=24,left=24,bottom=24,right=24]'
     },
-    children: slice.nodes.map((n) => ({ id: n.node.id, width: cardWidth, height: cardHeight })),
+    children: slice.nodes.map((n) => ({ id: n.id, width: cardWidth, height: cardHeight })),
     edges: keyed.map(({ edge, id }) => ({
       id,
       sources: [edge.from],

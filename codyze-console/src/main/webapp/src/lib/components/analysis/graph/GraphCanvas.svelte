@@ -10,8 +10,7 @@
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
   import { SvelteSet } from 'svelte/reactivity';
-  import type { StatementDependenceJSON, StatementJSON, StatementGraphJSON } from '$lib/types';
-  import { MAX_HOPS } from '$lib/graph';
+  import { MAX_HOPS, type GraphEdge, type GraphNode, type GraphSlice } from '$lib/graph';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import {
     cardHeight,
@@ -28,15 +27,14 @@
   /**
    * The graph of a slice: a card for each statement and an edge for each dependence, laid out in
    * layers by ELK and shown with Svelte Flow. The selected statement and its edges are emphasized,
-   * the others step back. When the inspected node is a part of the selected statement, e.g. an
-   * argument of a call, only its own edges are emphasized.
+   * the others step back.
    */
   interface Props {
     panel: GraphPanel;
     /** The inspected node, which may be a part of a statement */
     inspectedId?: string | null;
     /** Called when a statement is clicked, after it was selected */
-    onSelectNode?: (node: StatementJSON) => void;
+    onSelectNode?: (node: GraphNode) => void;
   }
 
   let { panel, inspectedId = null, onSelectNode }: Props = $props();
@@ -46,7 +44,7 @@
 
   // The layout of the slice it was computed for. The graph keeps showing the previous slice until
   // the new one is laid out
-  let layout = $state.raw<{ slice: StatementGraphJSON; laid: SliceLayout } | null>(null);
+  let layout = $state.raw<{ slice: GraphSlice; laid: SliceLayout } | null>(null);
 
   $effect(() => {
     const slice = panel.slice;
@@ -69,7 +67,7 @@
   const selectedId = $derived(panel.selectedId);
 
   // The edges of the inspected node, if it is a part of the selected statement
-  const focusEdges = $derived.by((): StatementDependenceJSON[] => {
+  const focusEdges = $derived.by((): GraphEdge[] => {
     if (!layout || !inspectedId || !selectedId) return [];
     return layout.slice.edges.filter(
       (e) =>
@@ -87,18 +85,15 @@
       if (e.from === selectedId) connected.add(e.to);
       if (e.to === selectedId) connected.add(e.from);
     }
-    const rootFile = slice.nodes.find((n) => n.node.id === slice.root)?.node.fileName;
+    const rootFile = slice.nodes.find((n) => n.id === slice.root)?.node.fileName;
     return slice.nodes.flatMap((statement) => {
-      const position = laid.positions.get(statement.node.id);
+      const position = laid.positions.get(statement.id);
       if (!position) return [];
       const data: GraphCardData = {
         statement,
-        selected: statement.node.id === selectedId,
-        hovered: statement.node.id === panel.hoveredId,
-        faded:
-          selectedId !== null &&
-          statement.node.id !== selectedId &&
-          !connected.has(statement.node.id),
+        selected: statement.id === selectedId,
+        hovered: statement.id === panel.hoveredId,
+        faded: selectedId !== null && statement.id !== selectedId && !connected.has(statement.id),
         otherFile:
           statement.node.fileName && statement.node.fileName !== rootFile
             ? statement.node.fileName
@@ -107,7 +102,7 @@
       };
       return [
         {
-          id: statement.node.id,
+          id: statement.id,
           type: 'card',
           position,
           width: cardWidth,
@@ -126,7 +121,6 @@
     return slice.edges.flatMap((e) => {
       const route = laid.edges.get(edgeKey(e));
       if (!route) return [];
-      // With the edges of the inspected node, only they belong to the selection
       const active =
         selectedId !== null &&
         (focused.size > 0 ? focused.has(edgeKey(e)) : e.from === selectedId || e.to === selectedId);
@@ -164,7 +158,7 @@
 
   function nodeColor(node: Node): string {
     const statement = (node.data as GraphCardData).statement;
-    if (statement.node.id === selectedId) return '#3b82f6';
+    if (statement.id === selectedId) return '#3b82f6';
     return statement.kind === 'STUB' ? '#d1d5db' : '#94a3b8';
   }
 </script>
@@ -185,7 +179,7 @@
       attributionPosition="top-left"
       onnodeclick={({ node }) => {
         panel.select(node.id);
-        const statement = layout?.slice.nodes.find((n) => n.node.id === node.id);
+        const statement = layout?.slice.nodes.find((n) => n.id === node.id);
         if (statement) onSelectNode?.(statement);
       }}
       onnodepointerenter={({ node }) => (panel.hoveredId = node.id)}

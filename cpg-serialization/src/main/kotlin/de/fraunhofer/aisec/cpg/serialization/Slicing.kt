@@ -159,7 +159,12 @@ private class SliceState(
  * summary dependence, see [SliceDependence.through]. Dependences that leave the function otherwise
  * end in the boundary.
  */
-private class SliceCollector(val root: Node, val direction: SliceDirection) {
+private class SliceCollector(
+    val root: Node,
+    val direction: SliceDirection,
+    val graph: DependenceGraph = DependenceGraph.PDG,
+    val interprocedural: Boolean = false,
+) {
     val function = root.sliceFunction
     val nodes = identitySetOf<Node>()
     val calleeNodes = identitySetOf<Node>()
@@ -173,6 +178,12 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
             SliceDirection.FORWARD -> Forward(GraphToFollow.DFG)
         }
     private val scope = Interprocedural(maxCallDepth = MAX_CALL_DEPTH)
+    private val sensitivities =
+        when (graph) {
+            DependenceGraph.DFG -> arrayOf<AnalysisSensitivity>(ContextSensitive)
+            DependenceGraph.PDG,
+            DependenceGraph.CDG -> arrayOf<AnalysisSensitivity>(Implicit, ContextSensitive)
+        }
 
     /**
      * [root] with its parts, without nested blocks and the bodies of control flow statements. The
@@ -192,18 +203,21 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
         }
 
     init {
-        if (function != null) collect()
+        if (function != null || interprocedural) collect()
     }
 
     private fun isInFunction(node: Node) = node.sliceFunction === function
+
+    private val Node.isOutsideOfAnalysis: Boolean
+        get() = location == null || isInferred || sliceFunction?.isInferred == true
 
     /** Whether the dependences of a node of the function of the slice are followed. */
     private fun isExpanded(node: Node): Boolean =
         when {
             node in criterion -> true
-            // The function is the entry of the control dependences: nodes outside of a branch
-            // depend on it, but not on what the function itself depends on, e.g. its return values
-            node === function -> false
+            // In intraprocedural slices the function is the entry of control dependences: nodes
+            // outside of a branch depend on it, but not on what the function itself depends on
+            !interprocedural && node === function -> false
             else -> true
         }
 
@@ -251,17 +265,31 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
                     state.context,
                     emptyList(),
                     mutableSetOf(),
-                    Implicit,
-                    ContextSensitive,
+                    *sensitivities,
                 )
             for ((next, edge, context) in steps) {
+                val type = (edge as? ProgramDependence)?.dependence ?: DependenceType.DATA
+                if (graph == DependenceGraph.CDG && type != DependenceType.CONTROL) continue
+                if (graph == DependenceGraph.DFG && type != DependenceType.DATA) continue
                 addDependence(
                     state.node,
                     next,
-                    (edge as? ProgramDependence)?.dependence ?: DependenceType.DATA,
+                    type,
                     (edge as? ControlDependence)?.branches?.singleOrNull(),
                     null,
                 )
+                if (interprocedural) {
+                    when {
+                        next.isOutsideOfAnalysis -> boundary += next
+                        next in nodes -> enqueue(SliceState(next, context, null, null))
+                        nodes.size >= MAX_SLICE_NODES -> truncated = true
+                        else -> {
+                            nodes += next
+                            enqueue(SliceState(next, context, null, null))
+                        }
+                    }
+                    continue
+                }
                 // Inside of a called function: part of the call it was entered from
                 if (!context.callStack.isEmpty()) {
                     calleeNodes += next
@@ -283,18 +311,50 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
                     }
                 }
             }
+            // In an interprocedural PDG/CDG, connect functions to their call sites
+            if (interprocedural && graph != DependenceGraph.DFG) {
+                val callSteps: List<Pair<Node, Context>> =
+                    if (direction == SliceDirection.BACKWARD) {
+                        (state.node as? Function)?.usageEdges.orEmpty().mapNotNull { edge ->
+                            val call = edge.end.astParent as? Call ?: return@mapNotNull null
+                            val nextCtx = state.context.clone().also { it.callStack.push(call) }
+                            edge.end to nextCtx
+                        }
+                    } else {
+                        (state.node as? Call)?.invokeEdges.orEmpty().map { edge ->
+                            edge.end to state.context.clone()
+                        }
+                    }
+                for ((next, context) in callSteps) {
+                    addDependence(state.node, next, DependenceType.CONTROL, null, null)
+                    when {
+                        next.isOutsideOfAnalysis -> boundary += next
+                        next in nodes -> enqueue(SliceState(next, context, null, null))
+                        nodes.size >= MAX_SLICE_NODES -> truncated = true
+                        else -> {
+                            nodes += next
+                            enqueue(SliceState(next, context, null, null))
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 /**
- * The slice of the program dependence graph around this node in its function: the nodes that affect
- * it ([SliceDirection.BACKWARD]) or are affected by it ([SliceDirection.FORWARD]). Calls are
- * followed into the functions they call and back (see [Slice.calleeNodes] and
- * [SliceDependence.through]); other dependences that leave the function end in [Slice.boundary].
+ * The slice of the program dependence graph around this node: the nodes that affect it
+ * ([SliceDirection.BACKWARD]) or are affected by it ([SliceDirection.FORWARD]). When
+ * [interprocedural] is `false`, the slice is limited to its function, following calls into the
+ * functions they call and back (see [Slice.calleeNodes] and [SliceDependence.through]); other
+ * dependences that leave the function end in [Slice.boundary].
  */
-fun Node.slice(direction: SliceDirection): Slice {
-    val collector = SliceCollector(this, direction)
+fun Node.slice(
+    direction: SliceDirection,
+    graph: DependenceGraph = DependenceGraph.PDG,
+    interprocedural: Boolean = false,
+): Slice {
+    val collector = SliceCollector(this, direction, graph, interprocedural)
     return Slice(
         root = this,
         criterion = collector.criterion,

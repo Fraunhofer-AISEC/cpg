@@ -192,9 +192,9 @@ class StatementGraphTest {
 
         assertEquals(1, byId.getValue(fn.id).endLine)
         assertEquals(6, byId.getValue(ifStmt.id).endLine)
-        assertEquals(StatementKind.BRANCH, byId.getValue(ifStmt.id).kind)
+        assertEquals(GraphNodeKind.BRANCH, byId.getValue(ifStmt.id).kind)
         assertEquals(20, byId.getValue(doStmt.id).endLine)
-        assertEquals(StatementKind.BRANCH, byId.getValue(doStmt.id).kind)
+        assertEquals(GraphNodeKind.BRANCH, byId.getValue(doStmt.id).kind)
         assertEquals(30, byId.getValue(tryStmt.id).endLine)
         assertEquals(46, byId.getValue(syncStmt.id).endLine)
         assertFalse(
@@ -252,16 +252,18 @@ class StatementGraphTest {
         addDataDependence(varY, argY)
 
         // Slicing from argX slices its enclosing statement `foo(x, y)`, so both x and y appear
-        val graph = statementGraph(argX, SliceDirection.BACKWARD, hops = 2)
+        val graph = statementGraph(argX, SliceDirection.BACKWARD, hops = 2, interprocedural = false)
 
-        assertEquals(call.id, graph.root)
+        assertEquals(call.id.toString(), graph.root)
         assertEquals(setOf(call.id, declX.id, declY.id), graph.nodes.map { it.node.id }.toSet())
 
-        val edgeX = graph.edges.single { it.from == declX.id && it.to == call.id }
+        val edgeX =
+            graph.edges.single { it.from == declX.id.toString() && it.to == call.id.toString() }
         assertEquals(varX.id, edgeX.fromPart?.id)
         assertEquals(argX.id, edgeX.toPart?.id)
 
-        val edgeY = graph.edges.single { it.from == declY.id && it.to == call.id }
+        val edgeY =
+            graph.edges.single { it.from == declY.id.toString() && it.to == call.id.toString() }
         assertEquals(varY.id, edgeY.fromPart?.id)
         assertEquals(argY.id, edgeY.toPart?.id)
     }
@@ -308,8 +310,8 @@ class StatementGraphTest {
 
         assertEquals(setOf(target.id, innerVal.id), graph.nodes.map { it.node.id }.toSet())
         val edge = graph.edges.single()
-        assertEquals(innerVal.id, edge.from)
-        assertEquals(target.id, edge.to)
+        assertEquals(innerVal.id.toString(), edge.from)
+        assertEquals(target.id.toString(), edge.to)
         assertEquals("x", edge.label)
     }
 
@@ -394,7 +396,7 @@ class StatementGraphTest {
 
         addDataDependence(callerArg, param)
 
-        val counts = sliceCounts(param, hops = 2)
+        val counts = sliceCounts(param, hops = 2, interprocedural = false)
         assertEquals(1, counts.backward)
         assertEquals(0, counts.forward)
     }

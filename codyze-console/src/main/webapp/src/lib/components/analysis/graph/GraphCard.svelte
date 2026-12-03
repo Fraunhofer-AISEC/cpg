@@ -1,9 +1,9 @@
 <script lang="ts" module>
-  import type { StatementJSON } from '$lib/types';
+  import type { GraphNode } from '$lib/graph';
 
   /** What a card of the graph needs to know besides its statement. */
   export interface GraphCardData extends Record<string, unknown> {
-    statement: StatementJSON;
+    statement: GraphNode;
     /** The statement is selected */
     selected: boolean;
     /** The statement is hovered, in the graph or in the code */
@@ -53,7 +53,7 @@ is a shortcut, the button at the border does the same -->
     ? 'ring-2 ring-blue-300'
     : ''} {card.faded && !card.selected ? 'opacity-60' : ''}"
   title="{statement.node.type} · {locationOf(statement)}"
-  ondblclick={() => statement.more > 0 && card.onExpand(statement.node.id)}
+  ondblclick={() => statement.more > 0 && card.onExpand(statement.id)}
 >
   <Handle type="target" position={Position.Top} class="statement-handle" />
   <div
@@ -66,13 +66,16 @@ is a shortcut, the button at the border does the same -->
       <span class="truncate group-[.graph-far]/flow:hidden"
         >{statement.external
           ? 'outside the analysed code'
-          : `${locationOf(statement)} · ${card.otherFile ? 'other file' : 'outside this function'}`}</span
+          : `${locationOf(statement)} · other file`}</span
       >
     {:else}
       <span
         class="font-medium tabular-nums group-[.graph-far]/flow:text-4xl group-[.graph-far]/flow:font-semibold group-[.graph-far]/flow:text-gray-700"
-        >L{statement.node.startLine}</span
+        >L{statement.startLine}</span
       >
+      {#if card.otherFile}
+        <span class="truncate text-gray-400 group-[.graph-far]/flow:hidden">{card.otherFile}</span>
+      {/if}
     {/if}
     {#each badges as badge (badge.word)}
       <span
@@ -85,7 +88,7 @@ is a shortcut, the button at the border does the same -->
     {/each}
   </div>
   <div class="mt-1 truncate font-mono text-[10.5px] text-gray-900 group-[.graph-far]/flow:hidden">
-    {statement.node.code}
+    {statement.code}
   </div>
   {#if statement.more > 0}
     <!-- Statements beyond the border of the slice -->
@@ -97,7 +100,7 @@ is a shortcut, the button at the border does the same -->
         : 'statements'} around this one"
       onclick={(e) => {
         e.stopPropagation();
-        card.onExpand(statement.node.id);
+        card.onExpand(statement.id);
       }}
       ondblclick={(e) => e.stopPropagation()}
     >

@@ -21,6 +21,8 @@
     citationLabel,
     diagnosticLocation,
     extractCitations,
+    extractToolPaths,
+    pathNodeIds,
     resolveNodes
   } from '$lib/agentEvidence';
   import {
@@ -31,7 +33,13 @@
   import CommandPalette, { type PaletteCommand } from './CommandPalette.svelte';
   import { clearNodeDetailsCache, getNodeDetails } from '$lib/nodeDetails';
   import { GraphPanel } from '$lib/stores/graphPanel.svelte';
-  import { clearGraphCache, getSliceCounts } from '$lib/graph';
+  import {
+    clearGraphCache,
+    getPathsGraph,
+    getSliceCounts,
+    type SliceCounts,
+    type GraphNode
+  } from '$lib/graph';
   import { endpoints } from '$lib/api';
   import GraphPanelView from '$lib/components/analysis/graph/GraphPanel.svelte';
   import CodeContextMenu, {
@@ -40,6 +48,7 @@
   import { countByTranslationUnit, getComponentOverlays, type FileOverview } from '$lib/overview';
   import type {
     NodeJSON,
+    NodePathsJSON,
     AnalysisResultJSON,
     TranslationUnitJSON,
     ChatMessage,
@@ -48,9 +57,7 @@
     Model,
     NodeDetailsJSON,
     OverlayJSON,
-    CodeSelection,
-    StatementJSON,
-    SliceCountsJSON
+    CodeSelection
   } from '$lib/types';
 
   let selectedNode = $state<NodeJSON | null>(null);
@@ -437,14 +444,14 @@
         category: 'Graph',
         label: `PDG: What affects this?${slicePreview(sliceCounts?.backward)}`,
         disabledReason: noSelection ?? graphDisabledReason(sliceCounts?.backward),
-        run: () => details && graph.show(details.node.id, 'BACKWARD')
+        run: () => details && graph.show(details.node.id, 'BACKWARD', undefined, undefined, 'PDG')
       },
       {
         id: 'graph-forward',
         category: 'Graph',
         label: `PDG: What does this affect?${slicePreview(sliceCounts?.forward)}`,
         disabledReason: noSelection ?? graphDisabledReason(sliceCounts?.forward),
-        run: () => details && graph.show(details.node.id, 'FORWARD')
+        run: () => details && graph.show(details.node.id, 'FORWARD', undefined, undefined, 'PDG')
       },
       {
         id: 'graph-close',
@@ -621,7 +628,7 @@
   });
 
   // How many statements are in the slices of the inspected node, to preview them in the commands
-  let sliceCounts = $state.raw<SliceCountsJSON | null>(null);
+  let sliceCounts = $state.raw<SliceCounts | null>(null);
   $effect(() => {
     const id = focus.details?.node.id;
     void focus.revision;
@@ -649,9 +656,9 @@
 
   // The statement of the slice a node belongs to: the statement itself, or the innermost one that
   // contains the start of the node
-  function sliceNodeFor(node: NodeJSON): StatementJSON | null {
+  function sliceNodeFor(node: NodeJSON): GraphNode | null {
     const nodes = graph.slice?.nodes ?? [];
-    const exact = nodes.find((n) => n.node.id === node.id);
+    const exact = nodes.find((n) => n.id === node.id);
     if (exact || node.startLine < 1) return exact ?? null;
     return (
       nodes
@@ -659,10 +666,10 @@
           (n) =>
             n.kind !== 'STUB' &&
             n.node.translationUnitId === node.translationUnitId &&
-            n.node.startLine <= node.startLine &&
+            n.startLine <= node.startLine &&
             node.startLine <= n.endLine
         )
-        .sort((a, b) => a.endLine - a.node.startLine - (b.endLine - b.node.startLine))[0] ?? null
+        .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0] ?? null
     );
   }
 
@@ -674,21 +681,22 @@
       if (!graph.open || !details) return;
       const hit = sliceNodeFor(details.node);
       if (hit) {
-        if (graph.selectedId !== hit.node.id) graph.select(hit.node.id);
+        if (graph.selectedId !== hit.id) graph.select(hit.id);
         return;
       }
       // Functions and nodes outside of functions have no slice of their own
       const fn = details.enclosingFunction;
-      if (graph.pinned || !fn || fn.id === details.node.id) return;
+      // Paths stay as they are, like a pinned slice
+      if (graph.pinned || graph.paths || !fn || fn.id === details.node.id) return;
       graph.show(details.node.id, graph.direction, graph.hops);
     });
   });
 
   // Clicking a statement in the graph inspects it, which shows it in the code
-  function selectGraphNode(node: StatementJSON) {
+  function selectGraphNode(node: GraphNode) {
     if (node.kind === 'STUB') return;
     if (contextTab !== 'inspector' || contextCollapsed) markInspectorUnseen();
-    focus.inspect(() => getNodeDetails(node.node.id), true);
+    focus.inspect(() => getNodeDetails(node.id), true);
   }
 
   // The statements of the slice in the open file, shown as tinted lines in the code
@@ -699,13 +707,13 @@
     return {
       ranges: slice.nodes
         .filter(
-          (n) => n.kind !== 'STUB' && n.node.translationUnitId === unit.id && n.node.startLine >= 1
+          (n) => n.kind !== 'STUB' && n.node.translationUnitId === unit.id && n.startLine >= 1
         )
         .map((n) => ({
-          id: n.node.id,
-          first: n.node.startLine,
+          id: n.id,
+          first: n.startLine,
           last: n.endLine,
-          label: `Dependence graph: ${n.node.code}`
+          label: `Dependence graph: ${n.code}`
         })),
       selectedId: graph.selectedId,
       hoveredId: graph.hoveredId,
@@ -718,7 +726,7 @@
     details: NodeDetailsJSON;
     x: number;
     y: number;
-    counts: SliceCountsJSON | null;
+    counts: SliceCounts | null;
   } | null>(null);
 
   function openCodeMenu(target: { details: NodeDetailsJSON; x: number; y: number }) {
@@ -751,13 +759,13 @@
         label: 'PDG: What affects this?',
         hint: size(counts?.backward),
         disabledReason: graphDisabledReason(counts?.backward),
-        run: () => graph.show(details.node.id, 'BACKWARD')
+        run: () => graph.show(details.node.id, 'BACKWARD', undefined, undefined, 'PDG')
       },
       {
         label: 'PDG: What does this affect?',
         hint: size(counts?.forward),
         disabledReason: graphDisabledReason(counts?.forward),
-        run: () => graph.show(details.node.id, 'FORWARD')
+        run: () => graph.show(details.node.id, 'FORWARD', undefined, undefined, 'PDG')
       },
       {
         label: 'Show callers',
@@ -824,6 +832,46 @@
   function openCitation(nodeId: string) {
     revealFromAgent(nodeId);
   }
+
+  // Shows paths a tool returned: a single path as the path in the code, several ones as a graph next
+  // to the code
+  async function showToolPaths(toolPaths: NodePathsJSON) {
+    if (toolPaths.paths.length === 1) {
+      const ids = pathNodeIds(toolPaths)[0];
+      const refs = await resolveNodes(ids);
+      const path = ids.flatMap((id) => refs.get(id) ?? []);
+      if (path.length < 2) return;
+      focus.setPath(path);
+      revealFromAgent(path[0].id);
+      return;
+    }
+    const pathsGraph = await getPathsGraph(toolPaths).catch(() => null);
+    if (!pathsGraph || pathsGraph.nodes.length === 0) return;
+    graph.showPaths(
+      { description: toolPaths.description, kind: toolPaths.kind, count: toolPaths.paths.length },
+      pathsGraph
+    );
+    // The pathsGraph is shown next to the code, at the end of the paths
+    const end = pathsGraph.nodes.find((n) => n.id === pathsGraph.root);
+    if (end) revealFromAgent(end.node.id);
+  }
+
+  // Once the agent has answered, the last paths a tool of the question found are shown
+  let wasLoading = false;
+  $effect(() => {
+    const loading = isLoading;
+    if (wasLoading && !loading) {
+      untrack(() => {
+        const block = conversation.timeline[conversation.timeline.length - 1];
+        const entry = block?.entries.findLast((e) =>
+          extractToolPaths(e.message.toolResult?.content)
+        );
+        const toolPaths = entry && extractToolPaths(entry.message.toolResult?.content);
+        if (toolPaths) showToolPaths(toolPaths);
+      });
+    }
+    wasLoading = loading;
+  });
 
   // The steps shown in the code and in the bar above it: the path or the agent's thread
   const sequence = $derived(focus.sequence(layers.visible.agent));
@@ -1560,12 +1608,12 @@
               title={graph.open
                 ? 'Close the dependence graph (Esc)'
                 : details
-                  ? 'Show what affects the selected node in the program dependence graph'
+                  ? `Show what affects the selected node in the dependence graph (${graph.graph})`
                   : 'Select a node first'}
               onclick={() =>
                 graph.open ? graph.close() : details && graph.show(details.node.id, 'BACKWARD')}
             >
-              PDG
+              Graph
             </button>
           {/snippet}
           {#snippet headerStart()}
@@ -1781,8 +1829,10 @@
                     {@const nodes = conversation.stepNodes(
                       evidence.steps.find((s) => s.step === entry.step)?.ids ?? []
                     )}
+                    {@const toolPaths = extractToolPaths(message.toolResult.content)}
                     <ToolStep
                       toolResult={message.toolResult}
+                      paths={toolPaths}
                       step={entry.step ?? 0}
                       {nodes}
                       selectedId={focus.details?.node.id}
@@ -1790,7 +1840,8 @@
                       onActivate={() => {
                         conversation.chosenBlock = b;
                         focus.showing = 'thread';
-                        if (nodes[0]) revealFromAgent(nodes[0].id);
+                        if (toolPaths) showToolPaths(toolPaths);
+                        else if (nodes[0]) revealFromAgent(nodes[0].id);
                       }}
                       onHover={(hovered) => {
                         // Only the steps of the thread in the code can stand out there

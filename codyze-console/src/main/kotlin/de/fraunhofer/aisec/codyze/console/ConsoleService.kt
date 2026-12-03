@@ -46,7 +46,9 @@ import de.fraunhofer.aisec.cpg.passes.concepts.config.python.PythonStdLibConfigu
 import de.fraunhofer.aisec.cpg.project.Project
 import de.fraunhofer.aisec.cpg.query.QueryTree
 import de.fraunhofer.aisec.cpg.sarif.Region
+import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
+import de.fraunhofer.aisec.cpg.serialization.NodePaths
 import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import de.fraunhofer.aisec.cpg.serialization.toJSON
 import java.io.File
@@ -91,10 +93,9 @@ class ConsoleService {
     // only complete maps are assigned, and @Volatile makes a new map visible to all of them
     @Volatile private var nodeIndex: Map<Uuid, Node>? = null
 
-    // Cached statement graphs keyed by (enclosingStatement.id, direction, hops); cleared on
-    // reanalysis and when concepts are added
-    private val sliceCache =
-        ConcurrentHashMap<Triple<Uuid, SliceDirection, Int>, StatementGraphJSON>()
+    // Cached statement graphs keyed by (enclosingStatement.id, direction, hops, graph,
+    // interprocedural); cleared on reanalysis and when concepts are added
+    private val sliceCache = ConcurrentHashMap<List<Any>, GraphSliceJSON>()
 
     /**
      * Analyzes the given source directory and returns the analysis result as [AnalysisResultJSON].
@@ -302,15 +303,23 @@ class ConsoleService {
     }
 
     /**
-     * Returns the graph of statements of the slice of the program dependence graph around the node
-     * with the given ID (see [statementGraph]), or `null` if there is no such node. Results are
-     * cached per enclosing statement, direction and hop count.
+     * Returns the graph of statements of the slice around the node with the given ID (see
+     * [statementGraph]), or `null` if there is no such node. Results are cached per enclosing
+     * statement, direction, hop count, graph and scope.
      */
-    fun getSlice(nodeId: String, direction: SliceDirection, hops: Int): StatementGraphJSON? {
+    fun getSlice(
+        nodeId: String,
+        direction: SliceDirection,
+        hops: Int,
+        graph: DependenceGraph = DependenceGraph.PDG,
+        interprocedural: Boolean = true,
+    ): GraphSliceJSON? {
         val node = findNode(nodeId) ?: return null
         val statement = node.enclosingStatement()
-        return sliceCache.computeIfAbsent(Triple(statement.id, direction, hops)) {
-            statementGraph(statement, direction, hops)
+        return sliceCache.computeIfAbsent(
+            listOf(statement.id, direction, hops, graph, interprocedural)
+        ) {
+            statementGraph(statement, direction, hops, graph, interprocedural)
         }
     }
 
@@ -319,13 +328,19 @@ class ConsoleService {
      * with the given ID in each direction, or `null` if there is no such node. Reuses [sliceCache]
      * so opening the graph right after the context menu does not recompute the slice.
      */
-    fun getSliceCounts(nodeId: String, hops: Int): SliceCountsJSON? {
+    fun getSliceCounts(
+        nodeId: String,
+        hops: Int,
+        interprocedural: Boolean = true,
+    ): SliceCountsJSON? {
         val node = findNode(nodeId) ?: return null
         val statement = node.enclosingStatement()
         fun count(direction: SliceDirection) =
             sliceCache
-                .computeIfAbsent(Triple(statement.id, direction, hops)) {
-                    statementGraph(statement, direction, hops)
+                .computeIfAbsent(
+                    listOf(statement.id, direction, hops, DependenceGraph.PDG, interprocedural)
+                ) {
+                    statementGraph(statement, direction, hops, DependenceGraph.PDG, interprocedural)
                 }
                 .nodes
                 .size - 1
@@ -333,6 +348,15 @@ class ConsoleService {
             backward = count(SliceDirection.BACKWARD),
             forward = count(SliceDirection.FORWARD),
         )
+    }
+
+    /**
+     * Returns the paths a tool found as a graph of their statements, in the format of a PDG slice.
+     * Nodes that do not exist (any more) are left out of their path.
+     */
+    fun getPathsGraph(paths: NodePaths): GraphSliceJSON {
+        val nodes = paths.paths.map { path -> path.mapNotNull { findNode(it.nodeId) } }
+        return pathsGraph(nodes.filter { it.isNotEmpty() }, paths.kind)
     }
 
     /** Returns the node (or overlay) with the given ID, using [nodeIndex]. */

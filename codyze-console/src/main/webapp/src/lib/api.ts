@@ -9,6 +9,7 @@ const enc = encodeURIComponent;
 export interface SliceParams {
   direction?: 'backward' | 'forward';
   hops?: number;
+  scope?: 'interprocedural' | 'intraprocedural';
 }
 
 function withQuery(path: string, params: Record<string, string | number | undefined>): string {
@@ -24,11 +25,12 @@ const node = (id: string) => `/api/nodes/${enc(id)}`;
 
 export const endpoints = {
   nodesBatch: '/api/nodes/batch',
+  graphFromPaths: '/api/graph/from-paths',
   diagnostics: '/api/diagnostics',
   node,
   translationUnit: (componentName: string, unitId: string) =>
     `/api/component/${enc(componentName)}/translation-unit/${enc(unitId)}`,
-  slice: (id: string, graph: 'pdg', params: SliceParams = {}) =>
+  slice: (id: string, graph: 'pdg' | 'dfg' | 'cdg', params: SliceParams = {}) =>
     withQuery(`${node(id)}/${graph}`, { ...params }),
   sliceCounts: (id: string, params: Omit<SliceParams, 'direction'> = {}) =>
     withQuery(`${node(id)}/slice-counts`, { ...params })
