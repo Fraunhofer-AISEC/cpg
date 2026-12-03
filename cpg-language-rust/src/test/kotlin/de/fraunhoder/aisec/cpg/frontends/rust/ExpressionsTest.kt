@@ -27,7 +27,9 @@ package de.fraunhoder.aisec.cpg.frontends.rust
 
 import de.fraunhofer.aisec.cpg.frontends.rust.RustLanguage
 import de.fraunhofer.aisec.cpg.graph.*
+import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.expressions.*
+import de.fraunhofer.aisec.cpg.graph.types.IntegerType
 import de.fraunhofer.aisec.cpg.test.analyzeAndGetFirstTU
 import java.nio.file.Path
 import kotlin.test.*
@@ -369,6 +371,114 @@ class ExpressionsTest {
             tu.literals.all { it.prevDFG.isEmpty() },
             "Literal should not have incoming DFG edges",
         )
+    }
+
+    /** Returns the initializer literal of the given let-bound variable in `fn`. */
+    private fun initializerLiteralOf(fn: Function, name: String): Literal<*> {
+        val variable = fn.variables[name]
+        assertNotNull(variable, "Expected a variable named '$name'")
+        val assignment = variable.assignments.firstOrNull()
+        assertNotNull(assignment, "Expected an initializer for '$name'")
+        return assertIs<Literal<*>>(assignment.value)
+    }
+
+    @Test
+    fun testFloatLiteralWithInlineSuffix() {
+        val topLevel = Path.of("src", "test", "resources")
+        val tu =
+            analyzeAndGetFirstTU(listOf(topLevel.resolve("literals.rs").toFile()), topLevel, true) {
+                it.registerLanguage<RustLanguage>()
+            }
+        assertNotNull(tu)
+
+        val fn = tu.functions["float_literals_with_inline_suffix"]
+        assertNotNull(fn)
+
+        // A decimal integer part directly followed by the f32/f64 suffix is a float literal,
+        // even though librustast reports the token as an INT_NUMBER_L.
+        val inlineF32 = initializerLiteralOf(fn, "inline_f32")
+        assertEquals(10.0f, inlineF32.value)
+        assertEquals("f32", inlineF32.type.name.localName)
+
+        val inlineF64 = initializerLiteralOf(fn, "inline_f64")
+        assertEquals(10.0, inlineF64.value)
+        assertEquals("f64", inlineF64.type.name.localName)
+
+        // With digit separators before the suffix
+        val separatedF64 = initializerLiteralOf(fn, "separated_f64")
+        assertEquals(1000.0, separatedF64.value)
+        assertEquals("f64", separatedF64.type.name.localName)
+
+        val zeroF64 = initializerLiteralOf(fn, "zero_f64")
+        assertEquals(0.0, zeroF64.value)
+        assertEquals("f64", zeroF64.type.name.localName)
+
+        val underscoreF32 = initializerLiteralOf(fn, "underscore_f32")
+        assertEquals(1.0f, underscoreF32.value)
+        assertEquals("f32", underscoreF32.type.name.localName)
+
+        // These hex literals merely end in "f32" and must stay integer literals with their
+        // value, they are the regression guard for the suffix detection.
+        val hexF32Guard = initializerLiteralOf(fn, "hex_f32_guard")
+        assertEquals(0x1f32, hexF32Guard.value)
+        assertIs<IntegerType>(hexF32Guard.type)
+
+        val hexGuard = initializerLiteralOf(fn, "hex_guard")
+        assertEquals(0xf32, hexGuard.value)
+        assertIs<IntegerType>(hexGuard.type)
+
+        // 0xFF_f32 is a valid hex integer whose digits end in "f32" (the reference's own
+        // example of this shape is 0x01_f32 = 7986); it must stay an integer literal
+        val hexLooksLikeFloat = initializerLiteralOf(fn, "hex_looks_like_float")
+        assertEquals(0xFFf32, hexLooksLikeFloat.value)
+        assertIs<IntegerType>(hexLooksLikeFloat.type)
+
+        // The real-world shapes from the issue: an inline-suffix literal as a method receiver
+        val powReceiver = fn.variables["pow_receiver"]
+        assertNotNull(powReceiver)
+        val powCall = assertIs<MemberCall>(powReceiver.assignments.first().value)
+        val receiver = assertIs<Literal<*>>(assertIs<MemberAccess>(powCall.callee).base)
+        assertEquals(10.0f, receiver.value)
+        assertEquals("f32", receiver.type.name.localName)
+
+        // ... and as the repeated element of an array initializer
+        val repeated = fn.variables["repeated"]
+        assertNotNull(repeated)
+        val array = assertIs<ArrayConstruction>(repeated.assignments.first().value)
+        val repeatedLit =
+            assertIs<Literal<*>>(
+                (assertIs<InitializerList>(array.initializer)).initializers.first()
+            )
+        assertEquals(0.0f, repeatedLit.value)
+        assertEquals("f32", repeatedLit.type.name.localName)
+    }
+
+    @Test
+    fun testFloatLiteralWithUppercaseSuffix() {
+        val topLevel = Path.of("src", "test", "resources")
+        val tu =
+            analyzeAndGetFirstTU(listOf(topLevel.resolve("literals.rs").toFile()), topLevel, true) {
+                it.registerLanguage<RustLanguage>()
+            }
+        assertNotNull(tu)
+
+        val fn = tu.functions["float_literals_with_inline_suffix"]
+        assertNotNull(fn)
+
+        // rustc rejects uppercase float suffixes, but librustast still emits such tokens
+        // (as INT_NUMBER_L or FLOAT_NUMBER_L); neither may crash the parse.
+        val upperIntF32 = initializerLiteralOf(fn, "upper_int_f32")
+        assertEquals(10.0f, upperIntF32.value)
+        assertEquals("f32", upperIntF32.type.name.localName)
+
+        val upperF32 = initializerLiteralOf(fn, "upper_f32")
+        assertEquals(1.0f, upperF32.value)
+        assertEquals("f32", upperF32.type.name.localName)
+
+        // Regression pin for the plain FLOAT_NUMBER_L handling with a lowercase suffix
+        val lowerF32 = initializerLiteralOf(fn, "lower_f32")
+        assertEquals(2.5f, lowerF32.value)
+        assertEquals("f32", lowerF32.type.name.localName)
     }
 
     @Test

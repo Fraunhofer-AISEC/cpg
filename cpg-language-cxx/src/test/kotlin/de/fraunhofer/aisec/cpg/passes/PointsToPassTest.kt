@@ -36,6 +36,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.edges.flows.*
 import de.fraunhofer.aisec.cpg.graph.expressions.*
 import de.fraunhofer.aisec.cpg.helpers.toIdentitySet
+import de.fraunhofer.aisec.cpg.query.dataFlow
 import de.fraunhofer.aisec.cpg.test.analyze
 import de.fraunhofer.aisec.cpg.test.analyzeAndGetFirstTU
 import de.fraunhofer.aisec.cpg.test.assertInvokes
@@ -50,6 +51,39 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 
 class PointsToPassTest {
+    @Test
+    fun testSummaryAppliesThroughParametersOfAnInferredRecordType() {
+        val file = File("src/test/resources/pointsToPass/inferred_record.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                // Explicit, so the test does not depend on PointsToPass being a default pass
+                it.registerPass<PointsToPass>()
+                it.registerFunctionSummaries(
+                    File("src/test/resources/pointsToPass/inferred_record.yml")
+                )
+            }
+        assertNotNull(tu)
+
+        // read_into(&value, h) copies what h refers to into value (see inferred_record.yml). The
+        // record of Handle is only inferred, so h is treated like a parameter of an unknown type
+        // and reading value afterward reads the memory behind the caller's h.
+        val reader = tu.functions["reader"]
+        assertNotNull(reader)
+        val afterRead = reader.variables["afterRead"]?.initializer
+        assertNotNull(afterRead)
+        val reached = mutableSetOf<Node>()
+        val worklist = ArrayDeque(listOf<Node>(afterRead))
+        while (worklist.isNotEmpty()) {
+            val node = worklist.removeFirst()
+            if (reached.add(node)) worklist.addAll(node.prevDFG)
+        }
+        assertTrue(
+            reached.any { it is ParameterMemoryValue && it.name.parent?.toString() == "reader.h" },
+            "the memory behind reader's h does not reach value, only $reached",
+        )
+    }
+
     @Test
     fun testBasics() {
         val file = File("src/test/resources/pointsToPass/pointsto.cpp")
@@ -5465,5 +5499,74 @@ class PointsToPassTest {
         val wRead = tu.functions["declared"].calls["use"]?.arguments?.singleOrNull()
         assertNotNull(wRead)
         assertTrue(wRead.fullMemoryValues.none { it is UnknownMemoryValue })
+    }
+
+    @Test
+    fun testSelfAllocatedStructs() {
+        val file = File("src/test/resources/pointsToPass/selfallocated_structs.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+        assertNotNull(tu)
+
+        // functions
+        val makeBoxAFunc = tu.functions("make_box_a").single()
+        val readBoxAFunc = tu.functions("read_box_a").single()
+        val makeDataBFunc = tu.functions("make_data_b").single()
+        val readDataBFunc = tu.functions("read_data_b").single()
+        val fillBoxCFunc = tu.functions("fill_box_c").single()
+        val readBoxCFunc = tu.functions("read_box_c").single()
+
+        // sources
+        val makeBoxACall2 = makeBoxAFunc.calls[1]
+        val makeDataBCall = makeDataBFunc.calls.single()
+        val fillBoxCCall = fillBoxCFunc.calls.single()
+
+        // sinks
+        val readBoxAPointerDeref = readBoxAFunc.refs.single { it is PointerDereference }
+        val readDataBRef = readDataBFunc.refs.single()
+        val readBoxCPointerDeref = readBoxCFunc.refs.single { it is PointerDereference }
+
+        // Start by testing the functionSummaries
+
+        // functionSummary of make_box_a contains two return entries: the struct itself (depth 1)
+        // and, at depth 2, the malloc written to `b->data` before `return b`, recorded with the
+        // field name so the call site can re-resolve it.
+        val makeBoxAReturnEntry =
+            makeBoxAFunc.functionSummary.entries.single { it.key is Return }.value
+        assertLocalName(
+            "malloc",
+            makeBoxAReturnEntry.single { it.destValueDepth == 1 }.srcNode as? UnknownMemoryValue,
+        )
+        val makeBoxAFieldEntry = makeBoxAReturnEntry.single { it.destValueDepth == 2 }
+        assertEquals("data", makeBoxAFieldEntry.subAccessName)
+        assertLocalName("malloc", makeBoxAFieldEntry.srcNode as? UnknownMemoryValue)
+
+        // functionSummary of make_data_b contains one entry for UMV(malloc)
+        assertNotNull(
+            makeDataBFunc.functionSummary.entries.singleOrNull {
+                it.key is Return &&
+                    (it.value.single().srcNode as? UnknownMemoryValue)?.name?.localName == "malloc"
+            }
+        )
+        // functionSummary of fill_box_c contains one non-shortFS entry for UMV(malloc)
+        assertLocalName(
+            "malloc",
+            fillBoxCFunc.functionSummary.entries
+                .singleOrNull { it.key is Parameter }
+                ?.value
+                ?.singleOrNull { it.properties.none { it == true } }
+                ?.srcNode as? UnknownMemoryValue,
+        )
+
+        // Test flows from sources to sink
+        // A
+        assertTrue(dataFlow(makeBoxACall2, predicate = { it === readBoxAPointerDeref }).value)
+        // B
+        assertTrue(dataFlow(makeDataBCall, predicate = { it === readDataBRef }).value)
+        // C
+        assertTrue(dataFlow(fillBoxCCall, predicate = { it === readBoxCPointerDeref }).value)
     }
 }
