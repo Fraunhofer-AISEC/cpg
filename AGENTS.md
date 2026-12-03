@@ -19,6 +19,8 @@ Guidance for AI coding agents (Claude Code, Copilot, Cursor, Codex, Gemini CLI, 
 | `codyze-compliance` | Compliance checking and reporting |
 | `codyze-console` | Web UI (Ktor backend + Svelte 5 frontend) with AI agent chat |
 
+"Frontend" means two things here: a *language frontend* (`cpg-language-*`) translates source code into the CPG, while the *web frontend* is the Svelte app in `codyze-console`.
+
 ## Commands
 
 Prefer the narrowest task that verifies your change. Full builds are slow.
@@ -57,8 +59,38 @@ pnpm run build
 
 - Formatting is done by spotless with **ktfmt (kotlinlang style)**. Run `./gradlew spotlessApply` instead of hand-formatting.
 - Every source file needs the Apache 2.0 license header. `spotlessApply` adds it to new files.
-- Prefer Kotlin idioms over Java-style patterns. Write KDoc for public APIs.
-- Tests: JUnit 5 with `kotlin.test` assertions (not JUnit assertions directly).
+- Prefer Kotlin idioms over Java-style patterns.
+- Import types instead of writing fully qualified names in code (`PrintWriter`, not `java.io.PrintWriter`). Qualify a name only to resolve a clash, e.g. CPG's and sarif4k's `PhysicalLocation`.
+
+### Tests
+
+- JUnit 5 with `kotlin.test` assertions (not JUnit assertions directly).
+- Name test methods in camelCase with a `test` prefix, as most of the repository does: `fun testResolveMemberCall()`, not ``fun `resolves a member call`()``.
+- Use the helpers in `cpg-core` test fixtures (`cpg-core/src/testFixtures/.../test/TestUtils.kt`) before writing your own: `analyze(...)`, `analyzeAndGetFirstTU(...)`, `assertLocalName`, `assertFullName`, `assertRefersTo`, `assertInvokes`.
+- Assertions on the DFG, EOG or CDG belong in `cpg-core` tests, not in language frontend tests. Frontend tests check what the frontend produces.
+- To test non-public code, make it `internal` rather than `public`. `src/test` can see `internal` members, `src/integrationTest` cannot.
+
+### Comments and KDoc
+
+- Write KDoc for public APIs.
+- Describe what the code does and any non-obvious reason, in terms of the code itself. Leave out the history of the change, debugging stories and discussions ("previously…", "as discussed"); they belong in the commit message or PR description. Keep examples general, not copied from a chat or demo.
+- Only state a reason that you have checked, here and in commit messages and PR descriptions. A wrong "why" is worse than none.
+
+### Use the existing graph API
+
+Before writing traversal or helper code, look for an existing function; do not walk edges by hand. The most common ones (all in `cpg-core` / `cpg-analysis`):
+
+| Task | Use |
+|---|---|
+| Find nodes in an AST subtree | `n.calls`, `n.functions`, `n.refs`, `n.variables`, `n.literals`, … (`graph/Extensions.kt`), or `n.allChildren<T>()` |
+| Filter by name | `n.calls["foo"]`, `n.calls("foo")` |
+| Walk up the AST | `n.firstParentOrNull<Function>()` |
+| Follow data or execution flow | `followDFGEdgesUntilHit`, `followEOGEdgesUntilHit` and related functions |
+| Ask a flow question as a query | `dataFlow(...)`, `executionPath(...)` (`query/FlowQueries.kt`) |
+| Call graph | `Function.callees`, `TranslationResult.callersOf(function)` |
+| Visit every node | `SubgraphWalker` |
+
+See `docs/docs/GettingStarted/shortcuts.md`, `docs/docs/GettingStarted/graph-traversal/` and `docs/docs/GettingStarted/query.md` for the full API. The same applies outside the graph: check other modules for an existing helper before writing one (e.g. `codyze-core` already turns query results into SARIF).
 
 ### CPG node patterns (see `CONTRIBUTING.md` for details)
 
@@ -80,7 +112,7 @@ pnpm run build
   - Scope is optional and should be the short module name: drop the `cpg-` / `cpg-language-` prefix (`core`, `analysis`, `concepts`, `ai`, `go`, `python`, `cxx`, ...). Codyze modules keep their full name (`codyze-console`, `codyze-core`).
   - Examples: `feat(core): add UnknownMemoryValue`, `fix(go): resolve scopes via AST lookup`, `perf(codyze-console): virtualize node tables`.
   - Mark breaking changes with `!`, e.g. `refactor(core)!: remove fluent DSL`.
-- Keep PRs small and focused: one concern per PR. Split unrelated changes into separate PRs.
+- Keep PRs small and focused: one concern per PR. Split unrelated changes into separate PRs, including small fixes you notice along the way.
 - Include tests with changes whenever possible.
 - PRs that change the graph or analysis interfaces need a changelog section in the PR description (format in `CONTRIBUTING.md`).
 - Never commit stray local files (scratch tests, patches, archives, build outputs).
