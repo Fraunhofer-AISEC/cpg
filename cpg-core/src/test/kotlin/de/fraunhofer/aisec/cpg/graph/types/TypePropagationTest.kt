@@ -575,4 +575,24 @@ class TypePropagationTest {
             assertEquals(objectType("BaseClass").pointer(), b.type)
         }
     }
+
+    @Test
+    fun testAssignedTypesRejectTooDeepPointerChains() {
+        val frontend =
+            TestLanguageFrontend(
+                ctx = TranslationContext(TranslationConfiguration.builder().build())
+            )
+        with(frontend) {
+            val ref = newReference("p")
+            var deepest: Type = objectType("int")
+            repeat(MAX_POINTER_CHAIN_DEPTH) { deepest = deepest.pointer() }
+            val tooDeep = deepest.pointer()
+
+            ref.addAssignedTypes(setOf(deepest, tooDeep))
+            assertEquals(setOf(deepest), ref.assignedTypes)
+
+            ref.addAssignedType(tooDeep)
+            assertEquals(setOf(deepest), ref.assignedTypes)
+        }
+    }
 }
