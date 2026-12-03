@@ -234,6 +234,8 @@ data class QueryTreeNode(
 /** A compact, fixed-size overview of a [de.fraunhofer.aisec.cpg.TranslationResult]. */
 @Serializable
 data class CpgOverview(
+    /** The registered project name to pass as `projectName` to other tools, if known. */
+    val projectName: String? = null,
     val components: List<ComponentOverview>,
     /** Functions with a body, i.e., functions defined in the analyzed code. */
     val definedFunctions: Int,
