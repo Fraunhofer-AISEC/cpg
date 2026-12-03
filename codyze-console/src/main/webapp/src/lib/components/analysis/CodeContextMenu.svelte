@@ -82,31 +82,31 @@
   bind:this={menu}
   role="menu"
   tabindex="-1"
-  class="fixed z-50 w-72 rounded-md border border-gray-300 bg-white p-1 text-xs shadow-lg"
+  class="fixed z-50 w-72 rounded-md border border-line-strong bg-surface p-1 text-ui shadow-lg"
   style:left="{left}px"
   style:top="{top}px"
   oncontextmenu={(e) => e.preventDefault()}
 >
   {#if title}
-    <div class="truncate px-2.5 py-1 font-mono text-[10.5px] text-gray-400" {title}>{title}</div>
+    <div class="truncate px-2.5 py-1 font-mono text-label text-ink-muted" {title}>{title}</div>
   {/if}
   {#each items as item (item.label)}
     {#if item.separator}
-      <div class="mx-1.5 my-1 h-px bg-gray-100"></div>
+      <div class="mx-1.5 my-1 h-px bg-sunken"></div>
     {/if}
     <button
       type="button"
       role="menuitem"
       class="flex h-8 w-full items-center justify-between gap-2 rounded px-2.5 text-left {item.disabledReason
-        ? 'cursor-default text-gray-400'
-        : 'text-gray-800 hover:bg-blue-50 focus:bg-blue-50 focus:outline-none'}"
+        ? 'cursor-default text-ink-muted'
+        : 'text-ink hover:bg-brand-soft focus:bg-brand-soft focus:outline-none'}"
       disabled={!!item.disabledReason}
       title={item.disabledReason}
       onclick={() => use(item)}
     >
       <span class="truncate">{item.label}</span>
       {#if item.disabledReason || item.hint}
-        <span class="shrink-0 text-[11px] text-gray-400">{item.disabledReason ?? item.hint}</span>
+        <span class="shrink-0 text-label text-ink-muted">{item.disabledReason ?? item.hint}</span>
       {/if}
     </button>
   {/each}

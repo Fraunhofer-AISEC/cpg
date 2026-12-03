@@ -11,19 +11,19 @@
   // Status styling configuration
   const statusConfig = {
     FULFILLED: {
-      textColor: 'text-green-700',
+      textColor: 'text-ok',
       icon: '✓'
     },
     NOT_FULFILLED: {
-      textColor: 'text-red-700',
+      textColor: 'text-bad',
       icon: '✕'
     },
     REJECTED: {
-      textColor: 'text-orange-700',
+      textColor: 'text-ink-muted',
       icon: '⚠'
     },
     UNDECIDED: {
-      textColor: 'text-yellow-700',
+      textColor: 'text-warn',
       icon: '?'
     }
   };
@@ -33,12 +33,12 @@
   );
 </script>
 
-<div class="rounded-lg border border-gray-200 bg-white p-6">
-  <h3 class="mb-4 text-lg font-semibold text-gray-900">Evaluation Summary</h3>
+<div class="rounded-lg border border-line bg-surface p-6">
+  <h3 class="mb-4 text-lg font-semibold text-ink">Evaluation Summary</h3>
 
   <dl class="space-y-3">
     <div class="flex justify-between">
-      <dt class="text-sm font-medium text-gray-500">Status:</dt>
+      <dt class="text-sm font-medium text-ink-muted">Status:</dt>
       <dd class="text-sm {config.textColor} font-medium">
         {config.icon}
         {requirement.status}
@@ -47,17 +47,17 @@
 
     {#if requirement.queryTree}
       <div class="flex justify-between">
-        <dt class="text-sm font-medium text-gray-500">Evaluation Result:</dt>
+        <dt class="text-sm font-medium text-ink-muted">Evaluation Result:</dt>
         <dd class="font-mono text-sm">
           {#if requirement.queryTree.nodeValues}
-            <span class="font-semibold text-purple-600">
+            <span class="font-semibold text-concept">
               {requirement.queryTree.nodeValues.length} node(s)
             </span>
           {:else}
             <span
               class="{requirement.queryTree.value === 'true'
-                ? 'text-green-600'
-                : 'text-red-600'} font-semibold"
+                ? 'text-ok'
+                : 'text-bad'} font-semibold"
             >
               {requirement.queryTree.value}
             </span>
@@ -66,14 +66,14 @@
       </div>
 
       <div class="flex justify-between">
-        <dt class="text-sm font-medium text-gray-500">Confidence:</dt>
+        <dt class="text-sm font-medium text-ink-muted">Confidence:</dt>
         <dd class="text-sm">
           {requirement.queryTree.confidence}
         </dd>
       </div>
 
       <div class="flex justify-between">
-        <dt class="text-sm font-medium text-gray-500">Tree Depth:</dt>
+        <dt class="text-sm font-medium text-ink-muted">Tree Depth:</dt>
         <dd class="text-sm">
           {requirement.queryTree.childrenIds && requirement.queryTree.childrenIds.length > 0
             ? 'Has sub-evaluations'

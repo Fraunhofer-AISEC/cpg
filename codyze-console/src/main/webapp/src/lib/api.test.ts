@@ -1,24 +1,71 @@
-import { describe, expect, it } from 'vitest';
-import { endpoints } from './api';
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError, endpoints, getJson, getJsonOrNull, postJson } from './api';
 
 describe('endpoints', () => {
-  it('builds the paths of nodes', () => {
-    expect(endpoints.node('n1')).toBe('/api/nodes/n1');
-    expect(endpoints.nodesBatch).toBe('/api/nodes/batch');
-  });
-
-  it('builds slices and their counts below the node', () => {
-    expect(endpoints.slice('n1', 'pdg', { direction: 'forward', hops: 2 })).toBe(
-      '/api/nodes/n1/pdg?direction=forward&hops=2'
+  it('encodes the parameters of a path', () => {
+    expect(endpoints.component('my lib/core')).toBe('/api/components/my%20lib%2Fcore');
+    expect(endpoints.translationUnit('a#b', 'u?1')).toBe(
+      '/api/components/a%23b/translation-units/u%3F1'
     );
-    expect(endpoints.sliceCounts('n1', { hops: 1 })).toBe('/api/nodes/n1/slice-counts?hops=1');
   });
 
-  it('encodes the ID of the node', () => {
-    expect(endpoints.sliceCounts('a/b?c')).toBe('/api/nodes/a%2Fb%3Fc/slice-counts');
+  it('builds the parts of a translation unit below it', () => {
+    expect(endpoints.translationUnitPart('app', 'u1', 'ast-nodes')).toBe(
+      '/api/components/app/translation-units/u1/ast-nodes'
+    );
   });
 
   it('leaves out query parameters that are not given', () => {
-    expect(endpoints.slice('n1', 'pdg', { hops: 3 })).toBe('/api/nodes/n1/pdg?hops=3');
+    expect(endpoints.nodeAt('app', 'u1', { line: 3, column: 7 })).toBe(
+      '/api/components/app/translation-units/u1/node-at?line=3&column=7'
+    );
+    expect(endpoints.nodeAt('app', 'u1', { line: 3, column: 7, endLine: 4, endColumn: 2 })).toBe(
+      '/api/components/app/translation-units/u1/node-at?line=3&column=7&endLine=4&endColumn=2'
+    );
+  });
+
+  it('builds slices and their counts below the node', () => {
+    expect(endpoints.slice('n1', 'dfg', { direction: 'forward', hops: 2 })).toBe(
+      '/api/nodes/n1/dfg?direction=forward&hops=2'
+    );
+    expect(endpoints.sliceCounts('n1', { hops: 1, scope: 'intraprocedural' })).toBe(
+      '/api/nodes/n1/slice-counts?hops=1&scope=intraprocedural'
+    );
+  });
+});
+
+describe('requests', () => {
+  const respond = (status: number, body: unknown) =>
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    );
+
+  it('reads the JSON of a successful answer', async () => {
+    expect(await getJson('/api/result', respond(200, { ok: 1 }))).toEqual({ ok: 1 });
+  });
+
+  it('throws the error message of the backend with its status', async () => {
+    const request = getJson('/api/nodes/x', respond(404, { error: 'Node not found' }));
+    await expect(request).rejects.toEqual(new ApiError(404, 'Node not found'));
+    await expect(request).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('returns null instead of throwing for getJsonOrNull', async () => {
+    expect(await getJsonOrNull('/api/nodes/x', respond(500, {}))).toBeNull();
+    const unreachable = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await getJsonOrNull('/api/nodes/x', unreachable)).toBeNull();
+  });
+
+  it('sends the body of a POST as JSON', async () => {
+    const fetchFn = respond(200, []);
+    await postJson(endpoints.nodesBatch, ['a', 'b'], fetchFn);
+    expect(fetchFn).toHaveBeenCalledWith('/api/nodes/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '["a","b"]'
+    });
   });
 });

@@ -38,7 +38,10 @@
 
   // Initialize assumption groups from the map
   const totalChildrenCount = $derived(() => {
-    return Object.values(childrenWithAssumptionIds).reduce((sum, children) => sum + children.length, 0);
+    return Object.values(childrenWithAssumptionIds).reduce(
+      (sum, children) => sum + children.length,
+      0
+    );
   });
 
   // Load query tree data on mount
@@ -53,19 +56,21 @@
       globalError = null;
 
       // Initialize assumption groups with deduplication
-      assumptionGroups = Object.entries(childrenWithAssumptionIds).map(([assumptionId, childrenIds]) => ({
-        assumptionId,
-        assumption: undefined, // Will be populated when we load the first child
-        childrenIds: [...new Set(childrenIds)], // Deduplicate children IDs
-        loadedChildren: [],
-        loadedCount: 0,
-        loading: false,
-        loadingMore: false,
-        error: null
-      }));
+      assumptionGroups = Object.entries(childrenWithAssumptionIds).map(
+        ([assumptionId, childrenIds]) => ({
+          assumptionId,
+          assumption: undefined, // Will be populated when we load the first child
+          childrenIds: [...new Set(childrenIds)], // Deduplicate children IDs
+          loadedChildren: [],
+          loadedCount: 0,
+          loading: false,
+          loadingMore: false,
+          error: null
+        })
+      );
 
       // Load the first batch for each assumption group
-      await Promise.all(assumptionGroups.map(group => loadMoreForGroup(group)));
+      await Promise.all(assumptionGroups.map((group) => loadMoreForGroup(group)));
     } catch (err) {
       console.error('Failed to initialize children with assumptions:', err);
       globalError = 'Failed to load child evaluation details';
@@ -84,14 +89,14 @@
 
       const nextBatch = group.childrenIds.slice(group.loadedCount, group.loadedCount + BATCH_SIZE);
       const newQueryTrees = await loadQueryTrees(nextBatch);
-      
+
       group.loadedChildren = [...group.loadedChildren, ...newQueryTrees];
       group.loadedCount += nextBatch.length;
 
       // If we don't have the assumption details yet, get it from the first loaded child
       if (!group.assumption && newQueryTrees.length > 0) {
         const firstChild = newQueryTrees[0];
-        group.assumption = firstChild.assumptions.find(a => a.id === group.assumptionId);
+        group.assumption = firstChild.assumptions.find((a) => a.id === group.assumptionId);
       }
     } catch (err) {
       console.error(`Failed to load more children for assumption ${group.assumptionId}:`, err);
@@ -145,12 +150,12 @@
   function getAssumptionStatusColor(status: string): string {
     switch (status) {
       case 'Accepted':
-        return 'bg-green-50 border-green-200';
+        return 'bg-ok-soft border-ok-line';
       case 'Rejected':
-        return 'bg-red-50 border-red-200';
+        return 'bg-bad-soft border-bad-line';
       case 'Undecided':
       default:
-        return 'bg-yellow-50 border-yellow-200';
+        return 'bg-warn-soft border-warn-line';
     }
   }
 
@@ -158,12 +163,12 @@
   function getAssumptionStatusBadgeColor(status: string): string {
     switch (status) {
       case 'Accepted':
-        return 'bg-green-100 text-green-800';
+        return 'bg-ok-soft text-ok';
       case 'Rejected':
-        return 'bg-red-100 text-red-800';
+        return 'bg-bad-soft text-bad-strong';
       case 'Undecided':
       default:
-        return 'bg-yellow-100 text-yellow-800';
+        return 'bg-warn-soft text-warn';
     }
   }
 
@@ -175,24 +180,24 @@
 
 {#if totalChildrenCount() > 0}
   <div class="mt-4 border-t pt-4">
-    <h4 class="mb-3 text-sm font-semibold text-gray-900">🔗 Propagated from Children</h4>
-    <div class="mb-3 text-xs text-gray-600">
+    <h4 class="mb-3 text-sm font-semibold text-ink">🔗 Propagated from Children</h4>
+    <div class="mb-3 text-xs text-ink-soft">
       <p>This result is influenced by assumptions made in the following child evaluations:</p>
     </div>
 
     {#if loading}
       <div class="flex items-center justify-center py-4">
-        <div class="h-5 w-5 animate-spin rounded-full border-b-2 border-blue-600"></div>
-        <span class="ml-2 text-sm text-gray-600">Loading child evaluations...</span>
+        <div class="h-5 w-5 animate-spin rounded-full border-b-2 border-brand"></div>
+        <span class="ml-2 text-sm text-ink-soft">Loading child evaluations...</span>
       </div>
     {:else if globalError}
-      <div class="py-4 text-center text-sm text-red-600">
+      <div class="py-4 text-center text-sm text-bad">
         <p>⚠️ {globalError}</p>
-        <p class="mt-2 text-gray-600">Showing grouped children IDs only:</p>
+        <p class="mt-2 text-ink-soft">Showing grouped children IDs only:</p>
         <div class="mt-2 space-y-3">
           {#each Object.entries(childrenWithAssumptionIds) as [assumptionId, childrenIds]}
-            <div class="rounded border border-gray-200 bg-gray-50 p-3">
-              <div class="mb-2 text-xs font-medium text-gray-700">
+            <div class="rounded border border-line bg-canvas p-3">
+              <div class="mb-2 text-xs font-medium text-ink-soft">
                 Assumption: {getShortId(assumptionId)}...
               </div>
               <div class="space-y-1">
@@ -200,10 +205,10 @@
                   <a
                     href={getChildLink(childId)}
                     onclick={(e) => handleFallbackNavigation(e, childId)}
-                    class="block flex w-full items-center space-x-2 rounded border border-gray-200 bg-white px-2 py-1 text-left text-xs transition-colors hover:border-gray-300 hover:bg-gray-100"
+                    class="block flex w-full items-center space-x-2 rounded border border-line bg-surface px-2 py-1 text-left text-xs transition-colors hover:border-line-strong hover:bg-sunken"
                   >
-                    <span class="font-mono text-gray-800">{getShortId(childId)}...</span>
-                    <span class="text-gray-600">View evaluation</span>
+                    <span class="font-mono text-ink">{getShortId(childId)}...</span>
+                    <span class="text-ink-soft">View evaluation</span>
                   </a>
                 {/each}
               </div>
@@ -214,31 +219,31 @@
     {:else}
       <div class="space-y-4">
         {#each assumptionGroups as group (group.assumptionId)}
-          <div class="rounded-lg border p-4 {group.assumption ? getAssumptionStatusColor(group.assumption.status) : 'border-gray-200 bg-gray-50'}">
+          <div
+            class="rounded-lg border p-4 {group.assumption
+              ? getAssumptionStatusColor(group.assumption.status)
+              : 'border-line bg-canvas'}"
+          >
             <!-- Assumption Header -->
-            <div class="mb-3 border-b border-gray-200 pb-2">
+            <div class="mb-3 border-b border-line pb-2">
               <div class="flex items-center justify-between">
                 <div class="flex items-center space-x-2">
                   {#if group.assumption}
                     <div class="flex-1">
                       <div class="flex items-center space-x-2">
-                        <div class="text-sm font-medium text-gray-900">
-                          Assumption
-                        </div>
-                        <span class="text-xs text-gray-600">
+                        <div class="text-sm font-medium text-ink">Assumption</div>
+                        <span class="text-xs text-ink-soft">
                           {getAssumptionTypeDisplay(group.assumption.assumptionType)}
                         </span>
                       </div>
-                      <div class="text-xs text-gray-600">
+                      <div class="text-xs text-ink-soft">
                         {group.assumption.message}
                       </div>
                     </div>
                   {:else}
                     <div class="flex-1">
-                      <div class="text-sm font-medium text-gray-900">
-                        Assumption
-                      </div>
-                      <div class="text-xs text-gray-600 font-mono">
+                      <div class="text-sm font-medium text-ink">Assumption</div>
+                      <div class="font-mono text-xs text-ink-soft">
                         ID: {getShortId(group.assumptionId)}...
                       </div>
                     </div>
@@ -246,11 +251,15 @@
                 </div>
                 <div class="flex items-center space-x-2">
                   {#if group.assumption}
-                    <span class="rounded-full px-2 py-1 text-xs font-medium {getAssumptionStatusBadgeColor(group.assumption.status)}">
+                    <span
+                      class="rounded-full px-2 py-1 text-xs font-medium {getAssumptionStatusBadgeColor(
+                        group.assumption.status
+                      )}"
+                    >
                       {group.assumption.status}
                     </span>
                   {/if}
-                  <div class="text-xs text-gray-500">
+                  <div class="text-xs text-ink-muted">
                     {group.childrenIds.length} child{group.childrenIds.length !== 1 ? 'ren' : ''}
                   </div>
                 </div>
@@ -259,18 +268,18 @@
 
             <!-- Children List -->
             {#if group.error && group.loadedChildren.length === 0}
-              <div class="py-2 text-center text-sm text-red-600">
+              <div class="py-2 text-center text-sm text-bad">
                 <p>⚠️ {group.error}</p>
-                <p class="mt-2 text-gray-600">Showing child IDs only:</p>
+                <p class="mt-2 text-ink-soft">Showing child IDs only:</p>
                 <div class="mt-2 space-y-1">
                   {#each group.childrenIds as childId}
                     <a
                       href={getChildLink(childId)}
                       onclick={(e) => handleFallbackNavigation(e, childId)}
-                      class="block flex w-full items-center space-x-2 rounded border border-gray-200 bg-white px-2 py-1 text-left text-xs transition-colors hover:border-gray-300 hover:bg-gray-100"
+                      class="block flex w-full items-center space-x-2 rounded border border-line bg-surface px-2 py-1 text-left text-xs transition-colors hover:border-line-strong hover:bg-sunken"
                     >
-                      <span class="font-mono text-gray-800">{getShortId(childId)}...</span>
-                      <span class="text-gray-600">View evaluation</span>
+                      <span class="font-mono text-ink">{getShortId(childId)}...</span>
+                      <span class="text-ink-soft">View evaluation</span>
                     </a>
                   {/each}
                 </div>
@@ -299,13 +308,13 @@
                   />
                 </div>
               {:else if group.childrenIds.length > BATCH_SIZE}
-                <div class="mt-3 text-center text-xs text-gray-600">
+                <div class="mt-3 text-center text-xs text-ink-soft">
                   All {group.childrenIds.length} children loaded
                 </div>
               {/if}
 
               {#if group.error && group.loadedChildren.length > 0}
-                <div class="mt-3 text-center text-xs text-red-600">
+                <div class="mt-3 text-center text-xs text-bad">
                   ⚠️ {group.error}
                 </div>
               {/if}
@@ -315,7 +324,7 @@
       </div>
     {/if}
 
-    <div class="mt-3 text-xs text-gray-500">
+    <div class="mt-3 text-xs text-ink-muted">
       <p>
         💡 <strong>Tip:</strong> Click on any child evaluation above to navigate to it and see its details.
       </p>

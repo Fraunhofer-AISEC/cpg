@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ApiError, endpoints } from '$lib/api';
   import { invalidate } from '$app/navigation';
   import type { ConceptGroup } from '$lib/concepts';
   import type { FlattenedNode } from '$lib/flatten';
@@ -35,7 +36,7 @@
     }
 
     try {
-      const response = await fetch('/api/concepts', {
+      const response = await fetch(endpoints.concepts, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -54,14 +55,12 @@
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Server returned ${response.status}: ${errorText}`);
+        const body = await response.json().catch(() => null);
+        throw new ApiError(response.status, body?.error ?? response.statusText);
       }
 
       showDialog = false;
-      invalidate(
-        `/api/component/${node.componentName}/translation-unit/${node.unitId}/overlay-nodes`
-      );
+      invalidate(endpoints.translationUnitPart(node.componentName, node.unitId, 'overlay-nodes'));
     } catch (error) {
       console.error('Error adding concept:', error);
       alert('Failed to add concept: ' + (error instanceof Error ? error.message : 'Unknown error'));
@@ -78,24 +77,24 @@
 >
   <div
     role="presentation"
-    class="z-60 max-h-[80vh] overflow-auto rounded bg-white p-4 shadow-lg"
+    class="z-60 max-h-[80vh] overflow-auto rounded bg-surface p-4 shadow-lg"
     onclick={(e) => e.stopPropagation()}
   >
     <div class="mb-4">
       <h3 class="text-lg font-bold">Add Concept</h3>
-      <div class="text-sm text-gray-500">
+      <div class="text-sm text-ink-muted">
         Concept will be added to node: {node.name}
       </div>
     </div>
     <div class="mb-4 rounded border p-2">
       {#each conceptGroups as { path, concepts } (path)}
-        <div class="my-1 border-l-2 border-gray-200 pl-4">
+        <div class="my-1 border-l-2 border-line pl-4">
           {#if path}
-            <div class="text-sm font-medium text-gray-600">{path}</div>
+            <div class="text-sm font-medium text-ink-soft">{path}</div>
           {/if}
           {#each concepts as concept (concept.name)}
-            <label class="flex cursor-pointer items-center py-1 hover:bg-gray-50">
-              <span class="mr-2 text-gray-400">└─</span>
+            <label class="flex cursor-pointer items-center py-1 hover:bg-canvas">
+              <span class="mr-2 text-ink-muted">└─</span>
               <input
                 type="radio"
                 name="concept"
@@ -127,9 +126,9 @@
             class="
             {idx == 0 ? 'rounded-t-md' : ''}
             {idx == (selectedConcept?.constructorInfo?.length ?? 0) - 2 ? 'rounded-b-md' : ''} 
-              bg-white px-3 pt-2.5 pb-1.5 outline outline-1 -outline-offset-1 outline-gray-300 focus-within:relative focus-within:outline focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-indigo-600"
+              bg-surface px-3 pt-2.5 pb-1.5 outline outline-1 -outline-offset-1 outline-line-strong focus-within:relative focus-within:outline focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-brand"
           >
-            <label for="arg{idx}" class="block text-xs font-medium text-gray-900"
+            <label for="arg{idx}" class="block text-xs font-medium text-ink"
               >{arg.argumentName}</label
             >
             <input
@@ -137,7 +136,7 @@
               name="arg{idx}"
               id="arg{idx}"
               bind:value={constructorValues[idx]}
-              class="block w-full text-gray-900 placeholder:text-gray-400 focus:outline focus:outline-0 sm:text-sm/6"
+              class="block w-full text-ink placeholder:text-ink-muted focus:outline focus:outline-0 sm:text-sm/6"
               placeholder="Enter value for {arg.argumentName}"
               required
             />
@@ -147,12 +146,12 @@
     {/if}
     <div class="mt-4 flex justify-end space-x-2">
       <button
-        class="rounded bg-gray-300 px-4 py-2 hover:bg-gray-400"
+        class="rounded bg-line-strong px-4 py-2 hover:bg-ink-faint"
         onclick={() => (showDialog = false)}
       >
         Cancel
       </button>
-      <button class="rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700" type="submit">
+      <button class="rounded bg-brand px-4 py-2 text-white hover:bg-brand-strong" type="submit">
         Add
       </button>
     </div>

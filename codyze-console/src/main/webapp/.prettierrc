@@ -5,6 +5,7 @@
   "printWidth": 100,
   "tabWidth": 2,
   "plugins": ["prettier-plugin-svelte", "prettier-plugin-tailwindcss"],
+  "tailwindStylesheet": "./src/app.css",
   "overrides": [
     {
       "files": "*.svelte",

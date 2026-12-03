@@ -27,14 +27,14 @@
   function getStatusColor(status: string): string {
     switch (status.toUpperCase()) {
       case 'FULFILLED':
-        return 'bg-green-100 text-green-800';
+        return 'bg-ok-soft text-ok';
       case 'NOT_FULFILLED':
-        return 'bg-red-100 text-red-800';
+        return 'bg-bad-soft text-bad-strong';
       case 'REJECTED':
-        return 'bg-orange-100 text-orange-800';
+        return 'bg-sunken text-ink-muted';
       case 'UNDECIDED':
       default:
-        return 'bg-yellow-100 text-yellow-800';
+        return 'bg-warn-soft text-warn';
     }
   }
 </script>
@@ -45,20 +45,20 @@
   {#if requirementCategories && requirementCategories.length > 0}
     <div class="space-y-4">
       {#each requirementCategories as category (category.id)}
-        <div class="rounded-lg border border-gray-200 bg-white shadow-sm">
+        <div class="rounded-lg border border-line bg-surface shadow-sm">
           <!-- Category header -->
           <button
             type="button"
-            class="flex w-full cursor-pointer items-center justify-between rounded-t-lg bg-gray-50 px-4 py-3 hover:bg-gray-100"
+            class="flex w-full cursor-pointer items-center justify-between rounded-t-lg bg-canvas px-4 py-3 hover:bg-sunken"
             onclick={() => toggleCategory(category.id)}
           >
             <div>
               <h4 class="font-medium">{category.name}</h4>
-              <p class="text-sm text-gray-600">{category.description}</p>
+              <p class="text-sm text-ink-soft">{category.description}</p>
             </div>
-            <div class="ml-3 text-gray-500">
+            <div class="ml-3 text-ink-muted">
               <span
-                class="inline-flex items-center rounded bg-blue-100 px-2 py-1 text-xs font-medium text-blue-800"
+                class="inline-flex items-center rounded bg-brand-soft px-2 py-1 text-xs font-medium text-brand-strong"
               >
                 {category.requirements.length} requirements
               </span>
@@ -70,7 +70,7 @@
 
           <!-- Requirements list (expandable) -->
           {#if expandedCategories.has(category.id)}
-            <div class="divide-y divide-gray-200 px-4 py-3">
+            <div class="divide-y divide-line px-4 py-3">
               {#each category.requirements as requirement (requirement.id)}
                 <div class="py-3">
                   <div class="flex items-center justify-between">
@@ -81,7 +81,7 @@
                       {requirement.status}
                     </span>
                   </div>
-                  <p class="mt-1 text-sm text-gray-600">{requirement.description}</p>
+                  <p class="mt-1 text-sm text-ink-soft">{requirement.description}</p>
                 </div>
               {/each}
             </div>
@@ -90,6 +90,6 @@
       {/each}
     </div>
   {:else}
-    <p class="text-gray-500">No requirements defined for this project.</p>
+    <p class="text-ink-muted">No requirements defined for this project.</p>
   {/if}
 </div>

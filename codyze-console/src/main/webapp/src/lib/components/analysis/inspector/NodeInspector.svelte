@@ -101,45 +101,45 @@
 </script>
 
 {#if loading && !details}
-  <p class="p-4 text-center text-xs text-gray-400">Loading node…</p>
+  <p class="p-4 text-center text-ui text-ink-muted">Loading node…</p>
 {:else if error}
-  <p class="p-4 text-center text-xs text-red-600">{error}</p>
+  <p class="p-4 text-center text-ui text-bad">{error}</p>
 {:else if !details}
-  <div class="p-6 text-center text-xs text-gray-500">
-    <p class="font-medium text-gray-700">No node selected</p>
+  <div class="p-6 text-center text-ui text-ink-muted">
+    <p class="font-medium text-ink-soft">No node selected</p>
     <p class="mt-1">Click anywhere in the code to inspect the node at that position.</p>
   </div>
 {:else}
-  <div class="space-y-3 p-3 text-xs" class:opacity-60={loading}>
+  <div class="space-y-3 p-3 text-ui" class:opacity-60={loading}>
     <!-- Header -->
     <div>
       <div class="flex items-center gap-1.5">
         <span
-          class="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-gray-700"
-          >{details.node.type}</span
+          class="rounded bg-sunken px-1.5 py-0.5 font-mono text-label font-semibold text-ink-soft"
+          >{details.node.overlayKind ?? details.node.type}</span
         >
-        <span class="truncate text-sm font-semibold text-gray-900">{details.node.name || '—'}</span>
+        <span class="truncate text-sm font-semibold text-ink">{details.node.name || '—'}</span>
       </div>
-      <p class="mt-1 truncate font-mono text-[11px] text-gray-500" title={details.node.code}>
+      <p class="mt-1 truncate font-mono text-label text-ink-muted" title={details.node.code}>
         {details.node.code}
       </p>
-      <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px]">
-        <dt class="text-gray-400">Location</dt>
-        <dd class="truncate font-mono text-gray-700">
+      <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-label">
+        <dt class="text-ink-muted">Location</dt>
+        <dd class="truncate font-mono text-ink-soft">
           {details.node.fileName}:{details.node.startLine}
         </dd>
         {#if details.node.typeName}
-          <dt class="text-gray-400">Type</dt>
-          <dd class="truncate font-mono text-gray-700">{details.node.typeName}</dd>
+          <dt class="text-ink-muted">Type</dt>
+          <dd class="truncate font-mono text-ink-soft">{details.node.typeName}</dd>
         {/if}
         {#if details.node.isImplicit}
-          <dt class="text-gray-400">Implicit</dt>
-          <dd class="text-gray-700">yes (not written in the code)</dd>
+          <dt class="text-ink-muted">Implicit</dt>
+          <dd class="text-ink-soft">yes (not written in the code)</dd>
         {/if}
       </dl>
       {#if details.enclosingFunction && details.enclosingFunction.id !== details.node.id}
         <div class="mt-2">
-          <p class="mb-0.5 text-[10px] font-semibold tracking-wide text-gray-400 uppercase">
+          <p class="mb-0.5 text-label font-semibold tracking-wider text-ink-muted uppercase">
             In function
           </p>
           <NodeRefItem ref={details.enclosingFunction} {onSelect} />
@@ -152,11 +152,9 @@
 
     <!-- Analysis status -->
     {#if details.warnings.length > 0}
-      <div class="rounded-md border border-amber-200 bg-amber-50 p-2">
-        <p class="mb-1 text-[10px] font-semibold tracking-wide text-amber-800 uppercase">
-          Analysis is uncertain here
-        </p>
-        <ul class="list-disc space-y-0.5 pl-4 text-[11px] text-amber-900">
+      <div class="border-l-2 border-warn py-0.5 pl-2">
+        <p class="mb-1 text-label font-semibold tracking-wider text-warn uppercase">Note</p>
+        <ul class="list-disc space-y-0.5 pl-4 text-label text-ink-soft">
           {#each details.warnings as warning (warning)}
             <li>{warning}</li>
           {/each}
@@ -168,7 +166,7 @@
     {#if details.overlays.length > 0}
       <details open>
         <summary
-          class="cursor-pointer text-[10px] font-semibold tracking-wide text-gray-500 uppercase"
+          class="cursor-pointer text-label font-semibold tracking-wider text-ink-muted uppercase"
         >
           Concepts & operations ({details.overlays.length})
         </summary>
@@ -184,7 +182,7 @@
     {#each calls as group (group.id)}
       <details open bind:this={sectionElements[group.id]}>
         <summary
-          class="cursor-pointer text-[10px] font-semibold tracking-wide text-gray-500 uppercase"
+          class="cursor-pointer text-label font-semibold tracking-wider text-ink-muted uppercase"
           title={group.hint}
         >
           {group.title} ({count(group.refs.length, group.total)})
@@ -192,7 +190,7 @@
         {#if group.id === 'callees' && filtered}
           <button
             type="button"
-            class="mt-0.5 text-[11px] text-gray-500 underline hover:text-gray-800"
+            class="mt-0.5 text-label text-ink-muted underline hover:text-ink"
             onclick={() => onClearCallFilter?.()}
           >
             Show all {details.callees.length} calls
@@ -209,7 +207,7 @@
     <!-- Dataflow -->
     <details open>
       <summary
-        class="cursor-pointer text-[10px] font-semibold tracking-wide text-gray-500 uppercase"
+        class="cursor-pointer text-label font-semibold tracking-wider text-ink-muted uppercase"
         title="Direct dataflow predecessors; expand to follow them further back"
       >
         Where does the value come from? ({count(
@@ -231,7 +229,7 @@
     </details>
     <details open>
       <summary
-        class="cursor-pointer text-[10px] font-semibold tracking-wide text-gray-500 uppercase"
+        class="cursor-pointer text-label font-semibold tracking-wider text-ink-muted uppercase"
         title="Direct dataflow successors; expand to follow them further"
       >
         Where does the value go? ({count(details.dataflowTo.length, details.dataflowToCount)})

@@ -87,15 +87,15 @@
     aria-labelledby="assumptions-modal-title"
     tabindex="-1"
   >
-    <div class="max-h-[80vh] w-full max-w-2xl overflow-hidden rounded-lg bg-white shadow-xl">
+    <div class="max-h-[80vh] w-full max-w-2xl overflow-hidden rounded-lg bg-surface shadow-xl">
       <!-- Modal Header -->
-      <div class="flex items-center justify-between border-b bg-gray-50 p-4">
-        <h2 id="assumptions-modal-title" class="text-lg font-semibold text-gray-900">
+      <div class="flex items-center justify-between border-b bg-canvas p-4">
+        <h2 id="assumptions-modal-title" class="text-lg font-semibold text-ink">
           Query Tree Assumptions
         </h2>
         <button
           onclick={onClose}
-          class="rounded-full p-1 text-gray-400 transition-colors hover:bg-gray-200 hover:text-gray-600"
+          class="rounded-full p-1 text-ink-muted transition-colors hover:bg-muted hover:text-ink-soft"
           aria-label="Close modal"
         >
           <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -112,14 +112,14 @@
       <!-- Modal Content -->
       <div class="max-h-[60vh] overflow-y-auto p-4">
         {#if uniqueAssumptions().length === 0 && !shouldShowChildrenWithAssumptions()}
-          <div class="py-8 text-center text-gray-500">
+          <div class="py-8 text-center text-ink-muted">
             <div class="mb-2 text-4xl">✅</div>
             <p class="text-lg font-medium">No Assumptions</p>
             <p class="mt-1 text-sm">This query tree evaluation was made without any assumptions.</p>
           </div>
         {:else if shouldShowChildrenWithAssumptions()}
           <div class="py-2 text-center">
-            <p class="mb-4 text-xs text-gray-600">
+            <p class="mb-4 text-xs text-ink-soft">
               This evaluation has no direct assumptions, the overall confidence is
               <ConfidencePill confidence={queryTree?.confidence || 'UndecidedResult'} size="sm" />
               due to assumptions made in child evaluations.
@@ -133,14 +133,14 @@
           />
         {:else}
           <div class="space-y-4">
-            <div class="mb-4 text-sm text-gray-600">
+            <div class="mb-4 text-sm text-ink-soft">
               <p>
                 This query tree has <strong>{uniqueAssumptions().length}</strong>
                 assumption{uniqueAssumptions().length !== 1 ? 's' : ''}
                 that were made during evaluation. These assumptions affect the confidence of the results.
               </p>
               {#if assumptions.length > uniqueAssumptions().length}
-                <p class="mt-2 text-xs text-orange-600">
+                <p class="mt-2 text-xs text-ink-muted">
                   Note: {assumptions.length - uniqueAssumptions().length} duplicate assumption{assumptions.length -
                     uniqueAssumptions().length !==
                   1
@@ -160,11 +160,11 @@
       </div>
 
       <!-- Modal Footer -->
-      <div class="border-t bg-gray-50 p-4">
+      <div class="border-t bg-canvas p-4">
         <div class="flex justify-end space-x-2">
           <button
             onclick={onClose}
-            class="rounded-md bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-200"
+            class="rounded-md bg-sunken px-4 py-2 text-sm font-medium text-ink-soft transition-colors hover:bg-muted"
           >
             Close
           </button>

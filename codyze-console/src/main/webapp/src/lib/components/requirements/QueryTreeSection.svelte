@@ -72,7 +72,7 @@
 
 {#if queryTree}
   <DashboardSection title="Query Tree Analysis">
-    <div class="mb-4 text-sm text-gray-600">
+    <div class="mb-4 text-sm text-ink-soft">
       <p>
         This tree shows how the requirement was evaluated, including all logical operations and
         their results.
@@ -104,7 +104,7 @@
   </DashboardSection>
 {:else}
   <DashboardSection title="Query Tree Analysis">
-    <div class="py-8 text-center text-gray-500">
+    <div class="py-8 text-center text-ink-muted">
       <p class="text-lg font-medium">No Query Tree Available</p>
       <p class="mt-1 text-sm">
         This requirement has not been evaluated yet or the evaluation data is not available.

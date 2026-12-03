@@ -15,7 +15,7 @@
 
 <div class="flex items-center justify-center py-12">
   <div
-    class="{sizeClasses[size]} animate-spin rounded-full border-2 border-gray-300 border-t-blue-600"
+    class="{sizeClasses[size]} animate-spin rounded-full border-2 border-line-strong border-t-brand"
   ></div>
-  <p class="ml-2 text-gray-700">{message}</p>
+  <p class="ml-2 text-ink-soft">{message}</p>
 </div>

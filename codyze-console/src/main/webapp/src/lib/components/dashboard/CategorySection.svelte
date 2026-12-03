@@ -41,38 +41,38 @@
   );
 </script>
 
-<div id="category-{category.id}" class="overflow-hidden rounded-lg border border-gray-200 bg-white">
+<div id="category-{category.id}" class="overflow-hidden rounded-lg border border-line bg-surface">
   <!-- Category Header -->
   <button
     type="button"
-    class="flex w-full items-center justify-between p-6 text-left transition-colors hover:bg-gray-50"
+    class="flex w-full items-center justify-between p-6 text-left transition-colors hover:bg-canvas"
     onclick={() => (isExpanded = !isExpanded)}
   >
     <div class="flex-1">
       <div class="flex items-center gap-3">
-        <h3 class="text-lg font-semibold text-gray-900">{category.name}</h3>
+        <h3 class="text-lg font-semibold text-ink">{category.name}</h3>
         <span
-          class="inline-flex items-center rounded-full bg-blue-100 px-2 py-1 text-xs font-medium text-blue-800"
+          class="inline-flex items-center rounded-full bg-brand-soft px-2 py-1 text-xs font-medium text-brand-strong"
         >
           {category.requirements.length} requirements
         </span>
       </div>
-      <p class="mt-1 text-sm text-gray-600">{category.description}</p>
+      <p class="mt-1 text-sm text-ink-soft">{category.description}</p>
 
       <!-- Quick stats -->
       <div class="mt-3 flex gap-4 text-xs">
-        <span class="text-green-600">✓ {stats.fulfilled} fulfilled</span>
-        <span class="text-red-600">✕ {stats.notFulfilled} not fulfilled</span>
-        <span class="text-orange-600">⚠ {stats.rejected} rejected</span>
-        <span class="text-yellow-600">? {stats.undecided} undecided</span>
-        <span class="text-blue-600">⏳ {stats.notYetEvaluated} not yet evaluated</span>
-        <span class="font-medium text-gray-700">({fulfillmentRate}% complete)</span>
+        <span class="text-ok">✓ {stats.fulfilled} fulfilled</span>
+        <span class="text-bad">✕ {stats.notFulfilled} not fulfilled</span>
+        <span class="text-ink-muted">⚠ {stats.rejected} rejected</span>
+        <span class="text-warn">? {stats.undecided} undecided</span>
+        <span class="text-brand">⏳ {stats.notYetEvaluated} not yet evaluated</span>
+        <span class="font-medium text-ink-soft">({fulfillmentRate}% complete)</span>
       </div>
     </div>
 
     <div class="ml-4 flex items-center">
       <svg
-        class="h-5 w-5 text-gray-400 transition-transform duration-200 {isExpanded
+        class="h-5 w-5 text-ink-muted transition-transform duration-200 {isExpanded
           ? 'rotate-180'
           : ''}"
         fill="none"
@@ -86,7 +86,7 @@
 
   <!-- Requirements List -->
   {#if isExpanded}
-    <div class="border-t border-gray-200 bg-gray-50 p-6">
+    <div class="border-t border-line bg-canvas p-6">
       <div class="space-y-3">
         {#each category.requirements as requirement (requirement.id)}
           <RequirementCard {requirement} />

@@ -45,12 +45,11 @@ is passed in at runtime.
 - `Ctrl/Cmd+P` opens a file by name, `Ctrl/Cmd+Shift+P` shows all commands.
 
 **Code, layers and the code lens above `app_main`**
-- The layers *Concepts*, *External*, *Uncertain* show the results of the analysis in the code and in
-  the ruler. In the gutter, ◆ marks concepts and operations (hover for which): `key = get_key(&cfg)` has
+- The layers *Concepts* and *External* show the results of the analysis in the code. In the gutter, ◆ marks concepts and operations (hover for which): `key = get_key(&cfg)` has
   the secret and getting it, the call of `encrypt` the encryption, the function `encrypt` in
   `crypto.c` the cipher. `get_key`, `send`, `cfg.on_connect`, ... are external.
-- The code lens above a function (`calls 11 · 2 external`) lists only the external or unresolved
-  calls in the inspector when clicked.
+- The code lens above a function (`calls 11 · 2 external`) lists only the external calls in the
+  inspector when clicked.
 - Hover over a name for the hover card, click it for the inspector.
 
 **Outline and breadcrumb**

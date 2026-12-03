@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { token } from '$lib/theme/tokens';
   import {
     Background,
     Controls,
@@ -9,7 +10,6 @@
     type Node
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import { SvelteSet } from 'svelte/reactivity';
   import { MAX_HOPS, type GraphEdge, type GraphNode, type GraphSlice } from '$lib/graph';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import {
@@ -27,7 +27,8 @@
   /**
    * The graph of a slice: a card for each statement and an edge for each dependence, laid out in
    * layers by ELK and shown with Svelte Flow. The selected statement and its edges are emphasized,
-   * the others step back.
+   * the others step back. If the inspected node is a part of the selected statement, e.g. an
+   * argument of a call, only its own edges are emphasized.
    */
   interface Props {
     panel: GraphPanel;
@@ -47,13 +48,13 @@
   let layout = $state.raw<{ slice: GraphSlice; laid: SliceLayout } | null>(null);
 
   $effect(() => {
-    const slice = panel.slice;
+    const slice = panel.shown;
     if (!slice) {
       layout = null;
       return;
     }
     layoutSlice(slice).then((laid) => {
-      if (panel.slice === slice) layout = { slice, laid };
+      if (panel.shown === slice) layout = { slice, laid };
     });
   });
 
@@ -62,30 +63,41 @@
 
   // Zoomed far out, the cards show only their line number
   let zoom = $state(1);
+  // The size of the view, to show a large graph at a readable size, see FitView
+  let viewWidth = $state(0);
+  let viewHeight = $state(0);
   const far = $derived(zoom < 0.4);
 
   const selectedId = $derived(panel.selectedId);
+  // The evidence of the agent stays visible as a whole: there, what is not connected to the
+  // selection is not faded, only what the answer does not cite
+  const fadeBySelection = $derived(!panel.evidence);
 
-  // The edges of the inspected node, if it is a part of the selected statement
+  // The data edges of the inspected node, if it is a part of the selected statement (e.g. an
+  // argument of a call). Control dependences apply to the whole statement, not a single part.
   const focusEdges = $derived.by((): GraphEdge[] => {
     if (!layout || !inspectedId || !selectedId) return [];
     return layout.slice.edges.filter(
       (e) =>
-        (e.to === selectedId && e.toPart?.id === inspectedId) ||
-        (e.from === selectedId && e.fromPart?.id === inspectedId)
+        e.kind === 'DATA' &&
+        ((e.to === selectedId && e.toPart?.id === inspectedId) ||
+          (e.from === selectedId && e.fromPart?.id === inspectedId))
     );
   });
-  const focused = $derived(new SvelteSet(focusEdges.map(edgeKey)));
+  const focused = $derived(new Set(focusEdges.map(edgeKey)));
 
   const nodes = $derived.by((): Node[] => {
     if (!layout) return [];
     const { slice, laid } = layout;
-    const connected = new SvelteSet<string>();
+    const connected = new Set<string>();
     for (const e of focusEdges.length > 0 ? focusEdges : slice.edges) {
       if (e.from === selectedId) connected.add(e.to);
       if (e.to === selectedId) connected.add(e.from);
     }
     const rootFile = slice.nodes.find((n) => n.id === slice.root)?.node.fileName;
+    // The statements whose overlays are shown as nodes of their own
+    const withOverlay = new Set(slice.edges.filter((e) => e.kind === 'OVERLAY').map((e) => e.from));
+    const path = panel.evidence?.path;
     return slice.nodes.flatMap((statement) => {
       const position = laid.positions.get(statement.id);
       if (!position) return [];
@@ -93,11 +105,17 @@
         statement,
         selected: statement.id === selectedId,
         hovered: statement.id === panel.hoveredId,
-        faded: selectedId !== null && statement.id !== selectedId && !connected.has(statement.id),
+        faded:
+          fadeBySelection &&
+          selectedId !== null &&
+          statement.id !== selectedId &&
+          !connected.has(statement.id),
         otherFile:
           statement.node.fileName && statement.node.fileName !== rootFile
             ? statement.node.fileName
             : null,
+        overlaysShown: withOverlay.has(statement.id),
+        offPath: !!path && !path.has(statement.id),
         onExpand: (id) => panel.expand(id)
       };
       return [
@@ -118,10 +136,17 @@
   const edges = $derived.by((): Edge[] => {
     if (!layout) return [];
     const { slice, laid } = layout;
+    const path = panel.evidence?.path;
     return slice.edges.flatMap((e) => {
       const route = laid.edges.get(edgeKey(e));
       if (!route) return [];
+      const overlay = e.kind === 'OVERLAY';
+      // A dependence between two statements of the path the agent's answer leads along. It only
+      // stands out among all the statements the steps found; alone, every edge is one
+      const agent = panel.evidenceAll && !overlay && !!path && path.has(e.from) && path.has(e.to);
+      // With the edges of the inspected node, only they belong to the selection
       const active =
+        !overlay &&
         selectedId !== null &&
         (focused.size > 0 ? focused.has(edgeKey(e)) : e.from === selectedId || e.to === selectedId);
       const marked = e.kind === 'DATA' && hoveredVariable !== null && e.label === hoveredVariable;
@@ -131,8 +156,11 @@
         text: e.label,
         kind: e.kind,
         active,
-        faded: selectedId !== null && !active,
+        faded:
+          (fadeBySelection && selectedId !== null && !active) ||
+          (panel.evidenceAll && !!path && !agent && !overlay),
         marked,
+        agent,
         onHoverVariable: (name) => (hoveredVariable = name)
       };
       return [
@@ -143,13 +171,15 @@
           type: 'dependence',
           selectable: false,
           focusable: false,
-          // The tip has the color of the edge
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            color: edgeColor(e.kind, active, marked),
-            width: 14,
-            height: 14
-          },
+          // The tip has the color of the edge. The link of an overlay has no direction
+          markerEnd: overlay
+            ? undefined
+            : {
+                type: MarkerType.ArrowClosed,
+                color: edgeColor(e.kind, active, marked, agent),
+                width: 14,
+                height: 14
+              },
           data
         }
       ];
@@ -158,12 +188,17 @@
 
   function nodeColor(node: Node): string {
     const statement = (node.data as GraphCardData).statement;
-    if (statement.id === selectedId) return '#3b82f6';
-    return statement.kind === 'STUB' ? '#d1d5db' : '#94a3b8';
+    if (statement.id === selectedId) return token('brand');
+    if (statement.kind === 'OVERLAY') return token('concept-line');
+    return statement.kind === 'STUB' ? token('line') : token('line-strong');
   }
 </script>
 
-<div class="group/flow relative h-full min-h-0 w-full {far ? 'graph-far' : ''}">
+<div
+  class="group/flow relative h-full min-h-0 w-full {far ? 'graph-far' : ''}"
+  bind:clientWidth={viewWidth}
+  bind:clientHeight={viewHeight}
+>
   {#if layout}
     <SvelteFlow
       {nodes}
@@ -176,7 +211,7 @@
       nodesConnectable={false}
       elementsSelectable={false}
       deleteKey={null}
-      attributionPosition="top-left"
+      proOptions={{ hideAttribution: true }}
       onnodeclick={({ node }) => {
         panel.select(node.id);
         const statement = layout?.slice.nodes.find((n) => n.id === node.id);
@@ -186,32 +221,41 @@
       onnodepointerleave={() => (panel.hoveredId = null)}
       onmove={(_, viewport) => (zoom = viewport.zoom)}
     >
-      <Background gap={16} size={1} bgColor="#fbfbfc" patternColor="#e2e5ea" />
+      <Background gap={16} size={1} bgColor="var(--cz-canvas)" patternColor="var(--cz-line)" />
       <Controls showLock={false} position="bottom-left" />
+      <!-- The minimap only shows while the mouse is over the graph, so that it does not cover the
+      cards of a graph that fits into the view -->
       <MiniMap
         pannable
         zoomable
         {nodeColor}
-        maskColor="rgba(241, 245, 249, 0.7)"
+        maskColor="color-mix(in srgb, var(--cz-sunken) 70%, transparent)"
         position="bottom-right"
-        class="!h-24 !w-36"
+        class="!h-24 !w-36 opacity-0 transition-opacity group-hover/flow:opacity-100"
       />
-      <FitView trigger={layout} />
+      <FitView
+        trigger={layout}
+        positions={layout.laid.positions}
+        width={viewWidth}
+        height={viewHeight}
+      />
     </SvelteFlow>
   {/if}
 
   {#if panel.loading && !layout}
-    <div class="absolute inset-0 flex items-center justify-center text-xs text-gray-400">
+    <div class="absolute inset-0 flex items-center justify-center text-xs text-ink-muted">
       Loading the dependence graph…
     </div>
   {:else if panel.error}
     <div
-      class="absolute inset-x-4 top-4 rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700"
+      class="absolute inset-x-4 top-4 rounded border border-bad-line bg-bad-soft p-2 text-xs text-bad"
     >
       {panel.error}
     </div>
   {:else if layout && layout.slice.edges.length === 0}
-    <div class="pointer-events-none absolute inset-x-0 bottom-12 text-center text-xs text-gray-500">
+    <div
+      class="pointer-events-none absolute inset-x-0 bottom-12 text-center text-xs text-ink-muted"
+    >
       No dependences in this function
     </div>
   {/if}
@@ -220,20 +264,12 @@
     <!-- More of the slice, one hop further -->
     <button
       type="button"
-      class="absolute top-3 right-3 z-10 rounded-full border border-blue-200 bg-white px-3 py-1 text-[11.5px] text-blue-700 shadow-sm hover:bg-blue-50"
+      class="absolute top-3 right-3 z-10 rounded-full border border-brand-line bg-surface px-2 py-0.5 text-[11px] text-brand shadow-sm hover:bg-brand-soft"
       onclick={() => panel.setHops(panel.hops + 1)}
     >
       + {panel.more}
       {panel.more === 1 ? 'statement' : 'statements'}
       {panel.direction === 'BACKWARD' ? 'upstream' : 'downstream'}
     </button>
-  {/if}
-
-  {#if panel.slice?.truncated}
-    <div
-      class="absolute top-3 left-3 z-10 rounded border border-gray-200 bg-white px-2 py-0.5 text-[11px] text-gray-500"
-    >
-      The slice was cut off, some statements are missing
-    </div>
   {/if}
 </div>

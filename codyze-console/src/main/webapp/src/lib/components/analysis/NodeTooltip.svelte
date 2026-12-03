@@ -16,7 +16,7 @@
 </script>
 
 <div
-  class="absolute z-30 rounded border border-gray-300 bg-white p-2 text-xs shadow-md"
+  class="absolute z-30 rounded border border-line-strong bg-surface p-2 text-xs shadow-md"
   style:top
   style:left
   style:max-width="18.75em"

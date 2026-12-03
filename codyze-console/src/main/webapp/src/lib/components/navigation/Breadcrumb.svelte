@@ -16,7 +16,7 @@
     <ol class="flex items-center space-x-2 text-sm">
       {#each items as item, index}
         {#if index > 0}
-          <li class="text-gray-400">
+          <li class="text-ink-muted">
             <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
               <path
                 fill-rule="evenodd"
@@ -30,12 +30,12 @@
           {#if index < items.length - 1}
             <a
               href={item.href}
-              class="font-medium text-blue-600 hover:text-blue-800 hover:underline"
+              class="font-medium text-brand hover:text-brand-strong hover:underline"
             >
               {item.label}
             </a>
           {:else}
-            <span class="font-semibold text-gray-900">{item.label}</span>
+            <span class="font-semibold text-ink">{item.label}</span>
           {/if}
         </li>
       {/each}

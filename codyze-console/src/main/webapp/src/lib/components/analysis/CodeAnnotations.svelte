@@ -5,8 +5,8 @@
 
   /**
    * Draws the annotations of a file on top of the code: the key figures of each function at the end
-   * of its first line, and, depending on the visible layers, markers under external and unresolved
-   * calls and a purple ◆ for the concepts and operations of a line in the gutter.
+   * of its first line, and, depending on the visible layers, markers under calls to external code
+   * and a purple ◆ for the concepts and operations of a line in the gutter.
    */
   interface Props {
     annotations: FileOverview;
@@ -26,7 +26,8 @@
     glyphWidth: number;
     /** Inspects a node, revealing a section of the inspector if given */
     onInspect: (nodeId: string, section?: InspectorSection, filter?: CallFilter) => void;
-    /** Draws the annotations faintly, e.g. while a path is shown */
+    /** Draws the annotations faintly, e.g. while a path is shown. The concept icons stay, they
+     * are small enough not to compete with the path */
     dimmed?: boolean;
   }
 
@@ -68,7 +69,7 @@
       title: string;
     }[] = [
       {
-        label: `${fn.callers} callers`,
+        label: `${fn.callers} ${fn.callers === 1 ? 'caller' : 'callers'}`,
         count: fn.callers,
         section: 'callers',
         title: `Show the callers of ${fn.function.name}`
@@ -89,15 +90,6 @@
         title: `Show the calls in ${fn.function.name}, ${fn.externalCalls} of them to external code`
       });
     }
-    if (fn.unresolvedCalls > 0) {
-      parts.push({
-        label: `⚠ ${fn.unresolvedCalls} unresolved`,
-        count: fn.unresolvedCalls,
-        section: 'callees',
-        filter: 'UNRESOLVED',
-        title: `Show the calls in ${fn.function.name}, ${fn.unresolvedCalls} of them unresolved`
-      });
-    }
     return parts;
   }
 
@@ -113,25 +105,19 @@
   // The calls to mark, each with the region of its callee (or of the whole call)
   const markedCalls = $derived(
     annotations.calls
-      .filter(
-        (c) =>
-          (c.status === 'EXTERNAL' && layers.external) ||
-          (c.status === 'UNRESOLVED' && layers.uncertain)
-      )
+      .filter((c) => c.status === 'EXTERNAL' && layers.external)
       .map((c) => ({ id: c.call.id, status: c.status, region: callRegion(c) }))
       .filter((c) => c.region.startLine === c.region.endLine)
   );
 </script>
 
-<div
-  class="pointer-events-none absolute top-0 left-0 h-full w-full transition-opacity"
-  class:opacity-35={dimmed}
->
+<div class="pointer-events-none absolute top-0 left-0 h-full w-full">
   <!-- Key figures at the end of the first line of each function, each part clickable -->
   {#each functions as fn (fn.function.id)}
     {#if isVisible(fn.function.startLine, fn.function.startLine)}
       <span
-        class="absolute z-[22] font-sans text-[11px] whitespace-nowrap text-gray-400 italic"
+        class="absolute z-[22] font-sans text-[11px] whitespace-nowrap text-ink-muted italic transition-opacity"
+        class:opacity-35={dimmed}
         style:top="{top(fn.function.startLine)}rem"
         style:line-height="{lineHeight}rem"
         style:left="{offsetLeft + charWidth * (lineColumns(fn.function.startLine) + 4)}rem"
@@ -141,7 +127,7 @@
           {#if part.count > 0}
             <button
               type="button"
-              class="pointer-events-auto cursor-pointer italic hover:text-blue-600 hover:underline"
+              class="pointer-events-auto cursor-pointer italic hover:text-brand hover:underline"
               title={part.title}
               onclick={(e) => {
                 e.stopPropagation();
@@ -158,13 +144,14 @@
     {/if}
   {/each}
 
-  <!-- Markers under calls to external code (dashed) and unresolved calls (dotted) -->
+  <!-- Markers under calls to external code -->
   {#each markedCalls as call (call.id)}
     {#if isVisible(call.region.startLine, call.region.startLine)}
       <div
-        class="absolute z-[21] border-b-2 {call.status === 'EXTERNAL'
-          ? 'border-dashed border-orange-500'
-          : 'border-dotted border-red-500'}"
+        class:opacity-35={dimmed}
+        class="absolute z-[21] border-b-2 transition-opacity {call.status === 'EXTERNAL'
+          ? 'border-dashed border-ink-muted'
+          : 'border-dotted border-warn'}"
         style:top="{top(call.region.startLine)}rem"
         style:height="{lineHeight - 0.1}rem"
         style:left="{call.region.startColumn * charWidth + offsetLeft}rem"
@@ -178,7 +165,7 @@
     {#if isVisible(entry.line, entry.line)}
       <button
         type="button"
-        class="pointer-events-auto absolute z-[26] flex cursor-pointer items-center justify-center font-sans text-[11px] text-purple-600 hover:text-purple-800"
+        class="pointer-events-auto absolute z-[26] flex cursor-pointer items-center justify-center font-sans text-[11px] text-concept hover:brightness-75"
         style:top="{top(entry.line)}rem"
         style:height="{lineHeight}rem"
         style:left="{glyphLeft}rem"

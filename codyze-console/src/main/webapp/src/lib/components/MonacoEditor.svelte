@@ -272,7 +272,6 @@
     }
   };
 
-
   onMount(async () => {
     // Dynamically import Monaco to avoid SSR issues
     const monaco = await import('monaco-editor');
@@ -450,5 +449,5 @@
 <div
   bind:this={containerEl}
   style="height: {height}; width: 100%;"
-  class="overflow-hidden rounded-md border border-gray-300"
+  class="overflow-hidden rounded-md border border-line-strong"
 ></div>

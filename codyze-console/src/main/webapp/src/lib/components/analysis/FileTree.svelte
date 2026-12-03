@@ -273,23 +273,23 @@
   }
 
   const rowClass =
-    'relative flex h-[22px] w-full items-center gap-1 pr-2 text-left text-[12.5px] whitespace-nowrap';
+    'relative flex h-[22px] w-full items-center gap-1 pr-2 text-left text-ui whitespace-nowrap';
 </script>
 
 {#snippet rowContent(row: Row, selected: boolean)}
   <!-- Indent guides, one per ancestor level -->
   {#each [...Array(row.depth).keys()] as level (level)}
     <span
-      class="pointer-events-none absolute top-0 bottom-0 w-px bg-gray-200"
+      class="pointer-events-none absolute top-0 bottom-0 w-px bg-muted"
       style:left="{padding + level * indent + 7}px"
     ></span>
   {/each}
   {#if selected}
-    <span class="absolute top-0 bottom-0 left-0 w-0.5 bg-blue-600"></span>
+    <span class="absolute top-0 bottom-0 left-0 w-0.5 bg-brand"></span>
   {/if}
   <!-- Fixed-width chevron column, so that files and folders are aligned -->
   <span
-    class="flex w-3.5 shrink-0 items-center justify-center text-gray-400"
+    class="flex w-3.5 shrink-0 items-center justify-center text-ink-muted"
     style:margin-left="{padding + row.depth * indent}px"
   >
     {#if row.node.type === 'folder'}
@@ -307,41 +307,45 @@
     {/if}
   </span>
   <span class="min-w-0 flex-1 truncate" title={row.node.path}>{row.node.name}</span>
-  <!-- Decorations, right-aligned -->
+  <!-- Decorations, right-aligned. The count stays neutral and the mark comes last, so the marks
+       line up in a column. Folders only show the mark, their sum is in the tooltip -->
   {#if conceptCount(row.node) > 0}
     {@const count = conceptCount(row.node)}
     <span
-      class="shrink-0 text-[10.5px] text-purple-700 tabular-nums"
+      class="flex shrink-0 items-center gap-1.5 text-label text-ink-muted tabular-nums"
       title="{count} concepts and operations"
     >
-      ◆ {count}
+      {#if row.node.type === 'file'}{count}{/if}
+      <span class="h-1.5 w-1.5 rotate-45 bg-concept" aria-hidden="true"></span>
     </span>
   {/if}
   {#if hasAgentEvidence(row.node)}
     <span
-      class="h-1.5 w-1.5 shrink-0 rounded-[1px] bg-slate-800"
-      title="Has evidence of the agent's active question"
-    ></span>
+      class="shrink-0 text-label leading-none text-brand"
+      title="Has evidence of the agent's active question">✦</span
+    >
   {/if}
   {#if hasSuggestions(row.node)}
-    <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-purple-500" title="Has concept suggestions"
+    <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-concept" title="Has concept suggestions"
     ></span>
   {/if}
 {/snippet}
 
 {#snippet tree()}
-  <div class="flex h-full min-h-0 flex-col bg-[#fbfbfc]">
+  <div class="flex h-full min-h-0 flex-col bg-canvas">
     <!-- Header: the component, and the filter below it -->
     <div
-      class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-gray-100 pr-2.5 pl-3"
+      class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line pr-2 pl-3"
     >
       <!-- Outside of the agent page, the panel around the tree is titled already -->
       {#if embedded}
-        <span class="text-[11px] font-semibold tracking-wider text-gray-500">FILES</span>
+        <h2 class="shrink-0 text-label font-semibold tracking-wider text-ink-muted uppercase">
+          Files
+        </h2>
       {/if}
       {#if allComponents && allComponents.length > 1}
         <select
-          class="h-6 max-w-[60%] min-w-0 truncate rounded-md border border-gray-200 bg-white py-0 pr-6 pl-2 text-xs text-gray-700"
+          class="h-6 max-w-[60%] min-w-0 truncate rounded border border-line bg-surface py-0 pr-6 pl-2 text-ui text-ink-soft"
           value={component.name}
           onchange={(e) => selectComponent(e.currentTarget.value)}
           aria-label="Component"
@@ -353,7 +357,7 @@
         </select>
       {:else}
         <span
-          class="flex h-6 min-w-0 items-center truncate rounded-md border border-gray-200 bg-white px-2 text-xs text-gray-700"
+          class="flex h-6 min-w-0 items-center truncate rounded border border-line bg-surface px-2 text-ui text-ink-soft"
           title={component.topLevel}
         >
           {component.name}
@@ -363,7 +367,7 @@
     <div class="shrink-0 px-2.5 py-2">
       <input
         type="search"
-        class="h-7 w-full rounded-md border border-gray-200 bg-white px-2 text-xs text-gray-900 placeholder-gray-400"
+        class="h-7 w-full rounded border border-line bg-surface px-2 text-ui text-ink placeholder-ink-muted"
         placeholder="Filter files"
         aria-label="Filter files"
         bind:value={filter}
@@ -373,13 +377,13 @@
       />
     </div>
 
-    <nav class="min-h-0 flex-1 overflow-y-auto pb-1 text-gray-700" bind:this={navElement}>
+    <nav class="min-h-0 flex-1 overflow-y-auto pb-1 text-ink-soft" bind:this={navElement}>
       {#each rows as row (row.node.path + ':' + row.node.type)}
         {@const selected = row.node.type === 'file' && currentUnitId === row.node.unit?.id}
         {#if row.node.type === 'folder'}
           <button
             type="button"
-            class="{rowClass} hover:bg-gray-100"
+            class="{rowClass} hover:bg-sunken"
             onclick={() => toggleFolder(row.node.path)}
             aria-expanded={!!filterText || expandedFolders.has(row.node.path)}
           >
@@ -391,7 +395,7 @@
           <a
             href={fileHref(row.node.unit)}
             data-unit-id={row.node.unit.id}
-            class="{rowClass} {selected ? 'bg-[#e8effc] text-gray-900' : 'hover:bg-gray-100'}"
+            class="{rowClass} {selected ? 'bg-brand-soft text-ink' : 'hover:bg-sunken'}"
             aria-current={selected ? 'page' : undefined}
           >
             {@render rowContent(row, selected)}
@@ -400,7 +404,7 @@
         {:else}
           <button
             type="button"
-            class="{rowClass} {selected ? 'bg-[#e8effc] text-gray-900' : 'hover:bg-gray-100'}"
+            class="{rowClass} {selected ? 'bg-brand-soft text-ink' : 'hover:bg-sunken'}"
             data-unit-id={row.node.unit?.id}
             onclick={() => row.node.unit && onFileSelect?.(row.node.unit)}
             aria-current={selected ? 'page' : undefined}
@@ -409,7 +413,7 @@
           </button>
         {/if}
       {:else}
-        <p class="px-3 py-2 text-xs text-gray-400">
+        <p class="px-3 py-2 text-ui text-ink-muted">
           {filterText ? 'No matching files' : 'No files'}
         </p>
       {/each}

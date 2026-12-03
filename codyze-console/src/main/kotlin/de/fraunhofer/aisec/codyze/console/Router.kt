@@ -34,6 +34,7 @@ import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
 import de.fraunhofer.aisec.cpg.serialization.NodePaths
 import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import io.ktor.http.*
+import io.ktor.server.application.*
 import io.ktor.server.http.content.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
@@ -44,41 +45,46 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 
 /**
- * This function sets up the API routes for the web application. It defines the endpoints for
- * analyzing code, reanalyzing the last project, getting the translation result, and retrieving
- * components and translation units.
+ * This function sets up the API routes for the web application. The functionality itself is handled
+ * in the [ConsoleService].
  *
- * The routes are defined using the Ktor routing DSL. Each route handles a specific HTTP method and
- * path, and the corresponding handler function is called when a request matches that route. The
- * functionality itself is then handled in the [ConsoleService].
+ * The routes follow one scheme: collections are plural nouns (`/components`, `/nodes`), an element
+ * is addressed by its ID below its collection, and what belongs to an element is nested below it.
+ * Reading many elements at once by their IDs is a POST of the IDs to `<collection>/batch`. Every
+ * error is answered with a status code and a JSON object `{"error": "..."}`, also for paths below
+ * `/api` that do not exist.
  *
- * The following endpoints are defined:
- * - POST `/api/analyze`: Analyzes a project based on the provided request.
- * - POST `/api/reanalyze`: Reanalyzes the last project.
- * - GET `/api/result`: Retrieves the translation result.
- * - GET `/api/component/{name}`: Retrieves a component by name.
- * - GET `/api/component/{component_name}/translation-unit/{id}`: Retrieves a translation unit by
- *   ID.
- * - GET `/api/component/{component_name}/translation-unit/{id}/ast-nodes`: Retrieves all AST nodes
- *   for a translation unit.
- * - GET `/api/component/{component_name}/translation-unit/{id}/overlay-nodes`: Retrieves all
- *   overlay nodes for a translation unit.
- * - POST `/api/nodes/batch`: Retrieves the nodes with the given IDs (without DFG edges). Unknown
- *   node IDs are omitted.
- * - GET `/api/component/{component_name}/translation-unit/{id}/functions`: Retrieves the functions
- *   of a translation unit with their key figures (callers, callees, external and unresolved calls).
- * - GET `/api/component/{component_name}/translation-unit/{id}/calls`: Retrieves the calls of a
- *   translation unit with the status of their targets (resolved, external, unresolved).
- * - GET `/api/component/{component_name}/translation-unit/{id}/overlays`: Retrieves the concepts
- *   and operations of a translation unit, with the nodes they are attached to and, for operations,
- *   their concept. Unlike `overlay-nodes`, which returns the raw overlay nodes (including their DFG
- *   edges).
- * - GET `/api/component/{component_name}/overlays`: Retrieves the concepts and operations of all
+ * Analyses and the current result:
+ * - POST `/api/analyses`: Analyzes a project based on the provided request.
+ * - POST `/api/analyses/rerun`: Analyzes the last project again.
+ * - GET `/api/result`: Retrieves the result of the current analysis.
+ * - GET `/api/project`: Retrieves the last analyzed project.
+ *
+ * Components and their translation units:
+ * - GET `/api/components/{component}`: Retrieves a component by name.
+ * - GET `/api/components/{component}/overlays`: Retrieves the concepts and operations of all
  *   translation units of a component.
+ * - GET `/api/components/{component}/translation-units/{unit}`: Retrieves a translation unit with
+ *   its code.
+ * - GET `/api/components/{component}/translation-units/{unit}/ast-nodes`: Retrieves all AST nodes
+ *   of a translation unit.
+ * - GET `/api/components/{component}/translation-units/{unit}/overlay-nodes`: Retrieves all overlay
+ *   nodes of a translation unit, including their DFG edges.
+ * - GET `/api/components/{component}/translation-units/{unit}/functions`: Retrieves the functions
+ *   of a translation unit with their key figures (callers, callees, external and unresolved calls).
+ * - GET `/api/components/{component}/translation-units/{unit}/calls`: Retrieves the calls of a
+ *   translation unit with the status of their targets (resolved, external, unresolved).
+ * - GET `/api/components/{component}/translation-units/{unit}/overlays`: Retrieves the concepts and
+ *   operations of a translation unit, with the nodes they are attached to and, for operations,
+ *   their concept.
  * - GET
- *   `/api/component/{component_name}/translation-unit/{id}/node-at?line=&column=[&endLine=&endColumn=]`:
+ *   `/api/components/{component}/translation-units/{unit}/node-at?line=&column=[&endLine=&endColumn=]`:
  *   Retrieves the details of the innermost node at the given position, or, with an end position, of
  *   the innermost node containing the whole range.
+ *
+ * Nodes and the graphs around them:
+ * - POST `/api/nodes/batch`: Retrieves the nodes with the given IDs (without DFG edges). Unknown
+ *   node IDs are omitted.
  * - GET `/api/nodes/{id}`: Retrieves the details of a node (calls, direct dataflows, overlays and
  *   analysis warnings).
  * - GET
@@ -87,407 +93,331 @@ import kotlinx.serialization.json.JsonObject
  *   around the statement of the node, interprocedural (the default) or intraprocedural.
  * - GET `/api/nodes/{id}/slice-counts?hops=1..3&scope=interprocedural|intraprocedural`: Retrieves
  *   the size of the slice in each direction.
- * - POST `/api/graph/from-paths`: Retrieves the paths a tool found (e.g. dataflows found by the
- *   agent) as a graph of their statements in the format of a PDG slice.
  * - POST `/api/diagnostics`: Retrieves the places where the analysis is incomplete or uncertain
  *   (unresolved or external calls, analysis problems) that the nodes with the given IDs rely on.
- * - GET `/api/classes/concepts`: Retrieves a list of all available [Concept] classes (as Java class
- *   names).
- * - POST `/api/concept`: Adds a concept node to the current
- *   [de.fraunhofer.aisec.codyze.AnalysisResult]
+ * - POST `/api/graphs/paths`: Retrieves the paths a tool found (e.g. dataflows found by the agent)
+ *   as a graph of their statements in the format of a PDG slice.
+ * - POST `/api/graphs/evidence`: Retrieves the paths and slices of the steps of a question to the
+ *   agent as one graph of statements, with the statements its answer cites.
+ *
+ * Concepts:
+ * - POST `/api/concepts`: Adds a concept node to the current analysis result.
+ * - GET `/api/concepts/classes`: Retrieves all available [Concept] classes with their constructor
+ *   arguments.
+ * - GET `/api/concepts/export`: Retrieves the concepts added with POST `/api/concepts` as YAML.
+ *
+ * Requirements, query trees and queries:
+ * - GET `/api/requirements/{id}`: Retrieves a requirement by ID.
+ * - GET `/api/query-trees/{id}`: Retrieves a query tree by ID.
+ * - POST `/api/query-trees/batch`: Retrieves the query trees with the given IDs.
+ * - GET `/api/query-trees/{id}/parents`: Retrieves a query tree with the IDs of its parents.
+ * - POST `/api/queries`: Runs a Kotlin query script against the current result.
  */
-fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
-    // The API routes are prefixed with /api
+fun Routing.apiRoutes(service: ConsoleService) {
     route("/api") {
-        // The endpoint to analyze a project
-        post("/analyze") {
-            val request = call.receive<AnalyzeRequestJSON>()
-            try {
-                val result = service.analyze(request)
-                call.respond(result)
-            } catch (e: Exception) {
-                call.respond(HttpStatusCode.InternalServerError, mapOf("error" to e.message))
-            }
-        }
-
-        // The endpoint to reanalyze the last project
-        post("/reanalyze") {
-            val lastProject = service.lastProject
-            if (lastProject != null) {
+        route("/analyses") {
+            post {
+                val request = receiveOrRespond<AnalyzeRequestJSON>() ?: return@post
                 try {
-                    val result = service.analyzeProject(lastProject)
-                    call.respond(result)
+                    call.respond(service.analyze(request))
                 } catch (e: Exception) {
-                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to e.message))
+                    call.respondError(HttpStatusCode.InternalServerError, e.message)
                 }
-            } else {
-                call.respond(
-                    HttpStatusCode.BadRequest,
-                    mapOf("error" to "No previous configuration to regenerate from"),
-                )
+            }
+
+            post("/rerun") {
+                val lastProject =
+                    service.lastProject
+                        ?: return@post call.respondError(
+                            HttpStatusCode.BadRequest,
+                            "No previous configuration to regenerate from",
+                        )
+                try {
+                    call.respond(service.analyzeProject(lastProject))
+                } catch (e: Exception) {
+                    call.respondError(HttpStatusCode.InternalServerError, e.message)
+                }
             }
         }
 
-        // The endpoint to get the translation result
         get("/result") {
-            val result = service.getTranslationResult()
-            if (result != null) {
-                call.respond(result)
-            } else {
-                call.respond(
-                    HttpStatusCode.NotFound,
-                    mapOf("error" to "No CPG has been generated yet"),
-                )
-            }
+            call.respondOrNotFound(service.getTranslationResult(), "No CPG has been generated yet")
         }
 
         get("/project") {
-            // This endpoint returns the last project as a JSON object
-            val lastProject = service.lastProject
-            if (lastProject != null) {
-                call.respond(lastProject.toJSON())
-            } else {
-                call.respond(
-                    HttpStatusCode.NotFound,
-                    mapOf("error" to "No project has been analyzed yet"),
-                )
-            }
-        }
-
-        // The endpoint to get a component by name
-        get("/component/{name}") {
-            val name = call.parameters["name"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val component = service.getComponent(name)
-
-            if (component != null) {
-                call.respond(component)
-            } else {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Component not found"))
-            }
-        }
-
-        // The endpoint to get a translation unit by ID
-        get("/component/{component_name}/translation-unit/{id}") {
-            val componentName =
-                call.parameters["component_name"]
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-
-            val tu = service.getTranslationUnit(componentName, id)
-            if (tu != null) {
-                call.respond(tu)
-            } else {
-                call.respond(
-                    HttpStatusCode.NotFound,
-                    mapOf("error" to "Translation unit not found"),
-                )
-            }
-        }
-
-        // The endpoint to get all AST nodes for a translation unit
-        get("/component/{component_name}/translation-unit/{id}/ast-nodes") {
-            val componentName =
-                call.parameters["component_name"]
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-
-            val nodes = service.getNodesForTranslationUnit(componentName, id, false)
-            call.respond(nodes)
-        }
-
-        // The endpoint to get all overlay nodes for a translation unit
-        get("/component/{component_name}/translation-unit/{id}/overlay-nodes") {
-            val componentName =
-                call.parameters["component_name"]
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-
-            val nodes = service.getNodesForTranslationUnit(componentName, id, true)
-            call.respond(nodes)
-        }
-
-        // The endpoints to get the functions, calls and overlays of a translation unit
-        get("/component/{component_name}/translation-unit/{id}/functions") {
-            respondForTranslationUnit(service::getFunctionCallStats)
-        }
-        get("/component/{component_name}/translation-unit/{id}/calls") {
-            respondForTranslationUnit(service::getCallSites)
-        }
-        get("/component/{component_name}/translation-unit/{id}/overlays") {
-            respondForTranslationUnit(service::getOverlays)
-        }
-
-        // The endpoint to get the concepts and operations of all translation units of a component
-        get("/component/{component_name}/overlays") {
-            val componentName =
-                call.parameters["component_name"]
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
-
-            val overlays = service.getComponentOverlays(componentName)
-            if (overlays != null) {
-                call.respond(overlays)
-            } else {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Component not found"))
-            }
-        }
-
-        // The endpoint to get the details of the innermost node at a position in a translation unit
-        get("/component/{component_name}/translation-unit/{id}/node-at") {
-            val componentName =
-                call.parameters["component_name"]
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val line =
-                call.parameters["line"]?.toIntOrNull()
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val column =
-                call.parameters["column"]?.toIntOrNull()
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
-
-            // The target is the character at the position, or the range up to the (exclusive) end
-            val endLine = call.parameters["endLine"]?.toIntOrNull() ?: line
-            val endColumn = call.parameters["endColumn"]?.toIntOrNull() ?: (column + 1)
-            val details =
-                service.getNodeDetailsAt(
-                    componentName,
-                    id,
-                    Region(line, column, endLine, endColumn),
-                )
-            if (details != null) {
-                call.respond(details)
-            } else {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "No node at this position"))
-            }
-        }
-
-        // The endpoint to get multiple nodes by IDs (batch fetch)
-        post("/nodes/batch") {
-            try {
-                val nodeIds = call.receive<List<String>>()
-                call.respond(service.getNodes(nodeIds))
-            } catch (e: Exception) {
-                call.respond(
-                    HttpStatusCode.BadRequest,
-                    mapOf("error" to "Invalid request format: ${e.message}"),
-                )
-            }
-        }
-
-        // The endpoint to get the details of a single node (calls, dataflows, overlays, warnings)
-        get("/nodes/{id}") {
-            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val details = service.getNodeDetails(id)
-            if (details != null) {
-                call.respond(details)
-            } else {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Node not found"))
-            }
-        }
-
-        // The endpoint to check where the analysis is uncertain for the evidence of the agent
-        post("/diagnostics") {
-            val nodeIds =
-                try {
-                    call.receive<List<String>>()
-                } catch (e: Exception) {
-                    return@post call.respond(
-                        HttpStatusCode.BadRequest,
-                        mapOf("error" to "Invalid request format: ${e.message}"),
-                    )
-                }
-            call.respond(service.getEvidenceDiagnostics(nodeIds))
-        }
-
-        // The endpoints to get the slice of the program dependence graph around a node, or of its
-        // data or control dependences only
-        for (graph in DependenceGraph.entries) {
-            get("/nodes/{id}/${graph.name.lowercase()}") {
-                val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-                val direction =
-                    when (call.parameters["direction"]?.lowercase()) {
-                        null,
-                        "backward" -> SliceDirection.BACKWARD
-                        "forward" -> SliceDirection.FORWARD
-                        else -> return@get call.respond(HttpStatusCode.BadRequest)
-                    }
-                val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
-                val interprocedural =
-                    interproceduralScope(call.parameters["scope"])
-                        ?: return@get call.respond(HttpStatusCode.BadRequest)
-                val slice = service.getSlice(id, direction, hops, graph, interprocedural)
-                if (slice != null) {
-                    call.respond(slice)
-                } else {
-                    call.respond(HttpStatusCode.NotFound, mapOf("error" to "Node not found"))
-                }
-            }
-        }
-
-        // The endpoint to get the size of the slices of the program dependence graph of a node
-        get("/nodes/{id}/slice-counts") {
-            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
-            val interprocedural =
-                interproceduralScope(call.parameters["scope"])
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
-            val counts = service.getSliceCounts(id, hops, interprocedural)
-            if (counts != null) {
-                call.respond(counts)
-            } else {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Node not found"))
-            }
-        }
-
-        // The endpoint to get the paths a tool found as a graph of their statements
-        post("/graph/from-paths") {
-            val request =
-                try {
-                    call.receive<NodePaths>()
-                } catch (e: Exception) {
-                    return@post call.respond(
-                        HttpStatusCode.BadRequest,
-                        mapOf("error" to "Invalid request format: ${e.message}"),
-                    )
-                }
-            call.respond(service.getPathsGraph(request))
-        }
-
-        // The endpoint to add a concept node to the current analysis result
-        post("/concepts") {
-            try {
-                val request = call.receive<ConceptRequestJSON>()
-                try {
-                    call.respond(service.addConcept(request))
-                } catch (e: Exception) {
-                    call.respond(HttpStatusCode.InternalServerError, mapOf("error" to e.message))
-                }
-            } catch (e: Exception) {
-                call.respond(
-                    HttpStatusCode.BadRequest,
-                    mapOf("error" to "Invalid request format: ${e.message}"),
-                )
-            }
-        }
-
-        /**
-         * The endpoint to get a list of all available [Concept] classes. Returns a JSON object with
-         * an array of concept names (Java class names).
-         */
-        get("/classes/concepts") {
-            val conceptClasses = listOverlayClasses<Concept>()
-            call.respond(
-                mapOf("info" to conceptClasses.map { it.kotlin.getConstructorArguments() })
+            call.respondOrNotFound(
+                service.lastProject?.toJSON(),
+                "No project has been analyzed yet",
             )
         }
 
-        // The endpoint to get a single requirement by ID
-        get("/requirement/{requirementId}") {
-            val requirementId =
-                call.parameters["requirementId"]
-                    ?: return@get call.respond(
-                        HttpStatusCode.BadRequest,
-                        mapOf("error" to "Missing requirement ID"),
-                    )
+        route("/components/{component}") {
+            get {
+                val component = requireParameter("component") ?: return@get
+                call.respondOrNotFound(service.getComponent(component), "Component not found")
+            }
 
-            val requirement = service.getRequirement(requirementId)
-            if (requirement != null) {
-                call.respond(requirement)
-            } else {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Requirement not found"))
+            get("/overlays") {
+                val component = requireParameter("component") ?: return@get
+                call.respondOrNotFound(
+                    service.getComponentOverlays(component),
+                    "Component not found",
+                )
+            }
+
+            route("/translation-units/{unit}") {
+                get { respondForTranslationUnit(service::getTranslationUnit) }
+                get("/ast-nodes") {
+                    respondForTranslationUnit { component, unit ->
+                        service.getNodesForTranslationUnit(component, unit, false)
+                    }
+                }
+                get("/overlay-nodes") {
+                    respondForTranslationUnit { component, unit ->
+                        service.getNodesForTranslationUnit(component, unit, true)
+                    }
+                }
+                get("/functions") { respondForTranslationUnit(service::getFunctionCallStats) }
+                get("/calls") { respondForTranslationUnit(service::getCallSites) }
+                get("/overlays") { respondForTranslationUnit(service::getOverlays) }
+
+                get("/node-at") {
+                    val component = requireParameter("component") ?: return@get
+                    val unit = requireParameter("unit") ?: return@get
+                    val line = requireIntParameter("line") ?: return@get
+                    val column = requireIntParameter("column") ?: return@get
+
+                    // The target is the character at the position, or the range up to the
+                    // (exclusive) end
+                    val endLine = call.parameters["endLine"]?.toIntOrNull() ?: line
+                    val endColumn = call.parameters["endColumn"]?.toIntOrNull() ?: (column + 1)
+                    call.respondOrNotFound(
+                        service.getNodeDetailsAt(
+                            component,
+                            unit,
+                            Region(line, column, endLine, endColumn),
+                        ),
+                        "No node at this position",
+                    )
+                }
             }
         }
 
-        // The endpoint to get a single QueryTree by ID
-        get("/querytree/{queryTreeId}") {
-            val queryTreeId =
-                call.parameters["queryTreeId"]
-                    ?: return@get call.respond(
-                        HttpStatusCode.BadRequest,
-                        mapOf("error" to "Missing QueryTree ID"),
-                    )
+        route("/nodes") {
+            post("/batch") {
+                val ids = receiveOrRespond<List<String>>() ?: return@post
+                call.respond(service.getNodes(ids))
+            }
 
-            val queryTree = service.getQueryTree(queryTreeId)
-            if (queryTree != null) {
-                call.respond(queryTree)
-            } else {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "QueryTree not found"))
+            route("/{id}") {
+                get {
+                    val id = requireParameter("id") ?: return@get
+                    call.respondOrNotFound(service.getNodeDetails(id), "Node not found")
+                }
+
+                // The slice of the program dependence graph around a node, or of its data or
+                // control dependences only
+                for (graph in DependenceGraph.entries) {
+                    get("/${graph.name.lowercase()}") {
+                        val id = requireParameter("id") ?: return@get
+                        val direction =
+                            when (call.parameters["direction"]?.lowercase()) {
+                                null,
+                                "backward" -> SliceDirection.BACKWARD
+                                "forward" -> SliceDirection.FORWARD
+                                else ->
+                                    return@get call.respondError(
+                                        HttpStatusCode.BadRequest,
+                                        "The direction is either backward or forward",
+                                    )
+                            }
+                        val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
+                        val interprocedural = requireScope() ?: return@get
+                        call.respondOrNotFound(
+                            service.getSlice(id, direction, hops, graph, interprocedural),
+                            "Node not found",
+                        )
+                    }
+                }
+
+                get("/slice-counts") {
+                    val id = requireParameter("id") ?: return@get
+                    val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
+                    val interprocedural = requireScope() ?: return@get
+                    call.respondOrNotFound(
+                        service.getSliceCounts(id, hops, interprocedural),
+                        "Node not found",
+                    )
+                }
             }
         }
 
-        // The endpoint to get multiple QueryTrees by IDs (batch fetch)
-        post("/querytrees") {
-            try {
-                val request = call.receive<List<String>>()
-                val queryTrees = service.getQueryTrees(request)
-                call.respond(queryTrees)
-            } catch (e: Exception) {
+        post("/diagnostics") {
+            val ids = receiveOrRespond<List<String>>() ?: return@post
+            call.respond(service.getEvidenceDiagnostics(ids))
+        }
+
+        route("/graphs") {
+            post("/evidence") {
+                val request = receiveOrRespond<EvidenceRequestJSON>() ?: return@post
+                call.respond(service.getEvidenceGraph(request))
+            }
+
+            post("/paths") {
+                val request = receiveOrRespond<NodePaths>() ?: return@post
+                call.respond(service.getPathsGraph(request))
+            }
+        }
+
+        route("/concepts") {
+            post {
+                val request = receiveOrRespond<ConceptRequestJSON>() ?: return@post
+                try {
+                    call.respond(service.addConcept(request))
+                } catch (e: Exception) {
+                    call.respondError(HttpStatusCode.InternalServerError, e.message)
+                }
+            }
+
+            get("/classes") {
+                val conceptClasses = listOverlayClasses<Concept>()
                 call.respond(
-                    HttpStatusCode.BadRequest,
-                    mapOf("error" to "Invalid request format: ${e.message}"),
+                    mapOf("info" to conceptClasses.map { it.kotlin.getConstructorArguments() })
+                )
+            }
+
+            get("/export") {
+                call.respondText(
+                    service.exportPersistedConcepts(),
+                    ContentType.parse("application/yaml"),
                 )
             }
         }
 
-        // Feature flags endpoint
-        get("/features") { call.respond(mapOf("mcpEnabled" to chatEnabled)) }
+        get("/requirements/{id}") {
+            val id = requireParameter("id") ?: return@get
+            call.respondOrNotFound(service.getRequirement(id), "Requirement not found")
+        }
 
-        // The endpoint to get a QueryTree with its parent IDs for tree expansion
-        get("/querytrees/{queryTreeId}/parents") {
-            val queryTreeId =
-                call.parameters["queryTreeId"]
-                    ?: return@get call.respond(
-                        HttpStatusCode.BadRequest,
-                        mapOf("error" to "Missing QueryTree ID"),
-                    )
+        route("/query-trees") {
+            post("/batch") {
+                val ids = receiveOrRespond<List<String>>() ?: return@post
+                call.respond(service.getQueryTrees(ids))
+            }
 
-            val queryTreeWithParents = service.getQueryTreeWithParents(queryTreeId)
-            if (queryTreeWithParents != null) {
-                call.respond(queryTreeWithParents)
-            } else {
-                call.respond(HttpStatusCode.NotFound, mapOf("error" to "QueryTree not found"))
+            get("/{id}") {
+                val id = requireParameter("id") ?: return@get
+                call.respondOrNotFound(service.getQueryTree(id), "Query tree not found")
+            }
+
+            get("/{id}/parents") {
+                val id = requireParameter("id") ?: return@get
+                call.respondOrNotFound(service.getQueryTreeWithParents(id), "Query tree not found")
             }
         }
 
-        // The endpoint to execute a Kotlin query script against the current TranslationResult
-        post("/execute-query") {
+        post("/queries") {
+            val request = receiveOrRespond<ExecuteQueryRequestJSON>() ?: return@post
             try {
-                val request = call.receive<ExecuteQueryRequestJSON>()
-                val result = service.executeQuery(request.scriptCode)
-                call.respond(mapOf("result" to result))
+                call.respond(mapOf("result" to service.executeQuery(request.scriptCode)))
             } catch (e: Exception) {
-                call.respond(
+                call.respondError(
                     HttpStatusCode.BadRequest,
-                    mapOf("error" to "Failed to execute query: ${e.message}"),
+                    "Failed to execute query: ${e.message}",
                 )
             }
         }
+
+        // Paths below /api that do not exist are errors of the API, not pages of the frontend
+        route("{...}") { handle { call.respondError(HttpStatusCode.NotFound, "No such endpoint") } }
     }
 }
 
+/** Responds with [status] and a JSON object that holds the error [message]. */
+private suspend fun ApplicationCall.respondError(status: HttpStatusCode, message: String?) {
+    respond(status, mapOf("error" to (message ?: status.description)))
+}
+
+/** Responds with [value], or with 404 and [message] if it is null. */
+private suspend inline fun <reified T : Any> ApplicationCall.respondOrNotFound(
+    value: T?,
+    message: String,
+) {
+    if (value != null) respond(value) else respondError(HttpStatusCode.NotFound, message)
+}
+
+/** The path parameter [name], or null after responding with 400 if it is missing. */
+private suspend fun RoutingContext.requireParameter(name: String): String? =
+    call.parameters[name]
+        ?: run {
+            call.respondError(HttpStatusCode.BadRequest, "Missing parameter $name")
+            null
+        }
+
+/** The integer parameter [name], or null after responding with 400 if it is missing or invalid. */
+private suspend fun RoutingContext.requireIntParameter(name: String): Int? =
+    call.parameters[name]?.toIntOrNull()
+        ?: run {
+            call.respondError(HttpStatusCode.BadRequest, "The parameter $name must be a number")
+            null
+        }
+
 /**
- * Responds with what [get] returns for the `component_name` and `id` parameters of the request, or
+ * Whether the `scope` parameter of a slice asks for an interprocedural one, or null after
+ * responding with 400 if it is invalid.
+ */
+private suspend fun RoutingContext.requireScope(): Boolean? =
+    when (call.parameters["scope"]?.lowercase()) {
+        null,
+        "interprocedural" -> true
+        "intraprocedural" -> false
+        else -> {
+            call.respondError(
+                HttpStatusCode.BadRequest,
+                "The scope is either interprocedural or intraprocedural",
+            )
+            null
+        }
+    }
+
+/** The body of the request as [T], or null after responding with 400 if it cannot be read. */
+private suspend inline fun <reified T : Any> RoutingContext.receiveOrRespond(): T? =
+    try {
+        call.receive<T>()
+    } catch (e: Exception) {
+        call.respondError(HttpStatusCode.BadRequest, "Invalid request format: ${e.message}")
+        null
+    }
+
+/**
+ * Responds with what [get] returns for the `component` and `unit` parameters of the request, or
  * with 404 if there is no such translation unit.
  */
 private suspend inline fun <reified T : Any> RoutingContext.respondForTranslationUnit(
-    get: (componentName: String, id: String) -> T?
+    get: (component: String, unit: String) -> T?
 ) {
-    val componentName =
-        call.parameters["component_name"] ?: return call.respond(HttpStatusCode.BadRequest)
-    val id = call.parameters["id"] ?: return call.respond(HttpStatusCode.BadRequest)
-
-    val result = get(componentName, id)
-    if (result != null) {
-        call.respond(result)
-    } else {
-        call.respond(HttpStatusCode.NotFound, mapOf("error" to "Translation unit not found"))
-    }
+    val component = requireParameter("component") ?: return
+    val unit = requireParameter("unit") ?: return
+    call.respondOrNotFound(get(component, unit), "Translation unit not found")
 }
 
-/** Chat and MCP routes — only registered when [ChatService] is available. */
+/**
+ * The routes of the chat with the agent and of its MCP server, registered when a [ChatService] is
+ * configured:
+ * - POST `/api/chat/sessions`: Starts a session, whose history the server keeps.
+ * - POST `/api/chat/sessions/{id}/messages`: Sends the messages of a question in the session and
+ *   streams the answer as server-sent events.
+ * - DELETE `/api/chat/sessions/{id}`: Ends a session and drops its history.
+ * - GET `/api/chat/providers`, `/api/chat/skills`, `/api/chat/mcp/capabilities`: What the agent can
+ *   use.
+ * - POST `/api/chat/mcp/prompts/{name}`, `/api/chat/mcp/tools/{toolName}`: Resolves a prompt or
+ *   calls a tool of the MCP server directly.
+ */
 fun Route.chatRoutes(chatService: ChatService) {
     route("/api/chat") {
-        post {
-            val request = call.receive<ChatRequestJSON>()
+        post("/sessions/{id}/messages") {
+            val id = requireParameter("id") ?: return@post
+            val request = receiveOrRespond<ChatRequestJSON>()?.copy(sessionId = id) ?: return@post
             call.respondTextWriter(contentType = ContentType.Text.EventStream) {
                 try {
                     chatService.chat(request).collect { chunk ->
@@ -515,7 +445,7 @@ fun Route.chatRoutes(chatService: ChatService) {
 
         // The chat histories are kept until evicted, so the frontend ends a session explicitly.
         delete("/sessions/{id}") {
-            val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
+            val id = requireParameter("id") ?: return@delete
             chatService.evictSession(id)
             call.respond(HttpStatusCode.NoContent)
         }
@@ -525,21 +455,42 @@ fun Route.chatRoutes(chatService: ChatService) {
         get("/mcp/capabilities") { call.respond(chatService.getMcpCapabilities()) }
 
         post("/mcp/prompts/{name}") {
-            val name =
-                call.parameters["name"] ?: return@post call.respond(HttpStatusCode.BadRequest)
+            val name = requireParameter("name") ?: return@post
             val arguments = call.receiveNullable<Map<String, String>>() ?: emptyMap()
             call.respond(chatService.getPrompt(name, arguments))
         }
 
         post("/mcp/tools/{toolName}") {
-            val toolName =
-                call.parameters["toolName"] ?: return@post call.respond(HttpStatusCode.BadRequest)
-            val body = call.receive<JsonObject>()
+            val toolName = requireParameter("toolName") ?: return@post
+            val body = receiveOrRespond<JsonObject>() ?: return@post
             val result = chatService.callTool(toolName, body)
             call.respond(result)
         }
 
         get("/skills") { call.respond(chatService.getSkills()) }
+    }
+}
+
+/**
+ * The chat routes while no [ChatService] is configured: every request below `/api/chat` is answered
+ * with 503, so that the frontend can tell a missing configuration apart from a missing endpoint.
+ */
+fun Route.chatUnavailableRoutes() {
+    route("/api/chat") {
+        route("{...}") {
+            handle {
+                call.respondError(
+                    HttpStatusCode.ServiceUnavailable,
+                    "The agent is not configured, see application.conf",
+                )
+            }
+        }
+        handle {
+            call.respondError(
+                HttpStatusCode.ServiceUnavailable,
+                "The agent is not configured, see application.conf",
+            )
+        }
     }
 }
 
@@ -570,14 +521,3 @@ fun KClass<*>.getConstructorArguments(): ConceptInfo {
         } ?: listOf(),
     )
 }
-
-/**
- * Whether the `scope` parameter of a slice asks for an interprocedural one, null if it is invalid.
- */
-private fun interproceduralScope(scope: String?): Boolean? =
-    when (scope?.lowercase()) {
-        null,
-        "interprocedural" -> true
-        "intraprocedural" -> false
-        else -> null
-    }

@@ -71,6 +71,8 @@ export interface NodeJSON extends CodeRangeJSON {
   isImplicit?: boolean;
   /** For a node with a type: the name of its type */
   typeName?: string | null;
+  /** `Concept` or `Operation` if the node is one of them, which it is named after its class */
+  overlayKind?: 'Concept' | 'Operation' | null;
 }
 
 export interface EdgeJSON {
@@ -191,6 +193,23 @@ export interface NodePathsJSON {
   truncated: boolean;
 }
 
+/**
+ * A slice of the program dependence graph a tool computed (see NodeSlice in the backend), with the
+ * parameters to show it in the graph panel
+ */
+export interface NodeSliceJSON {
+  kind: 'slice';
+  /** What the slice shows, e.g. "what affects `x`" */
+  description: string;
+  start: NodeInfoJSON;
+  graph: 'PDG' | 'DFG' | 'CDG';
+  direction: 'BACKWARD' | 'FORWARD';
+  hops: number;
+  interprocedural: boolean;
+  statements: { nodeId: string }[];
+  truncated: boolean;
+}
+
 // MCP capabilities
 export interface McpToolInfo {
   name: string;
@@ -256,20 +275,53 @@ export interface LLMMessage {
 
 export interface ToolResult {
   toolName?: string;
+  /** The arguments the model called the tool with */
   args?: Record<string, unknown>;
   content: unknown;
   isError?: boolean;
+  /** The response of the model that called the tool, counted from 1, if it is known */
+  round?: number;
+}
+
+/** A part of the context window of the model, e.g. the tool definitions, with its tokens. */
+export interface ContextCategoryJSON {
+  name: string;
+  tokens: number;
+}
+
+/**
+ * How full the context window of the model was in its latest request, split into its parts. The
+ * split is estimated; the total is the one the provider reported, unless `estimated`.
+ */
+export interface ContextUsageJSON {
+  usedTokens: number;
+  windowTokens: number;
+  estimated: boolean;
+  categories: ContextCategoryJSON[];
+}
+
+/** A tool call of the agent that is running, before its result is known. */
+export interface ToolActivity {
+  toolName: string;
+  args: Record<string, unknown>;
+  round?: number;
 }
 
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  contentType?: 'text' | 'tool-result';
+  /**
+   * What an assistant message is: its answer, the result of a tool call, what the model wrote
+   * before a tool call (e.g. what it is about to do), or an error that ended the run
+   */
+  contentType?: 'text' | 'tool-result' | 'narration' | 'error';
   toolResult?: ToolResult;
   reasoning?: string;
   /** For user messages: the selected code the question refers to, which is sent along with it */
   context?: string;
+  /** A short name of the context, e.g. `log_debug main.c:10`, shown with the question */
+  contextLabel?: string;
   timestamp: Date;
 }
 
@@ -390,45 +442,45 @@ export interface QueryTreeStatusConfig {
 
 export const queryTreeStatusConfigs: Record<QueryTreeStatus, QueryTreeStatusConfig> = {
   FULFILLED: {
-    bgColor: 'bg-green-50',
-    textColor: 'text-green-700',
-    badgeColor: 'bg-green-100 text-green-800',
-    borderColor: 'border-green-200',
+    bgColor: 'bg-ok-soft',
+    textColor: 'text-ok',
+    badgeColor: 'bg-ok-soft text-ok',
+    borderColor: 'border-ok-line',
     icon: '✓'
   },
   NOT_FULFILLED: {
-    bgColor: 'bg-red-50',
-    textColor: 'text-red-700',
-    badgeColor: 'bg-red-100 text-red-800',
-    borderColor: 'border-red-200',
+    bgColor: 'bg-bad-soft',
+    textColor: 'text-bad',
+    badgeColor: 'bg-bad-soft text-bad-strong',
+    borderColor: 'border-bad-line',
     icon: '✕'
   },
   REJECTED: {
-    bgColor: 'bg-orange-50',
-    textColor: 'text-orange-700',
-    badgeColor: 'bg-orange-100 text-orange-800',
-    borderColor: 'border-orange-200',
+    bgColor: 'bg-sunken',
+    textColor: 'text-ink-muted',
+    badgeColor: 'bg-sunken text-ink-muted',
+    borderColor: 'border-line-strong',
     icon: '⚠'
   },
   UNDECIDED: {
-    bgColor: 'bg-yellow-50',
-    textColor: 'text-yellow-700',
-    badgeColor: 'bg-yellow-100 text-yellow-800',
-    borderColor: 'border-yellow-200',
+    bgColor: 'bg-warn-soft',
+    textColor: 'text-warn',
+    badgeColor: 'bg-warn-soft text-warn',
+    borderColor: 'border-warn-line',
     icon: '?'
   },
   NOT_YET_EVALUATED: {
-    bgColor: 'bg-gray-50',
-    textColor: 'text-gray-700',
-    badgeColor: 'bg-gray-100 text-gray-800',
-    borderColor: 'border-gray-200',
+    bgColor: 'bg-canvas',
+    textColor: 'text-ink-soft',
+    badgeColor: 'bg-sunken text-ink',
+    borderColor: 'border-line',
     icon: '⏳'
   },
   NON_BOOLEAN: {
-    bgColor: 'bg-gray-50',
-    textColor: 'text-gray-700',
-    badgeColor: 'bg-gray-100 text-gray-800',
-    borderColor: 'border-gray-200',
+    bgColor: 'bg-canvas',
+    textColor: 'text-ink-soft',
+    badgeColor: 'bg-sunken text-ink',
+    borderColor: 'border-line',
     icon: '•'
   }
 };

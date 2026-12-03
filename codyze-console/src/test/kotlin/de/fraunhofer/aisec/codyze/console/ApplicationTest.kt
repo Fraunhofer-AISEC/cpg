@@ -42,7 +42,9 @@ import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
+import de.fraunhofer.aisec.cpg.serialization.GraphSliceJSON
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
+import de.fraunhofer.aisec.cpg.serialization.SliceCountsJSON
 import io.github.detekt.sarif4k.*
 import io.ktor.client.HttpClient
 import io.ktor.client.call.*
@@ -188,9 +190,39 @@ class ApplicationTest {
         val sessionId = client.post("/api/chat/sessions").body<Map<String, String>>()["sessionId"]
         assertNotNull(sessionId)
 
+        // A question without messages is rejected before it reaches a model
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            client.post("/api/chat/sessions/$sessionId/messages").status,
+        )
+
         val response = client.delete("/api/chat/sessions/$sessionId")
         assertEquals(HttpStatusCode.NoContent, response.status)
         chatService.close()
+    }
+
+    @Test
+    fun testUnknownEndpoint() = testApplication {
+        application { configureWebconsole(mockService) }
+        val client = createClient { install(ContentNegotiation) { json() } }
+
+        // An unknown path below /api is an error of the API, not the page of the frontend
+        val response = client.get("/api/does-not-exist")
+        assertEquals(HttpStatusCode.NotFound, response.status)
+        assertEquals(ContentType.Application.Json, response.contentType()?.withoutParameters())
+        assertNotNull(response.body<Map<String, String>>()["error"])
+    }
+
+    @Test
+    fun testChatWithoutConfiguration() = testApplication {
+        application { configureWebconsole(mockService) }
+        val client = createClient { install(ContentNegotiation) { json() } }
+
+        assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/api/chat/providers").status)
+        assertEquals(
+            HttpStatusCode.ServiceUnavailable,
+            client.post("/api/chat/sessions/s1/messages").status,
+        )
     }
 
     @Test
@@ -209,7 +241,7 @@ class ApplicationTest {
     fun testReAnalyzeFailed() = testApplication {
         application { configureWebconsole(emptyService) }
         val client = createClient { install(ContentNegotiation) { json() } }
-        val response = client.post("/api/reanalyze")
+        val response = client.post("/api/analyses/rerun")
         assertEquals(
             HttpStatusCode.BadRequest,
             response.status,
@@ -221,7 +253,7 @@ class ApplicationTest {
     fun testGetComponent() = testApplication {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
-        val response = client.get("/api/component/mock")
+        val response = client.get("/api/components/mock")
         assertEquals(HttpStatusCode.OK, response.status)
 
         val component = response.body<ComponentJSON>()
@@ -233,7 +265,7 @@ class ApplicationTest {
     fun testGetComponentNotFound() = testApplication {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
-        val response = client.get("/api/component/unknown")
+        val response = client.get("/api/components/unknown")
         assertEquals(HttpStatusCode.NotFound, response.status)
     }
 
@@ -241,7 +273,7 @@ class ApplicationTest {
     fun testGetTranslationUnit() = testApplication {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
-        val response = client.get("/api/component/mock/translation-unit/${mockTu.id}")
+        val response = client.get("/api/components/mock/translation-units/${mockTu.id}")
         assertEquals(HttpStatusCode.OK, response.status)
 
         val translationUnit = response.body<TranslationUnitJSON>()
@@ -254,7 +286,9 @@ class ApplicationTest {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
         val response =
-            client.get("/api/component/mock/translation-unit/00000000-0000-0000-0000-000000000002")
+            client.get(
+                "/api/components/mock/translation-units/00000000-0000-0000-0000-000000000002"
+            )
         assertEquals(HttpStatusCode.NotFound, response.status)
     }
 
@@ -262,7 +296,7 @@ class ApplicationTest {
     fun testGetAstNodes() = testApplication {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
-        val response = client.get("/api/component/mock/translation-unit/${mockTu.id}/ast-nodes")
+        val response = client.get("/api/components/mock/translation-units/${mockTu.id}/ast-nodes")
         assertEquals(HttpStatusCode.OK, response.status)
 
         val nodes = response.body<List<NodeJSON>>()
@@ -273,7 +307,8 @@ class ApplicationTest {
     fun testGetOverlayNodes() = testApplication {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
-        val response = client.get("/api/component/mock/translation-unit/${mockTu.id}/overlay-nodes")
+        val response =
+            client.get("/api/components/mock/translation-units/${mockTu.id}/overlay-nodes")
         assertEquals(HttpStatusCode.OK, response.status)
 
         val nodes = response.body<List<NodeJSON>>()
@@ -284,21 +319,21 @@ class ApplicationTest {
     fun testGetTranslationUnitOverview() = testApplication {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
-        val unit = "/api/component/mock/translation-unit/${mockTu.id}"
+        val unit = "/api/components/mock/translation-units/${mockTu.id}"
 
         // Only the status codes, as the mock nodes have no locations. The contents are tested in
         // CodeOverviewTest
-        for (path in listOf("functions", "calls", "overlays")) {
+        for (path in listOf("ast-nodes", "overlay-nodes", "functions", "calls", "overlays")) {
             assertEquals(HttpStatusCode.OK, client.get("$unit/$path").status, path)
             assertEquals(
                 HttpStatusCode.NotFound,
-                client.get("/api/component/mock/translation-unit/unknown/$path").status,
+                client.get("/api/components/mock/translation-units/unknown/$path").status,
                 path,
             )
         }
 
-        assertEquals(HttpStatusCode.OK, client.get("/api/component/mock/overlays").status)
-        assertEquals(HttpStatusCode.NotFound, client.get("/api/component/unknown/overlays").status)
+        assertEquals(HttpStatusCode.OK, client.get("/api/components/mock/overlays").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/components/unknown/overlays").status)
     }
 
     @Test
@@ -353,7 +388,7 @@ class ApplicationTest {
         val service = mockServiceFor(tu)
         application { configureWebconsole(service) }
         val client = createClient { install(ContentNegotiation) { json() } }
-        val unit = "/api/component/mock/translation-unit/${tu.id}"
+        val unit = "/api/components/mock/translation-units/${tu.id}"
 
         val response = client.get("$unit/node-at?line=1&column=3")
         assertEquals(HttpStatusCode.OK, response.status)
@@ -372,7 +407,7 @@ class ApplicationTest {
         assertEquals(
             HttpStatusCode.NotFound,
             client
-                .get("/api/component/mock/translation-unit/unknown/node-at?line=1&column=3")
+                .get("/api/components/mock/translation-units/unknown/node-at?line=1&column=3")
                 .status,
         )
         assertEquals(HttpStatusCode.BadRequest, client.get("$unit/node-at?line=1").status)
@@ -540,11 +575,15 @@ class ApplicationTest {
         assertEquals(HttpStatusCode.OK, response.status)
         assertTrue(open.conceptNodes.any { it is File })
 
-        response = client.get("/api/export-concepts")
+        response = client.get("/api/concepts/export")
         assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(
+            ContentType.parse("application/yaml"),
+            response.contentType()?.withoutParameters(),
+        )
 
         val yaml = response.bodyAsText()
-        assertNotNull(yaml)
+        assertTrue(File::class.java.name in yaml, yaml)
     }
 
     @Test

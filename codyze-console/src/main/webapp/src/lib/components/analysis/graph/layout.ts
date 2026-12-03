@@ -1,6 +1,6 @@
+import { token } from '$lib/theme/tokens';
 import type { ELK as ElkInstance, ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
-import type { DependenceType } from '$lib/types';
-import { edgeKey, type GraphSlice } from '$lib/graph';
+import { edgeKey, type GraphEdge, type GraphSlice } from '$lib/graph';
 
 export { edgeKey };
 
@@ -109,9 +109,20 @@ export function roundedPath(points: Point[], radius = 8): string {
   return `${path} L ${last.x} ${last.y}`;
 }
 
-/** The color of an edge: the selected statement's edges are blue, data is darker than control. */
-export function edgeColor(kind: DependenceType, active: boolean, marked: boolean): string {
-  if (active) return '#3b82f6';
-  if (marked) return '#0f172a';
-  return kind === 'DATA' ? '#475569' : '#94a3b8';
+/**
+ * The color of an edge: the selected statement's edges have the brand color, a hovered variable
+ * and the edges the agent's answer leads along are dark, data is darker than control, and the link
+ * of an overlay has the color of the concepts.
+ */
+export function edgeColor(
+  kind: GraphEdge['kind'],
+  active: boolean,
+  marked: boolean,
+  agent = false
+): string {
+  if (active) return token('brand');
+  if (marked) return token('ink');
+  if (agent) return token('ink-soft');
+  if (kind === 'OVERLAY') return token('concept-line');
+  return kind === 'DATA' ? token('ink-muted') : token('ink-faint');
 }

@@ -1,0 +1,103 @@
+/*
+ * Design tokens of the console.
+ *
+ * Components use only the semantic utilities defined at the bottom (bg-surface, text-ink,
+ * border-line, bg-brand, text-concept, text-warn, ...), never raw palette colors or hex values.
+ * Colors carry meaning, so there are few of them:
+ *
+ * - ink and line: everything that only needs to be readable, including icons
+ * - brand (a muted Codyze blue): interaction, selection, focus, links
+ * - concept: the concepts and operations in the code
+ * - warn: where the analysis reaches its limits
+ * - bad: findings and errors
+ * - ok: fulfilled requirements
+ *
+ * The agent uses brand as its only accent, e.g. for its mark and its steps. What its answer relies
+ * on is drawn in ink in the code and the graph, so that it does not compete with the selection.
+ */
+
+:root {
+  --cz-canvas: #f9fafb;
+  --cz-surface: #ffffff;
+  --cz-sunken: #f3f4f6;
+  --cz-muted: #e5e7eb;
+
+  --cz-line-soft: #f3f4f6;
+  --cz-line: #e5e7eb;
+  --cz-line-strong: #d1d5db;
+
+  --cz-ink: #111827;
+  --cz-ink-soft: #374151;
+  --cz-ink-muted: #6b7280;
+  /* Only for decoration and disabled controls, it is too light for text that has to be read */
+  --cz-ink-faint: #9ca3af;
+
+  --cz-brand: #2a5db0;
+  --cz-brand-strong: #214a8c;
+  --cz-brand-soft: #edf2fa;
+  --cz-brand-line: #bccde9;
+  --cz-on-brand: #ffffff;
+
+  --cz-concept: #7842ae;
+  --cz-concept-soft: #f4eff9;
+  --cz-concept-line: #d8c8eb;
+
+  --cz-warn: #b45309;
+  --cz-warn-soft: #fffbeb;
+  --cz-warn-line: #fde68a;
+  /* Marks drawn over code, e.g. a finding's line */
+  --cz-warn-mark: rgb(245 158 11 / 0.25);
+
+  --cz-bad: #dc2626;
+  --cz-bad-strong: #991b1b;
+  --cz-bad-soft: #fef2f2;
+  --cz-bad-line: #fecaca;
+
+  --cz-ok: #15803d;
+  --cz-ok-soft: #f0fdf4;
+  --cz-ok-line: #bbf7d0;
+}
+
+@theme inline {
+  /* The type scale of the console: labels and headers, the interface, and text to read */
+  --text-label: 0.6875rem;
+  --text-ui: 0.75rem;
+  --text-body: 0.8125rem;
+
+  --color-canvas: var(--cz-canvas);
+  --color-surface: var(--cz-surface);
+  --color-sunken: var(--cz-sunken);
+  --color-muted: var(--cz-muted);
+
+  --color-line-soft: var(--cz-line-soft);
+  --color-line: var(--cz-line);
+  --color-line-strong: var(--cz-line-strong);
+
+  --color-ink: var(--cz-ink);
+  --color-ink-soft: var(--cz-ink-soft);
+  --color-ink-muted: var(--cz-ink-muted);
+  --color-ink-faint: var(--cz-ink-faint);
+
+  --color-brand: var(--cz-brand);
+  --color-brand-strong: var(--cz-brand-strong);
+  --color-brand-soft: var(--cz-brand-soft);
+  --color-brand-line: var(--cz-brand-line);
+  --color-on-brand: var(--cz-on-brand);
+
+  --color-concept: var(--cz-concept);
+  --color-concept-soft: var(--cz-concept-soft);
+  --color-concept-line: var(--cz-concept-line);
+
+  --color-warn: var(--cz-warn);
+  --color-warn-soft: var(--cz-warn-soft);
+  --color-warn-line: var(--cz-warn-line);
+
+  --color-bad: var(--cz-bad);
+  --color-bad-strong: var(--cz-bad-strong);
+  --color-bad-soft: var(--cz-bad-soft);
+  --color-bad-line: var(--cz-bad-line);
+
+  --color-ok: var(--cz-ok);
+  --color-ok-soft: var(--cz-ok-soft);
+  --color-ok-line: var(--cz-ok-line);
+}

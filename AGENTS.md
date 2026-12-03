@@ -70,7 +70,11 @@ pnpm run build
 
 - Svelte 5 **runes only**: `$state`, `$derived`, `$effect`, `$props`. No legacy `$:` or `export let`.
 - Svelte 5 event syntax (`onclick`, not `on:click`). Use `<button>` for interactive elements, not clickable `<div>`s.
-- Styling with Tailwind CSS. Keep the design clean and minimal.
+- Styling with Tailwind CSS. Keep the design clean and minimal. Follow the [design guide](codyze-console/docs/design-guide.md):
+  - Use only the semantic tokens of `src/lib/theme/theme.css` (`bg-surface`, `text-ink-muted`, `border-line`, `bg-brand`, ...), never raw palette classes like `text-gray-500` or hex colors.
+  - Use the type scale `text-label`, `text-ui`, `text-body` instead of arbitrary sizes.
+  - Reuse the building blocks in `src/lib/components/ide` (`Button`, `IconButton`, `Icon`, `PanelHeader`, `PanelTabs`, `Chip`, `Dialog`) before writing new markup.
+  - Marks of the analysis over the code use shapes, backgrounds and lines, never the color of the code text.
 - Page data is loaded in `+page.ts` and read in `+page.svelte` via `let { data }: PageProps = $props()`.
 
 ## Git & Pull Requests
@@ -94,7 +98,7 @@ Ktor backend (`codyze-console/src/main/kotlin/.../console/`) plus a Svelte 5 SPA
 
 - `Router.kt` holds the REST API (`/api/*`), `ConsoleService.kt` the business logic (analysis, QueryTree caching, concepts), and `Nodes.kt` the JSON models.
 - The AI chat lives in **`cpg-ai`**, not codyze-console: `ChatService` (LLM config from HOCON, agentic tool-calling loop on Koog's `AIAgent` with `ChatMemory`, up to 100 iterations by default), `clients/` (`LlmProviderConfig`: OpenAI-compatible and Gemini providers as Koog executors), `skills/` (Koog Agent Skills, file access jailed to the skills directory), `mcp/`.
-- Chat flow: frontend `POST /api/chat` (SSE). `ChatService` sends MCP tool definitions to the LLM, executes the returned tool calls against the local MCP server (`StreamableHttpClientTransport`), streams results back, and loops until the LLM answers with text.
+- Chat flow: frontend `POST /api/chat/sessions/{id}/messages` (SSE), after `POST /api/chat/sessions` started the session. `ChatService` sends MCP tool definitions to the LLM, executes the returned tool calls against the local MCP server (`StreamableHttpClientTransport`), streams results back, and loops until the LLM answers with text.
 - After analysis, the `TranslationResult` is registered with the MCP server via `registerSession(projectName, result)` (`cpg.ai.mcp.mcpserver.tools.utils`). The server keeps one `CpgSession` per project (`analysisSessions`); tools resolve theirs from the call's `projectName`.
 - codyze-console depends on `cpg-ai` directly. Enabling codyze-console force-enables `cpg-ai` (`enableAIModule` in `settings.gradle.kts`).
 - Frontend: `lib/types.ts` mirrors the backend JSON models, so keep them in sync with `Nodes.kt`.

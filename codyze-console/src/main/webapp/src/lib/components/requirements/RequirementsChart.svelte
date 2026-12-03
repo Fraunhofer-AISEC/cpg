@@ -23,7 +23,7 @@
     <div class="grid gap-6 lg:grid-cols-3">
       <!-- Chart container -->
       <div class="space-y-4 lg:col-span-2">
-        <div class="rounded-lg border border-gray-200 bg-white p-6">
+        <div class="rounded-lg border border-line bg-surface p-6">
           {#if chartType === 'pie'}
             <RequirementsPieChart
               {fulfilled}
@@ -45,13 +45,13 @@
 
         <!-- Chart type selector - moved below chart -->
         <div class="flex justify-center">
-          <div class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1">
+          <div class="inline-flex rounded-lg border border-line bg-canvas p-1">
             <button
               type="button"
               class="rounded-md px-3 py-1.5 text-sm font-medium transition-all duration-200 {chartType ===
               'pie'
-                ? 'bg-white text-gray-900 shadow-sm'
-                : 'text-gray-600 hover:text-gray-900'}"
+                ? 'bg-surface text-ink shadow-sm'
+                : 'text-ink-soft hover:text-ink'}"
               onclick={() => (chartType = 'pie')}
             >
               Pie Chart
@@ -60,8 +60,8 @@
               type="button"
               class="rounded-md px-3 py-1.5 text-sm font-medium transition-all duration-200 {chartType ===
               'bar'
-                ? 'bg-white text-gray-900 shadow-sm'
-                : 'text-gray-600 hover:text-gray-900'}"
+                ? 'bg-surface text-ink shadow-sm'
+                : 'text-ink-soft hover:text-ink'}"
               onclick={() => (chartType = 'bar')}
             >
               Bar Chart
@@ -73,32 +73,32 @@
       <!-- Stats summary -->
       <div class="lg:col-span-1">
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-2 lg:gap-4">
-          <div class="rounded-lg border border-green-200 bg-green-50 p-3 text-center lg:p-4">
-            <div class="text-2xl font-bold text-green-700 lg:text-3xl">{fulfilled}</div>
-            <div class="text-sm font-medium text-green-600">Fulfilled</div>
-            <div class="text-xs text-green-500">{Math.round((fulfilled / total) * 100) || 0}%</div>
+          <div class="rounded-lg border border-ok-line bg-ok-soft p-3 text-center lg:p-4">
+            <div class="text-2xl font-bold text-ok lg:text-3xl">{fulfilled}</div>
+            <div class="text-sm font-medium text-ok">Fulfilled</div>
+            <div class="text-xs text-ok">{Math.round((fulfilled / total) * 100) || 0}%</div>
           </div>
-          <div class="rounded-lg border border-red-200 bg-red-50 p-3 text-center lg:p-4">
-            <div class="text-2xl font-bold text-red-700 lg:text-3xl">{notFulfilled}</div>
-            <div class="text-sm font-medium text-red-600">Not Fulfilled</div>
-            <div class="text-xs text-red-500">{Math.round((notFulfilled / total) * 100) || 0}%</div>
+          <div class="rounded-lg border border-bad-line bg-bad-soft p-3 text-center lg:p-4">
+            <div class="text-2xl font-bold text-bad lg:text-3xl">{notFulfilled}</div>
+            <div class="text-sm font-medium text-bad">Not Fulfilled</div>
+            <div class="text-xs text-bad">{Math.round((notFulfilled / total) * 100) || 0}%</div>
           </div>
-          <div class="rounded-lg border border-orange-200 bg-orange-50 p-3 text-center lg:p-4">
-            <div class="text-2xl font-bold text-orange-700 lg:text-3xl">{rejected}</div>
-            <div class="text-sm font-medium text-orange-600">Rejected</div>
-            <div class="text-xs text-orange-500">{Math.round((rejected / total) * 100) || 0}%</div>
+          <div class="rounded-lg border border-line-strong bg-sunken p-3 text-center lg:p-4">
+            <div class="text-2xl font-bold text-ink-muted lg:text-3xl">{rejected}</div>
+            <div class="text-sm font-medium text-ink-muted">Rejected</div>
+            <div class="text-xs text-ink-muted">{Math.round((rejected / total) * 100) || 0}%</div>
           </div>
-          <div class="rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-center lg:p-4">
-            <div class="text-2xl font-bold text-yellow-700 lg:text-3xl">{undecided}</div>
-            <div class="text-sm font-medium text-yellow-600">Undecided</div>
-            <div class="text-xs text-yellow-500">{Math.round((undecided / total) * 100) || 0}%</div>
+          <div class="rounded-lg border border-warn-line bg-warn-soft p-3 text-center lg:p-4">
+            <div class="text-2xl font-bold text-warn lg:text-3xl">{undecided}</div>
+            <div class="text-sm font-medium text-warn">Undecided</div>
+            <div class="text-xs text-warn">{Math.round((undecided / total) * 100) || 0}%</div>
           </div>
           <div
-            class="col-span-2 rounded-lg border border-gray-200 bg-gray-50 p-3 text-center lg:col-span-2 lg:p-4"
+            class="col-span-2 rounded-lg border border-line bg-canvas p-3 text-center lg:col-span-2 lg:p-4"
           >
-            <div class="text-2xl font-bold text-gray-700 lg:text-3xl">{notYetEvaluated}</div>
-            <div class="text-sm font-medium text-gray-600">Not Yet Evaluated</div>
-            <div class="text-xs text-gray-500">
+            <div class="text-2xl font-bold text-ink-soft lg:text-3xl">{notYetEvaluated}</div>
+            <div class="text-sm font-medium text-ink-soft">Not Yet Evaluated</div>
+            <div class="text-xs text-ink-muted">
               {Math.round((notYetEvaluated / total) * 100) || 0}%
             </div>
           </div>
@@ -106,10 +106,10 @@
       </div>
     </div>
   {:else}
-    <div class="rounded-lg border border-gray-200 bg-gray-50 p-8 text-center">
-      <div class="text-gray-500">
+    <div class="rounded-lg border border-line bg-canvas p-8 text-center">
+      <div class="text-ink-muted">
         <svg
-          class="mx-auto h-12 w-12 text-gray-400"
+          class="mx-auto h-12 w-12 text-ink-muted"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -121,8 +121,8 @@
             d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
           />
         </svg>
-        <h3 class="mt-2 text-sm font-medium text-gray-900">No requirements data</h3>
-        <p class="mt-1 text-sm text-gray-500">Run an analysis to see requirements distribution.</p>
+        <h3 class="mt-2 text-sm font-medium text-ink">No requirements data</h3>
+        <p class="mt-1 text-sm text-ink-muted">Run an analysis to see requirements distribution.</p>
       </div>
     </div>
   {/if}

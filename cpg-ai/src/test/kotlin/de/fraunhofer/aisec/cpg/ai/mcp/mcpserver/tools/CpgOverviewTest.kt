@@ -71,4 +71,40 @@ class CpgOverviewTest {
         )
         assertEquals(listOf("main"), overview.entryPointCandidates.map { it.name })
     }
+
+    @Test
+    fun prototypesOfDefinedFunctionsAreNotExternal(@TempDir dir: Path) {
+        val source = dir.resolve("main.c")
+        source.writeText(
+            """
+            int helper(int x);
+            int helper(int x);
+            int ext(int x);
+            int ext(int x);
+
+            int helper(int x) { return ext(x); }
+
+            int main() {
+                printf("hello");
+                return helper(1);
+            }
+            """
+                .trimIndent()
+        )
+        val overview =
+            analyze(listOf(source.toFile()), dir, true) { it.registerLanguage<CLanguage>() }
+                .overview()
+
+        assertEquals(2, overview.definedFunctions, "main and helper are defined: $overview")
+        assertEquals(
+            2,
+            overview.externalFunctions,
+            "Only ext and printf are external, each counted once, and the prototypes of helper are not: $overview",
+        )
+        assertEquals(
+            setOf("ext", "printf"),
+            overview.externalFunctionsCalled.map { it.name }.toSet(),
+            "ext and printf are called, but not defined in the code: $overview",
+        )
+    }
 }

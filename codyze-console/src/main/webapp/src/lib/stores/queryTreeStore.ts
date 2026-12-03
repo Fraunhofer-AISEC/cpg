@@ -1,6 +1,7 @@
 // QueryTree store for lazy loading and caching
 import { writable } from 'svelte/store';
 import type { QueryTreeJSON, QueryTreeWithParentsJSON } from '$lib/types';
+import { ApiError, endpoints, getJson, postJson } from '$lib/api';
 
 // Cache for loaded QueryTrees
 const queryTreeCache = new Map<string, QueryTreeJSON>();
@@ -41,19 +42,7 @@ export async function loadQueryTrees(queryTreeIds: string[]): Promise<QueryTreeJ
 
     // Make parallel requests for all chunks
     const chunkPromises = chunks.map(async (chunk) => {
-      const response = await fetch('/api/querytrees', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(chunk)
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to load QueryTrees chunk: ${response.statusText}`);
-      }
-
-      return response.json() as Promise<QueryTreeJSON[]>;
+      return postJson<QueryTreeJSON[]>(endpoints.queryTreesBatch, chunk);
     });
 
     // Wait for all chunks to complete
@@ -105,16 +94,13 @@ export async function loadQueryTreeWithParents(
   queryTreeId: string
 ): Promise<QueryTreeWithParentsJSON | null> {
   try {
-    const response = await fetch(`/api/querytrees/${queryTreeId}/parents`);
-
-    if (!response.ok) {
-      if (response.status === 404) {
-        return null;
-      }
-      throw new Error(`Failed to load QueryTree with parents: ${response.statusText}`);
+    let result: QueryTreeWithParentsJSON;
+    try {
+      result = await getJson<QueryTreeWithParentsJSON>(endpoints.queryTreeParents(queryTreeId));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
     }
-
-    const result: QueryTreeWithParentsJSON = await response.json();
 
     // Cache the QueryTree
     queryTreeCache.set(result.queryTree.id, result.queryTree);

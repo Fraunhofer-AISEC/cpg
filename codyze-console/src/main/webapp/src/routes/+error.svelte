@@ -3,10 +3,10 @@
 </script>
 
 <div class="container mx-auto p-4">
-  <div class="rounded bg-red-100 p-3 text-red-700">
+  <div class="rounded bg-bad-soft p-3 text-bad">
     {page.error?.message}
   </div>
   <div class="mt-4">
-    <a href="/" class="text-blue-600 hover:underline">Back to Dashboard</a>
+    <a href="/" class="text-brand hover:underline">Back to Dashboard</a>
   </div>
 </div>

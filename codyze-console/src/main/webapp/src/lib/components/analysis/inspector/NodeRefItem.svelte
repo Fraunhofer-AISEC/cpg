@@ -22,26 +22,26 @@
   {#if leading}{@render leading()}{/if}
   <button
     type="button"
-    class="flex min-w-0 flex-1 flex-col rounded px-1.5 py-1 text-left hover:bg-gray-100"
+    class="flex min-w-0 flex-1 flex-col rounded px-1.5 py-1 text-left hover:bg-sunken"
     onclick={() => onSelect(ref)}
     title={ref.code}
   >
     <span class="flex min-w-0 items-center gap-1.5">
-      <span class="shrink-0 rounded bg-gray-100 px-1 font-mono text-[10px] text-gray-600"
-        >{ref.type}</span
+      <span class="shrink-0 rounded bg-sunken px-1 font-mono text-label text-ink-soft"
+        >{ref.overlayKind ?? ref.type}</span
       >
-      <span class="truncate text-xs font-medium text-gray-900">{ref.name || ref.code || '—'}</span>
+      <span class="truncate text-ui font-medium text-ink">{ref.name || ref.code || '—'}</span>
       {#if ref.isInferred}
         <span
-          class="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-700"
+          class="shrink-0 rounded border border-warn-line px-1 text-label text-warn"
           title="Inferred: not part of the analysed code">inferred</span
         >
       {/if}
       {#if label}
-        <span class="shrink-0 rounded bg-blue-50 px-1 text-[10px] text-blue-700">{label}</span>
+        <span class="shrink-0 rounded bg-sunken px-1 text-label text-ink-soft">{label}</span>
       {/if}
     </span>
-    <span class="flex min-w-0 gap-2 font-mono text-[10px] text-gray-400">
+    <span class="flex min-w-0 gap-2 font-mono text-label text-ink-muted">
       <span class="truncate">{ref.code}</span>
       <span class="ml-auto shrink-0">{location}</span>
     </span>

@@ -1,5 +1,6 @@
 import ApiService from './apiService';
 import type { LLMMessage } from '$lib/types';
+import { ApiError, endpoints, requestJson } from '$lib/api';
 
 export interface StreamingCallbacks {
   onChunk: (chunk: string) => void;
@@ -15,26 +16,27 @@ class LLMAgent {
     client: string,
     model: string,
     sessionId: string,
-    callbacks: StreamingCallbacks
+    callbacks: StreamingCallbacks,
+    signal?: AbortSignal
   ): Promise<void> {
     await this.apiService.streamPost(
-      '/api/chat',
-      { messages, client, model, sessionId },
+      endpoints.chatMessages(sessionId),
+      { messages, client, model },
       callbacks.onChunk,
       callbacks.onError,
-      callbacks.onComplete
+      callbacks.onComplete,
+      signal
     );
   }
   async createSession(): Promise<string> {
-    const response = await fetch('/api/chat/sessions', { method: 'POST' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    return (await response.json()).sessionId;
+    const { sessionId } = await requestJson<{ sessionId: string }>(endpoints.chatSessions, {
+      method: 'POST'
+    });
+    return sessionId;
   }
   async deleteSession(sessionId: string): Promise<void> {
-    const response = await fetch(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
-      method: 'DELETE'
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    const response = await fetch(endpoints.chatSession(sessionId), { method: 'DELETE' });
+    if (!response.ok) throw new ApiError(response.status, response.statusText);
   }
 }
 

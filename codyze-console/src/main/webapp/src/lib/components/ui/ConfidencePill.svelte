@@ -11,21 +11,21 @@
   const confidenceConfig = {
     UndecidedResult: {
       label: 'UndecidedResult',
-      bgColor: 'bg-yellow-100',
-      textColor: 'text-yellow-800',
-      borderColor: 'border-yellow-200'
+      bgColor: 'bg-warn-soft',
+      textColor: 'text-warn',
+      borderColor: 'border-warn-line'
     },
     RejectedResult: {
       label: 'RejectedResult',
-      bgColor: 'bg-red-100',
-      textColor: 'text-red-800',
-      borderColor: 'border-red-200'
+      bgColor: 'bg-bad-soft',
+      textColor: 'text-bad-strong',
+      borderColor: 'border-bad-line'
     },
     AcceptedResult: {
       label: 'AcceptedResult',
-      bgColor: 'bg-green-100',
-      textColor: 'text-green-800',
-      borderColor: 'border-green-200'
+      bgColor: 'bg-ok-soft',
+      textColor: 'text-ok',
+      borderColor: 'border-ok-line'
     }
   };
 

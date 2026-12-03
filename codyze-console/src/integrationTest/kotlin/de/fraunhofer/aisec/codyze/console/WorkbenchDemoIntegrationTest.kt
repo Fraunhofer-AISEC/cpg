@@ -34,8 +34,12 @@ import de.fraunhofer.aisec.cpg.graph.concepts.crypto.encryption.Secret
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
+import de.fraunhofer.aisec.cpg.serialization.GraphEdgeKind
+import de.fraunhofer.aisec.cpg.serialization.GraphNodeKind
+import de.fraunhofer.aisec.cpg.serialization.GraphSliceJSON
 import de.fraunhofer.aisec.cpg.serialization.NodeInfo
 import de.fraunhofer.aisec.cpg.serialization.NodePaths
+import de.fraunhofer.aisec.cpg.serialization.SliceCountsJSON
 import io.ktor.client.HttpClient
 import io.ktor.client.call.*
 import io.ktor.client.plugins.contentnegotiation.*
@@ -93,7 +97,7 @@ class WorkbenchDemoIntegrationTest {
 
         val component = result.components.single()
         val main = component.translationUnits.first { it.name.endsWith("main.c") }
-        val base = "/api/component/${component.name}/translation-unit/${main.id}"
+        val base = "/api/components/${component.name}/translation-units/${main.id}"
 
         // The key figures of app_main: get_key is external, and so is the call through the function
         // pointer
@@ -189,20 +193,20 @@ class WorkbenchDemoIntegrationTest {
         }
         val result =
             client
-                .post("/api/analyze") {
+                .post("/api/analyses") {
                     contentType(ContentType.Application.Json)
                     setBody(AnalyzeRequestJSON(sourceDir = demoDir, topLevel = demoDir))
                 }
                 .body<AnalysisResultJSON>()
         val component = result.components.single()
         val main = component.translationUnits.first { it.name.endsWith("main.c") }
-        val base = "/api/component/${component.name}/translation-unit/${main.id}"
+        val base = "/api/components/${component.name}/translation-units/${main.id}"
 
         val getKey = client.nodeAt(base, "get_key(&cfg)")
         val encrypt = client.nodeAt(base, "encrypt(key, buf, len)")
         val graph =
             client
-                .post("/api/graph/from-paths") {
+                .post("/api/graphs/paths") {
                     contentType(ContentType.Application.Json)
                     setBody(
                         NodePaths(
@@ -247,13 +251,13 @@ class WorkbenchDemoIntegrationTest {
         // The data and the control dependences of the call of encrypt, each on their own
         val dfg =
             client
-                .get("/api/node/${encrypt.node.id}/dfg?direction=backward&hops=2")
+                .get("/api/nodes/${encrypt.node.id}/dfg?direction=backward&hops=2")
                 .body<GraphSliceJSON>()
         assertTrue(dfg.edges.isNotEmpty() && dfg.edges.all { it.kind == GraphEdgeKind.DATA })
         assertTrue(dfg.nodes.any { "get_key" in it.code }, "nodes: ${dfg.nodes.map { it.code }}")
         val cdg =
             client
-                .get("/api/node/${encrypt.node.id}/cdg?direction=backward&hops=1")
+                .get("/api/nodes/${encrypt.node.id}/cdg?direction=backward&hops=1")
                 .body<GraphSliceJSON>()
         assertTrue(cdg.edges.isNotEmpty() && cdg.edges.all { it.kind == GraphEdgeKind.CONTROL })
         assertTrue(cdg.nodes.any { "cfg.secure" in it.code }, "nodes: ${cdg.nodes.map { it.code }}")
@@ -264,7 +268,7 @@ class WorkbenchDemoIntegrationTest {
             nodes.filter { it.kind != GraphNodeKind.STUB && it.node.fileName == "crypto.c" }
         val across =
             client
-                .get("/api/node/${getKey.node.id}/pdg?direction=forward&hops=3")
+                .get("/api/nodes/${getKey.node.id}/pdg?direction=forward&hops=3")
                 .body<GraphSliceJSON>()
         assertTrue(across.inCrypto().isNotEmpty(), "nodes: ${across.nodes.map { it.code }}")
         assertTrue(
@@ -274,7 +278,7 @@ class WorkbenchDemoIntegrationTest {
         val local =
             client
                 .get(
-                    "/api/node/${getKey.node.id}/pdg?direction=forward&hops=3&scope=intraprocedural"
+                    "/api/nodes/${getKey.node.id}/pdg?direction=forward&hops=3&scope=intraprocedural"
                 )
                 .body<GraphSliceJSON>()
         assertTrue(local.inCrypto().isEmpty(), "nodes: ${local.nodes.map { it.code }}")

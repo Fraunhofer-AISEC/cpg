@@ -45,9 +45,14 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Try
 import de.fraunhofer.aisec.cpg.graph.expressions.While
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import de.fraunhofer.aisec.cpg.sarif.Region
+import de.fraunhofer.aisec.cpg.serialization.GraphNodeKind
 import de.fraunhofer.aisec.cpg.serialization.Slice
 import de.fraunhofer.aisec.cpg.serialization.SliceDependence
 import de.fraunhofer.aisec.cpg.serialization.SliceDirection
+import de.fraunhofer.aisec.cpg.serialization.enclosingStatement
+import de.fraunhofer.aisec.cpg.serialization.sliceCounts
+import de.fraunhofer.aisec.cpg.serialization.statementGraph
+import de.fraunhofer.aisec.cpg.serialization.toStatementGraph
 import java.net.URI
 import kotlin.test.*
 

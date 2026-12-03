@@ -81,7 +81,11 @@ fun Server.addOverviewTool() {
 /** Computes the [CpgOverview] of this [TranslationResult]. */
 fun TranslationResult.overview(): CpgOverview {
     val functions = functions.filter { !it.isImplicit }
-    val (defined, external) = functions.partition { it.body != null }
+    val (defined, declared) = functions.partition { it.body != null }
+    // A declaration without a body is only external if its definition has none either: the
+    // prototype of a function defined in the code is not. A prototype or an inferred function
+    // also exists once per translation unit that includes or calls it, so count each name once.
+    val external = declared.filter { it.definition?.body == null }.distinctBy { it.name.toString() }
     val calls = calls
 
     // Calls that do not reach any function with a body, grouped by the name of the callee
