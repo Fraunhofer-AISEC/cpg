@@ -98,6 +98,20 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
      */
     var dialect: AbstractCLikeLanguage? = null
 
+    override val frontendConfiguration: CXXFrontendConfiguration by lazy {
+        when (val configured = config.frontendConfigurations[this::class]) {
+            null -> CXXFrontendConfiguration()
+            is CXXFrontendConfiguration -> configured
+            else -> {
+                LOGGER.warn(
+                    "Ignoring frontend configuration of type {}, expected a CXXFrontendConfiguration",
+                    configured::class.simpleName,
+                )
+                CXXFrontendConfiguration()
+            }
+        }
+    }
+
     /**
      * Creates an [IncludeFileContentProvider] which features an inclusion/exclusion list for header
      * files.
