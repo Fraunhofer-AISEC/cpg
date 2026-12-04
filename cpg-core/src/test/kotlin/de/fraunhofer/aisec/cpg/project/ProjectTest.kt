@@ -25,6 +25,7 @@
  */
 package de.fraunhofer.aisec.cpg.project
 
+import de.fraunhofer.aisec.cpg.TestFileLanguage
 import de.fraunhofer.aisec.cpg.TranslationResult.Companion.DEFAULT_APPLICATION_NAME
 import de.fraunhofer.aisec.cpg.frontends.TestLanguage
 import java.nio.file.Path
@@ -108,6 +109,22 @@ class ProjectTest {
         assertContains(project.config.exclusionPatternsByString, "tests")
         assertEquals(OperatingSystem.LINUX, project.config.targetEnvironment.os)
         assertEquals(64, project.config.targetEnvironment.architecture.bits)
+    }
+
+    @Test
+    fun testFilter(@TempDir tmp: Path) {
+        tmp.resolve("keep.file").writeText("")
+        tmp.resolve("drop.file").writeText("")
+
+        val project =
+            project(tmp) {
+                registerLanguage<TestFileLanguage>()
+                filter { it.name == "keep.file" }
+            }
+
+        assertEquals(1, project.config.sourceFileFilters.size)
+        val result = project.analyze()
+        assertEquals(listOf("keep.file"), result.translationUnits.map { it.name.toString() })
     }
 
     @Test

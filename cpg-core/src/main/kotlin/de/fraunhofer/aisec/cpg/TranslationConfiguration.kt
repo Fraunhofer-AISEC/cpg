@@ -135,6 +135,13 @@ private constructor(
     val exclusionPatternsByString: List<String>,
     /** A list of exclusion patterns using regular expressions to filter files and directories. */
     val exclusionPatternsByRegex: List<Regex>,
+    /**
+     * Predicates that a file found while walking a source directory must all satisfy to be
+     * analyzed. Complements [exclusionPatternsByString] and [exclusionPatternsByRegex] for cases
+     * that patterns cannot express well, such as an allow-list of files. Like the exclusion
+     * patterns, they do not apply to files that are given explicitly as source locations.
+     */
+    @JsonIgnore val sourceFileFilters: List<(File) -> Boolean>,
     /** Whether the type propagation system using [TypeObserver] should be disabled. */
     val disableTypeObserver: Boolean,
     /**
@@ -294,6 +301,7 @@ private constructor(
         private var maxPassExecutions = 5
         private val exclusionPatternsByRegex = mutableListOf<Regex>()
         private val exclusionPatternsByString = mutableListOf<String>()
+        private val sourceFileFilters = mutableListOf<(File) -> Boolean>()
         private var disableTypeObserver = false
         private var targetEnvironment = TargetEnvironment.host()
 
@@ -592,6 +600,22 @@ private constructor(
         }
 
         /**
+         * Adds a predicate that decides whether a file found while walking a source directory is
+         * analyzed. A file is only analyzed if all registered filters accept it. The filters only
+         * see files, not directories, and do not apply to files that are given explicitly as source
+         * locations.
+         *
+         * @param filter Returns `true` if the file should be analyzed. Example:
+         * ```
+         * sourceFileFilter { it.extension != "h" }
+         * ```
+         */
+        fun sourceFileFilter(filter: (File) -> Boolean): Builder {
+            sourceFileFilters.add(filter)
+            return this
+        }
+
+        /**
          * Loads and registers an additional [Language] based on a fully qualified class name (FQN).
          */
         @Throws(ConfigurationException::class)
@@ -844,6 +868,7 @@ private constructor(
                 maxPassExecutions,
                 exclusionPatternsByString,
                 exclusionPatternsByRegex,
+                sourceFileFilters,
                 disableTypeObserver,
                 targetEnvironment,
             )

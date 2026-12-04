@@ -141,4 +141,48 @@ class ExclusionTest {
         assertNotNull(tus)
         assertEquals(1, tus.size)
     }
+
+    @Test
+    fun testSourceFileFilter() {
+        val topLevel = File("src/test/resources/exclusion")
+        val result =
+            TranslationManager.builder()
+                .config(
+                    TranslationConfiguration.builder()
+                        .topLevel(topLevel)
+                        .sourceLocations(topLevel)
+                        .defaultPasses()
+                        // Filters only see files, so the walk still descends into tests/
+                        .sourceFileFilter { it.name == "test.file" }
+                        .registerLanguage<TestFileLanguage>()
+                        .build()
+                )
+                .build()
+                .analyze()
+                .get()
+
+        assertEquals(listOf("test.file"), result.translationUnits.map { it.name.toString() })
+    }
+
+    @Test
+    fun testSourceFileFiltersMustAllAccept() {
+        val topLevel = File("src/test/resources/exclusion")
+        val result =
+            TranslationManager.builder()
+                .config(
+                    TranslationConfiguration.builder()
+                        .topLevel(topLevel)
+                        .sourceLocations(topLevel)
+                        .defaultPasses()
+                        .sourceFileFilter { it.extension == "file" }
+                        .sourceFileFilter { it.name != "test.file" }
+                        .registerLanguage<TestFileLanguage>()
+                        .build()
+                )
+                .build()
+                .analyze()
+                .get()
+
+        assertEquals(listOf("a.file"), result.translationUnits.map { it.name.toString() })
+    }
 }
