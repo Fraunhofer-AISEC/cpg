@@ -25,8 +25,11 @@
  */
 package de.fraunhofer.aisec.cpg.frontends.cxx
 
+import de.fraunhofer.aisec.cpg.Profile
+import de.fraunhofer.aisec.cpg.frontends.Language
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
+import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
 import de.fraunhofer.aisec.cpg.graph.expressions.Cast
 import de.fraunhofer.aisec.cpg.graph.expressions.PointerDereference
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
@@ -131,5 +134,71 @@ class StdlibProfileTest : BaseTest() {
         val init = deref.variables["v"]?.initializer
         assertIs<PointerDereference>(init)
         assertIs<Cast>(init.input)
+    }
+
+    @Test
+    fun testTranslationConfigurationBuilderSymbolOrder() {
+        val file = File("src/test/resources/c/symbols.c")
+
+        val customSymbols = mapOf("macro(a,b)" to "((a) + (b))", "macro(c,d)" to "((c) - (d))")
+
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.symbols(customSymbols)
+            }
+        assertNotNull(tu)
+
+        val init = tu.functions["next"].variables["v"]?.initializer
+        assertIs<BinaryOperator>(init)
+        assertEquals("-", init.operatorCode, "Binary operation does not match minus (`-`).")
+    }
+
+    @Test
+    fun testProfileSymbolOrder() {
+        val file = File("src/test/resources/c/symbols.c")
+
+        val profileSymbols = mapOf("macro(e,f)" to "((e) * (f))", "macro(g,h)" to "((g) / (h))")
+
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.profile(
+                    object : Profile("custom") {
+                        override fun symbols(language: Language<*>): Map<String, String> =
+                            profileSymbols
+                    }
+                )
+            }
+        assertNotNull(tu)
+
+        val init = tu.functions["next"].variables["v"]?.initializer
+        assertIs<BinaryOperator>(init)
+        assertEquals("/", init.operatorCode, "Binary operation does not match division (`/`).")
+    }
+
+    @Test
+    fun testCombinedSymbolOrder() {
+        val file = File("src/test/resources/c/symbols.c")
+
+        val customSymbols = mapOf("macro(a,b)" to "((a) + (b))", "macro(c,d)" to "((c) - (d))")
+        val profileSymbols = mapOf("macro(e,f)" to "((e) * (f))", "macro(g,h)" to "((g) / (h))")
+
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.symbols(customSymbols)
+                it.profile(
+                    object : Profile("custom") {
+                        override fun symbols(language: Language<*>): Map<String, String> =
+                            profileSymbols
+                    }
+                )
+            }
+        assertNotNull(tu)
+
+        val init = tu.functions["next"].variables["v"]?.initializer
+        assertIs<BinaryOperator>(init)
+        assertEquals("-", init.operatorCode, "Binary operation does not match minus (`-`).")
     }
 }

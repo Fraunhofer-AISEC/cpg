@@ -255,7 +255,7 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
             includePaths.add(it.toPath().toAbsolutePath().toString())
         }
 
-        val symbols: HashMap<String, String> = HashMap()
+        val symbols: MutableMap<String, String> = LinkedHashMap()
         config.profiles.forEach { symbols.putAll(it.symbols(language)) }
         symbols.putAll(config.symbols)
 
