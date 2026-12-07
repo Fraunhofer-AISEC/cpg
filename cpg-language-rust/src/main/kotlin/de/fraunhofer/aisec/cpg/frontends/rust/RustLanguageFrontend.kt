@@ -41,7 +41,6 @@ import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import de.fraunhofer.aisec.cpg.sarif.Region
 import java.io.File
 import java.net.URI
-import kotlin.math.min
 import uniffi.rustast.RsAst
 import uniffi.rustast.RsPath
 import uniffi.rustast.RsType
@@ -60,13 +59,21 @@ class RustLanguageFrontend(ctx: TranslationContext, language: Language<RustLangu
     internal var patternHandler = PatternHandler(this)
 
     private lateinit var fileContent: String
+    private lateinit var fileBytes: ByteArray
+    /** The UTF-8 byte offset at which each line of [fileBytes] starts. */
+    private lateinit var lineStartOffsets: IntArray
     private lateinit var uri: URI
     private var lastLineNumber: Int = -1
     private var lastColumnLength: Int = -1
 
     @Throws(TranslationException::class)
     override fun parse(file: File): TranslationUnit {
-        fileContent = file.readText(Charsets.UTF_8)
+        fileBytes = file.readBytes()
+        fileContent = String(fileBytes, Charsets.UTF_8)
+        lineStartOffsets =
+            (listOf(0) +
+                    fileBytes.indices.filter { fileBytes[it] == '\n'.code.toByte() }.map { it + 1 })
+                .toIntArray()
         uri = file.toURI()
 
         // Extract the file length for later usage
@@ -176,26 +183,23 @@ class RustLanguageFrontend(ctx: TranslationContext, language: Language<RustLangu
 
     override fun locationOf(astNode: RsAst): PhysicalLocation? {
         val metaAstNode = astNode.astNode()
-        val contentBefore =
-            fileContent.substring(
-                0,
-                if (metaAstNode.startOffset.toInt() < fileContent.length)
-                    metaAstNode.startOffset.toInt()
-                else fileContent.length,
-            )
-        val upTo = contentBefore.split(lineSeparator)
-        val contentBeforeAndIn =
-            fileContent.substring(0, min(metaAstNode.endOffset.toInt(), fileContent.length))
-        val upToIncluding = contentBeforeAndIn.split(lineSeparator)
-        return PhysicalLocation(
-            uri,
-            Region(
-                upTo.size,
-                upTo.last().length + 1,
-                upToIncluding.size,
-                upToIncluding.last().length + 1,
-            ),
-        )
+        val (startLine, startColumn) = positionOf(metaAstNode.startOffset.toInt())
+        val (endLine, endColumn) = positionOf(metaAstNode.endOffset.toInt())
+        return PhysicalLocation(uri, Region(startLine, startColumn, endLine, endColumn))
+    }
+
+    /**
+     * The 1-based line and column of [byteOffset]. The parser reports UTF-8 byte offsets, whereas
+     * columns count characters (UTF-16 code units, as in [fileContent]); the two differ as soon as
+     * a line or the code before it contains a non-ASCII character.
+     */
+    private fun positionOf(byteOffset: Int): Pair<Int, Int> {
+        val offset = byteOffset.coerceIn(0, fileBytes.size)
+        val index = lineStartOffsets.binarySearch(offset)
+        val line = if (index >= 0) index else -index - 2
+        val lineStart = lineStartOffsets[line]
+        val column = String(fileBytes, lineStart, offset - lineStart, Charsets.UTF_8).length + 1
+        return line + 1 to column
     }
 
     fun handlePathForRef(rsPath: RsPath): Name? {
