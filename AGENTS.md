@@ -60,19 +60,20 @@ pnpm run build
 - Formatting is done by spotless with **ktfmt (kotlinlang style)**. Run `./gradlew spotlessApply` instead of hand-formatting.
 - Every source file needs the Apache 2.0 license header. `spotlessApply` adds it to new files.
 - Prefer Kotlin idioms over Java-style patterns.
-- Import types instead of writing fully qualified names in code (`PrintWriter`, not `java.io.PrintWriter`). Qualify a name only to resolve a clash, e.g. CPG's and sarif4k's `PhysicalLocation`.
+- Import types instead of writing fully qualified names in code (`PrintWriter`, not `java.io.PrintWriter`). Qualify a name only to resolve a clash, e.g. CPG's and sarif4k's `PhysicalLocation`. When you name a new type, avoid names that already exist in the CPG or its dependencies, so that it never needs qualifying.
 
 ### Tests
 
 - JUnit 5 with `kotlin.test` assertions (not JUnit assertions directly).
 - Name test methods in camelCase with a `test` prefix, as most of the repository does: `fun testResolveMemberCall()`, not ``fun `resolves a member call`()``.
-- Use the helpers in `cpg-core` test fixtures (`cpg-core/src/testFixtures/.../test/TestUtils.kt`) before writing your own: `analyze(...)`, `analyzeAndGetFirstTU(...)`, `assertLocalName`, `assertFullName`, `assertRefersTo`, `assertInvokes`.
+- Reuse existing test helpers before writing your own: look in the `cpg-core` test fixtures (`cpg-core/src/testFixtures/`) and in the tests of the module you change. The most common ones are in `TestUtils.kt`: `analyze(...)`, `analyzeAndGetFirstTU(...)`, `assertLocalName`, `assertFullName`, `assertRefersTo`, `assertInvokes`.
 - Assertions on the DFG, EOG or CDG belong in `cpg-core` tests, not in language frontend tests. Frontend tests check what the frontend produces.
 - To test non-public code, make it `internal` rather than `public`. `src/test` can see `internal` members, `src/integrationTest` cannot.
 
 ### Comments and KDoc
 
 - Write KDoc for public APIs.
+- Keep comments short. Comment inline only what the code does not already say, such as a non-obvious reason or constraint; do not restate what a line does.
 - Describe what the code does and any non-obvious reason, in terms of the code itself. Leave out the history of the change, debugging stories and discussions ("previously…", "as discussed"); they belong in the commit message or PR description. Keep examples general, not copied from a chat or demo.
 - Only state a reason that you have checked, here and in commit messages and PR descriptions. A wrong "why" is worse than none.
 
