@@ -25,8 +25,12 @@
  */
 package de.fraunhofer.aisec.cpg.project
 
+import de.fraunhofer.aisec.cpg.TranslationConfiguration
 import de.fraunhofer.aisec.cpg.TranslationResult.Companion.DEFAULT_APPLICATION_NAME
 import de.fraunhofer.aisec.cpg.frontends.TestLanguage
+import de.fraunhofer.aisec.cpg.passes.ControlFlowSensitiveDFGPass
+import de.fraunhofer.aisec.cpg.passes.PointsToPass
+import de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -307,5 +311,40 @@ class ProjectTest {
             }
 
         assertFalse(project.config.loadIncludes)
+    }
+
+    @Test
+    fun testTranslationModifierCanDisablePointsToAnalysis(@TempDir tmp: Path) {
+        val file = tmp.resolve("main.test")
+        file.writeText("")
+
+        val project =
+            Project.from(file) {
+                registerLanguage<TestLanguage>()
+                translation { it.disablePointsToAnalysis() }
+            }
+
+        assertFalse(PointsToPass::class in project.config.flatRegisteredPasses)
+        assertTrue(ControlFlowSensitiveDFGPass::class in project.config.flatRegisteredPasses)
+    }
+
+    @Test
+    fun testPassRegisteredByTranslationModifierKeepsDependencyOrder(@TempDir tmp: Path) {
+        val file = tmp.resolve("main.test")
+        file.writeText("")
+
+        val project =
+            Project.from(file) {
+                registerLanguage<TestLanguage>()
+                translation { it.registerPass<ProgramDependenceGraphPass>() }
+            }
+        val expected =
+            TranslationConfiguration.builder()
+                .defaultPasses()
+                .registerPass<ProgramDependenceGraphPass>()
+                .registerLanguage<TestLanguage>()
+                .build()
+
+        assertEquals(expected.registeredPasses, project.config.registeredPasses)
     }
 }
