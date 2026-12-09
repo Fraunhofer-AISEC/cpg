@@ -10,5 +10,14 @@ class Foo:
     def make(klass):
         return klass()
 
+    @classmethod
+    def call_other(cls, v):
+        return cls.from_value(v)
+
     def call_self(self):
         return self()
+
+    @classmethod
+    def reassign_cls(cls):
+        cls = Other
+        return cls()

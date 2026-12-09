@@ -263,7 +263,15 @@ interface HasFunctionStyleCasts : HasCallAmbiguity
  * need to employ an additional pass ([ResolveCallAmbiguityPass]) after the initial language
  * frontends are done.
  */
-interface HasFunctionStyleConstruction : HasCallAmbiguity
+interface HasFunctionStyleConstruction : HasCallAmbiguity {
+    /**
+     * Returns the [Record] that a class-bound receiver (e.g. Python `@classmethod`'s `cls`)
+     * denotes, or `null` if [decl] is not a class-bound receiver in this language. Used by
+     * [ResolveCallAmbiguityPass] to recognize a receiver call like `cls()` as a construction.
+     * Default: no language models a class-bound receiver, so `null`.
+     */
+    fun classObjectOf(decl: Declaration): Record? = null
+}
 
 /**
  * A language trait that specifies that this language allowed overloading functions, meaning that

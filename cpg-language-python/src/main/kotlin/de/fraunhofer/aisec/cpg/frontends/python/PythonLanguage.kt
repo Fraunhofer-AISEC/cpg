@@ -371,6 +371,14 @@ open class PythonLanguage :
      * A `@classmethod` receiver (tagged with [MODIFIER_CLASS_RECEIVER]) denotes the defining
      * [Record] — at runtime `cls` is the class object. We return the record from the receiver's
      * type so that `cls()` can be recognized as a construction.
+     *
+     * Approximation: this returns the *defining* class, not the most-derived subclass through which
+     * a classmethod is accessed at runtime (e.g. `Sub.from_value()` still constructs `Base`). That
+     * runtime fact depends on the access site; no static IR surveyed captures it.
+     *
+     * Known limitation: if `cls` is reassigned in the body (e.g. `cls = Other; cls()`), the name
+     * still resolves to the tagged receiver variable, so the call still constructs the defining
+     * class rather than `Other`.
      */
     override fun classObjectOf(decl: Declaration): Record? {
         if (decl is Variable && MODIFIER_CLASS_RECEIVER in decl.modifiers) {

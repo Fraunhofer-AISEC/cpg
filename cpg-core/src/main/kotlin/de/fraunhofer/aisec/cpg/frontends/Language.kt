@@ -45,7 +45,6 @@ import de.fraunhofer.aisec.cpg.graph.component
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.Namespace
-import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.edges.ast.TemplateArguments
 import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
@@ -219,13 +218,6 @@ abstract class Language<T : LanguageFrontend<*, *>>() : Node() {
      * record members. The default does nothing, so a language that models neither is unaffected.
      */
     open fun applyModifiers(declaration: Declaration, scope: Scope?) {}
-
-    /**
-     * Returns the [Record] that a class-bound receiver (e.g. Python `@classmethod`'s `cls`)
-     * denotes, or `null` if [decl] is not a class-bound receiver in this language. Default: no
-     * language models a class-bound receiver, so `null`.
-     */
-    open fun classObjectOf(decl: Declaration): Record? = null
 
     override fun equals(other: Any?): Boolean {
         return other?.javaClass == this.javaClass

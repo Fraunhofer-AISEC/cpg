@@ -676,8 +676,7 @@ class PythonFrontendTest : BaseTest() {
             "@classmethod receiver must carry the class-receiver modifier",
         )
         // The instance-method `__init__` receiver must NOT carry it.
-        val init =
-            foo.constructors.firstOrNull { it.name.localName == PythonLanguage.IDENTIFIER_INIT }
+        val init = foo.constructors[PythonLanguage.IDENTIFIER_INIT]
         assertNotNull(init)
         val selfRecv = init.receiver
         assertNotNull(selfRecv)
@@ -703,8 +702,7 @@ class PythonFrontendTest : BaseTest() {
         val clsCall = (retStmt as? Return)?.returnValue
         assertIs<Construction>(clsCall, "cls(v) inside a @classmethod must construct")
         assertEquals(foo, clsCall.instantiates, "cls() must instantiate the defining class")
-        val init =
-            foo.constructors.firstOrNull { it.name.localName == PythonLanguage.IDENTIFIER_INIT }
+        val init = foo.constructors[PythonLanguage.IDENTIFIER_INIT]
         assertNotNull(init, "constructors: ${foo.constructors.map { it.name.localName }}")
         assertEquals(init, clsCall.constructor, "cls(v) must resolve to the class's constructor")
     }
@@ -731,6 +729,32 @@ class PythonFrontendTest : BaseTest() {
     }
 
     @Test
+    fun testClassMethodClsMemberAccessResolves() {
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("classmethod.py").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val foo = result.records["Foo"]
+        assertNotNull(foo)
+        val fromValue = foo.methods["from_value"]
+        assertNotNull(fromValue)
+        val callOther = foo.methods["call_other"]
+        assertNotNull(callOther)
+        // cls.from_value(v) must resolve to the class's from_value classmethod — member access
+        // on the class-bound receiver keys off base.type.root.recordDeclaration, which the
+        // receiver's instance ObjectType already carries.
+        val retStmt = (callOther.body as? Block)?.statements?.lastOrNull()
+        val retCall = (retStmt as? Return)?.returnValue
+        assertIs<MemberCall>(retCall, "cls.from_value(v) should be a MemberCall")
+        assertInvokes(retCall, fromValue, "cls.from_value must resolve to the class's classmethod")
+    }
+
+    @Test
     fun testInstanceMethodSelfDoesNotConstruct() {
         val topLevel = Path.of("src", "test", "resources", "python")
         val result =
@@ -751,6 +775,34 @@ class PythonFrontendTest : BaseTest() {
         val retExpr = (retStmt as? Return)?.returnValue
         assertIsNot<Construction>(retExpr, "self() must NOT construct — self is not class-bound")
         assertIs<Call>(retExpr, "self() should stay a plain Call")
+    }
+
+    @Test
+    fun testClassMethodReassignedClsStillConstructs() {
+        // Known limitation: if cls is reassigned in the body (e.g. `cls = Other; cls()`),
+        // the name still resolves to the tagged receiver variable, so the call still
+        // constructs the defining class (Foo) rather than Other. This test pins today's
+        // behavior so a future reassignment-tracking fix would surface as a test change.
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("classmethod.py").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val foo = result.records["Foo"]
+        assertNotNull(foo)
+        val reassign = foo.methods["reassign_cls"]
+        assertNotNull(reassign)
+        val retStmt = (reassign.body as? Block)?.statements?.lastOrNull()
+        val retExpr = (retStmt as? Return)?.returnValue
+        assertIs<Construction>(
+            retExpr,
+            "cls() still constructs after reassignment (known limitation)",
+        )
+        assertEquals(foo, retExpr.instantiates, "still instantiates Foo, not Other")
     }
 
     @Test
