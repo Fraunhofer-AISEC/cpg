@@ -143,11 +143,9 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
                 newFunction(name = s.name, rawNode = s)
             }
 
-        // Read decorators (translated into CPG "annotations") before entering the function's
-        // scope: Python evaluates decorators in the *enclosing* scope, so a decorator name must
-        // not resolve against the function's own parameters or locals. Reading them here (before
-        // enterScope) also lets applyModifiers below see the annotations, e.g. to set isStatic for
-        // @staticmethod.
+        // Decorators (translated into CPG "annotations") are handled before entering the scope of
+        // `func`: Python evaluates them, including their arguments, in the enclosing scope, and
+        // applyModifiers below needs them (e.g., for @staticmethod).
         func.annotations += handleAnnotations(s)
 
         // Let the language turn the declaration's "modifiers" into semantics. For Python this
@@ -207,8 +205,9 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
         // both in positional and keyword style.
         var positionalArguments = args.posonlyargs + args.args
 
-        // Handle receiver if it exists and if it is not a static method
-        if (recordDeclaration != null && !hasDecorator(func, "staticmethod")) {
+        // Handle receiver if it exists and if it is not a static method (isStatic is set by
+        // applyModifiers from the @staticmethod decorator)
+        if (recordDeclaration != null && !func.isStatic) {
             handleReceiverArgument(positionalArguments, args, func, recordDeclaration)
             // Skip the receiver argument for further processing
             positionalArguments = positionalArguments.drop(1)
@@ -375,13 +374,6 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
     ): Collection<Annotation> {
         return handleDeclaratorList(node, node.decorator_list)
     }
-
-    /**
-     * Returns true if [func] has a decorator/annotation with the given [name] (e.g.
-     * `staticmethod`).
-     */
-    internal fun hasDecorator(func: Function, name: String): Boolean =
-        func.annotations.any { it.name.localName == name }
 
     fun handleDeclaratorList(
         node: Python.AST.WithLocation,
