@@ -33,6 +33,7 @@ import de.fraunhofer.aisec.cpg.graph.Name
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.Visibility
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration
+import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.Parameter
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
@@ -355,6 +356,14 @@ open class PythonLanguage :
     override fun applyModifiers(declaration: Declaration, scope: Scope?) {
         if (scope is RecordScope) {
             declaration.visibility = visibilityForName(declaration.name.localName)
+        }
+        // @staticmethod has no implicit receiver; mirror this in the CPG's isStatic flag, the
+        // same place the Java frontend populates it from the `static` keyword.
+        if (
+            declaration is Function &&
+                declaration.annotations.any { it.name.localName == "staticmethod" }
+        ) {
+            declaration.isStatic = true
         }
     }
 

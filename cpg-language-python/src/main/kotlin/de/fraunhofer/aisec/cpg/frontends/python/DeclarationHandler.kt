@@ -144,6 +144,13 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
                 newFunction(name = s.name, rawNode = s)
             }
 
+        // Read decorators (translated into CPG "annotations") before entering the function's
+        // scope: Python evaluates decorators in the *enclosing* scope, so a decorator name must
+        // not resolve against the function's own parameters or locals. Reading them here (before
+        // enterScope) also lets applyModifiers below see the annotations, e.g. to set isStatic for
+        // @staticmethod.
+        func.annotations += handleAnnotations(s)
+
         // Let the language turn the declaration's "modifiers" into semantics. For Python this
         // projects the PEP 8 naming convention onto the visibility of record members (methods,
         // constructors and operators); free functions keep the default [Visibility.UNKNOWN]. We
@@ -154,15 +161,6 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
         frontend.scopeManager.enterScope(func)
 
         frontend.statementHandler.addAsyncWarning(s, func)
-
-        // Handle decorators (which are translated into CPG "annotations")
-        func.annotations += handleAnnotations(s)
-
-        // @staticmethod has no implicit receiver; the CPG's isStatic flag mirrors the
-        // static modifier (like the Java frontend sets it from the static keyword).
-        if (hasDecorator(func, "staticmethod")) {
-            func.isStatic = true
-        }
 
         // Handle return type and calculate function type
         if (func is Constructor) {
