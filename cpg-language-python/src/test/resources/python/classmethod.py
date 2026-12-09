@@ -9,3 +9,6 @@ class Foo:
     @classmethod
     def make(klass):
         return klass()
+
+    def call_self(self):
+        return self()

@@ -225,7 +225,7 @@ abstract class Language<T : LanguageFrontend<*, *>>() : Node() {
      * denotes, or `null` if [decl] is not a class-bound receiver in this language. Default: no
      * language models a class-bound receiver, so `null`.
      */
-    open fun classObjectOf(decl: Declaration?): Record? = null
+    open fun classObjectOf(decl: Declaration): Record? = null
 
     override fun equals(other: Any?): Boolean {
         return other?.javaClass == this.javaClass

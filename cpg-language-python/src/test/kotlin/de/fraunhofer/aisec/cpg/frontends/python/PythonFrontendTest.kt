@@ -743,12 +743,14 @@ class PythonFrontendTest : BaseTest() {
             }
         val foo = result.records["Foo"]
         assertNotNull(foo)
-        val init =
-            foo.constructors.firstOrNull { it.name.localName == PythonLanguage.IDENTIFIER_INIT }
-        assertNotNull(init)
-        val self = init.receiver
-        assertNotNull(self)
-        assertFalse(PythonLanguage.MODIFIER_CLASS_RECEIVER in self.modifiers)
+        // A plain instance-method `self()` must NOT be converted to a Construction —
+        // only class-bound receivers (cls) construct.
+        val callSelf = foo.methods["call_self"]
+        assertNotNull(callSelf)
+        val retStmt = (callSelf.body as? Block)?.statements?.lastOrNull()
+        val retExpr = (retStmt as? Return)?.returnValue
+        assertIsNot<Construction>(retExpr, "self() must NOT construct — self is not class-bound")
+        assertIs<Call>(retExpr, "self() should stay a plain Call")
     }
 
     @Test

@@ -363,7 +363,7 @@ open class PythonLanguage :
      * [Record] — at runtime `cls` is the class object. We return the record from the receiver's
      * type so that `cls()` can be recognized as a construction.
      */
-    override fun classObjectOf(decl: Declaration?): Record? {
+    override fun classObjectOf(decl: Declaration): Record? {
         if (decl is Variable && MODIFIER_CLASS_RECEIVER in decl.modifiers) {
             return decl.type.root.recordDeclaration
         }
