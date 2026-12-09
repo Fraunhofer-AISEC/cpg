@@ -64,25 +64,132 @@ private val log =
  * `null`, so many raw branches collapse onto the same (typically much shorter) non-null `List<T>`,
  * and the result `Set` deduplicates them -- but [maxDepth] should still be kept small (e.g. 3-6) on
  * non-trivial graphs.
+ *
+ * Implementation notes (performance): each element of [starts] is explored on its own coroutine,
+ * since the branches below different starts never interact. [maxExplorationSteps] bounds the
+ * exhaustive exploration of a single start: once it has consumed that many DFS calls, every branch
+ * still open at that point is cut short exactly as if it had just run out of [maxDepth], and a
+ * warning is logged. The already-completed parts of the result are returned as-is; nothing throws
+ * and the other elements of [starts] are unaffected. The result for the truncated start is a
+ * best-effort, possibly-incomplete subset of the true complete set -- treat a truncation warning as
+ * a signal to lower [maxDepth], not as a transient error to retry.
+ *
+ * [maxWallClockMillis] is an optional *additional* safety net on top of [maxExplorationSteps], for
+ * callers that care about a hard wall-clock deadline (e.g. a CI time budget) more than exact
+ * reproducibility: once that many milliseconds have elapsed since this call began -- a single
+ * deadline shared by every element of [starts], not a fresh budget per element -- each one still
+ * exploring is truncated the same way [maxExplorationSteps] truncates it. Sharing one deadline
+ * matters because [starts] are explored concurrently on [Dispatchers.Default], which only has as
+ * many worker threads as CPU cores: with more elements in [starts] than that, later ones wait for
+ * an earlier batch to finish before they even start, and a per-element deadline would let each
+ * batch consume its own full budget, making the actual wall-clock bound a multiple of
+ * [maxWallClockMillis] instead of [maxWallClockMillis] itself. Unlike [maxExplorationSteps], this
+ * makes the result non-deterministic. Defaults to 10 minutes as a safety net; pass `null` to
+ * disable it and rely solely on the deterministic [maxDepth]/[maxExplorationSteps] budgets when
+ * exact reproducibility matters more than a hard deadline.
  */
 fun <T> collectConceptSequences(
     starts: Set<Node>,
     maxDepth: Int,
     predicate: (Node) -> T?,
+    maxExplorationSteps: Long = 500_000L,
+    maxWallClockMillis: Long? = 600_000L,
+): Set<List<T>> = runBlocking {
+    // Computed once, before any coroutine is dispatched, so the deadline is a single point in
+    // time shared by every element of [starts] -- see [collectMaximalConceptSequences] for the
+    // full rationale.
+    val deadlineNanos = maxWallClockMillis?.let { System.nanoTime() + it * 1_000_000L }
+    starts
+        .map { start ->
+            async(Dispatchers.Default) {
+                collectConceptSequencesFrom(
+                    start,
+                    maxDepth,
+                    predicate,
+                    maxExplorationSteps,
+                    maxWallClockMillis,
+                    deadlineNanos,
+                )
+            }
+        }
+        // Built directly into one Set, instead of flatten()-ing into an intermediate List first:
+        // with a lot of overlap between starts' results (a common case, since different starts
+        // often reach the same downstream nodes), that intermediate List would carry duplicates
+        // that are immediately thrown away by a subsequent toSet() anyway.
+        .awaitAll()
+        .fold(mutableSetOf<List<T>>()) { acc, sequences -> acc.apply { addAll(sequences) } }
+}
+
+/**
+ * Explores [start] alone (see [collectConceptSequences]) and returns the resulting set of
+ * sequences. Split out so each start can run on its own coroutine independently.
+ */
+private fun <T> collectConceptSequencesFrom(
+    start: Node,
+    maxDepth: Int,
+    predicate: (Node) -> T?,
+    maxExplorationSteps: Long,
+    maxWallClockMillis: Long?,
+    deadlineNanos: Long?,
 ): Set<List<T>> {
     val results = mutableSetOf<List<T>>()
 
+    // A per-start call counter, checked on every [dfs] invocation. Once it crosses
+    // [maxExplorationSteps] (see [collectConceptSequences]'s KDoc), every branch still open is
+    // truncated -- treated as having run out of depth -- instead of continuing to explore, so a
+    // pathological branching-factor^maxDepth blowup degrades to a fast, logged, partial result
+    // instead of a silent, very long (but technically finite) hang.
+    var steps = 0L
+    var budgetExceeded = false
+
     fun dfs(node: Node, depth: Int, onBranch: MutableSet<Node>, sequence: MutableList<T>) {
+        if (!budgetExceeded) {
+            ++steps
+            val stepBudgetExceeded = steps > maxExplorationSteps
+            // Checking the clock on every step would dominate runtime on cheap steps, so it's only
+            // sampled every 4096 steps -- plenty fine-grained relative to [maxExplorationSteps].
+            val wallClockExceeded =
+                deadlineNanos != null &&
+                    (steps and 0xFFFL) == 0L &&
+                    System.nanoTime() >= deadlineNanos
+            if (stepBudgetExceeded || wallClockExceeded) {
+                budgetExceeded = true
+                log.warn(
+                    "collectConceptSequences: exploration from {} truncated after {} steps " +
+                        "(maxDepth={}) because its {} was exceeded; truncating all branches " +
+                        "still open at this point as if they had run out of depth. The returned " +
+                        "sequences for this start are a best-effort, possibly-incomplete subset " +
+                        "of the true complete set.",
+                    start,
+                    steps,
+                    maxDepth,
+                    if (wallClockExceeded) "wall-clock deadline ($maxWallClockMillis ms)"
+                    else "step budget ($maxExplorationSteps steps)",
+                )
+            }
+        }
+
         val hit = predicate(node)
         if (hit != null) sequence.add(hit)
 
-        val neighbors =
-            if (depth >= maxDepth) emptyList() else node.nextPDG.filter { it !in onBranch }
+        // Count live edges without allocating a filtered list: this runs once per node per
+        // branch, so avoiding the intermediate List (and the extra nextPDG wrapper allocation
+        // node.nextPDG.filter{} would need) matters given how often dfs() can run. Iterating
+        // nextPDGEdges directly also skips that wrapper, since it's the already-cached
+        // collection nextPDG itself has to allocate a view over on every access.
+        var liveEdgeCount = 0
+        if (depth < maxDepth && !budgetExceeded) {
+            for (edge in node.nextPDGEdges) {
+                if (edge.end !in onBranch) liveEdgeCount++
+            }
+        }
 
-        if (neighbors.isEmpty()) {
+        if (liveEdgeCount == 0) {
             results.add(sequence.toList())
         } else {
-            neighbors.forEach { next ->
+            for (edge in node.nextPDGEdges) {
+                val next = edge.end
+                if (next in onBranch) continue
                 onBranch.add(next)
                 dfs(next, depth + 1, onBranch, sequence)
                 onBranch.remove(next)
@@ -92,7 +199,7 @@ fun <T> collectConceptSequences(
         if (hit != null) sequence.removeAt(sequence.lastIndex)
     }
 
-    starts.forEach { start -> dfs(start, 0, identitySetOf(start), mutableListOf()) }
+    dfs(start, 0, identitySetOf(start), mutableListOf())
 
     return results
 }
