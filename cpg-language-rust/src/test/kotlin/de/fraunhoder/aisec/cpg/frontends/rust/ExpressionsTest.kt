@@ -783,4 +783,30 @@ class ExpressionsTest {
         assertEquals(1, (rangeInclusiveBoth.floor as? Literal<*>)?.value)
         assertEquals(3, (rangeInclusiveBoth.ceiling as? Literal<*>)?.value)
     }
+
+    /**
+     * `gen` is a reserved keyword in edition 2024, but a valid identifier in earlier editions.
+     * librustast parses files as edition 2024, so a prefix expression over a `gen` operand
+     * partially parses and has no operand; it must degrade to a [ProblemExpression] instead of
+     * crashing the analysis (#3133).
+     */
+    @Test
+    fun testPrefixWithGenOperand() {
+        val topLevel = Path.of("src", "test", "resources")
+        val tu =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("gen_identifier.rs").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<RustLanguage>()
+            }
+        assertNotNull(tu)
+
+        // `let y = !gen;` partially parses: the operand is lost, so the whole prefix expression
+        // degrades to a ProblemExpression (as in handleBinExpr/handleIndexExpr), which becomes
+        // the initializer of y
+        val initializer = tu.functions["prefix_gen"].variables["y"]?.initializer
+        assertIs<ProblemExpression>(initializer)
+    }
 }
