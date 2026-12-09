@@ -422,6 +422,14 @@ open class PythonLanguage :
         const val MODIFIER_KEYWORD_ONLY_ARGUMENT = "kwonlyarg"
 
         /**
+         * A "modifier" marking a method receiver as the class itself (Python `@classmethod`). At
+         * runtime `cls` is the class object; we model it as the defining [Record] (see
+         * [PythonLanguage.classObjectOf]). Stored in the receiver [Variable]'s
+         * [HasModifiers.modifiers].
+         */
+        const val MODIFIER_CLASS_RECEIVER = "classreceiver"
+
+        /**
          * The initialization identifier of python, used for constructors and as name for module
          * initialization.
          */

@@ -655,6 +655,35 @@ class PythonFrontendTest : BaseTest() {
     }
 
     @Test
+    fun testClassMethodReceiverTagged() {
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("classmethod.py").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val foo = result.records["Foo"]
+        assertNotNull(foo)
+        val fromValue = foo.methods["from_value"]
+        assertNotNull(fromValue)
+        val recv = fromValue.receiver
+        assertNotNull(recv, "@classmethod must still have a receiver (the class)")
+        assertTrue(
+            PythonLanguage.MODIFIER_CLASS_RECEIVER in recv.modifiers,
+            "@classmethod receiver must carry the class-receiver modifier",
+        )
+        // The instance-method `__init__` receiver must NOT carry it.
+        val init = foo.constructors.singleOrNull()
+        assertNotNull(init)
+        val selfRecv = init.receiver
+        assertNotNull(selfRecv)
+        assertFalse(PythonLanguage.MODIFIER_CLASS_RECEIVER in selfRecv.modifiers)
+    }
+
+    @Test
     fun testIssue432() {
         val topLevel = Path.of("src", "test", "resources", "python")
         val tu =
