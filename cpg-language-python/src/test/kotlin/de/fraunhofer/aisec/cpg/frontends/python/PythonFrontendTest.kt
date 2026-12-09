@@ -638,6 +638,23 @@ class PythonFrontendTest : BaseTest() {
     }
 
     @Test
+    fun testStaticMethodIsStatic() {
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(listOf(topLevel.resolve("foobar.py").toFile()), topLevel, true) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val foobar = result.records["Foobar"]
+        assertNotNull(foobar)
+        val foo = foobar.methods["foo"]
+        assertNotNull(foo)
+        assertTrue(foo.isStatic, "@staticmethod method should have isStatic == true")
+        val bar = foobar.methods["bar"]
+        assertNotNull(bar)
+        assertFalse(bar.isStatic)
+    }
+
+    @Test
     fun testIssue432() {
         val topLevel = Path.of("src", "test", "resources", "python")
         val tu =

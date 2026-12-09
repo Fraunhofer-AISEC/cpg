@@ -157,6 +157,12 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
         // Handle decorators (which are translated into CPG "annotations")
         func.annotations += handleAnnotations(s)
 
+        // @staticmethod has no implicit receiver; the CPG's isStatic flag mirrors the
+        // static modifier (like the Java frontend sets it from the static keyword).
+        if (hasDecorator(func, "staticmethod")) {
+            func.isStatic = true
+        }
+
         // Handle return type and calculate function type
         if (func is Constructor) {
             // Return type of the constructor is always its record declaration type
@@ -204,10 +210,7 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
         var positionalArguments = args.posonlyargs + args.args
 
         // Handle receiver if it exists and if it is not a static method
-        if (
-            recordDeclaration != null &&
-                func.annotations.none { it.name.localName == "staticmethod" }
-        ) {
+        if (recordDeclaration != null && !hasDecorator(func, "staticmethod")) {
             handleReceiverArgument(positionalArguments, args, func, recordDeclaration)
             // Skip the receiver argument for further processing
             positionalArguments = positionalArguments.drop(1)
@@ -374,6 +377,13 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
     ): Collection<Annotation> {
         return handleDeclaratorList(node, node.decorator_list)
     }
+
+    /**
+     * Returns true if [func] has a decorator/annotation with the given [name] (e.g.
+     * `staticmethod`).
+     */
+    internal fun hasDecorator(func: Function, name: String): Boolean =
+        func.annotations.any { it.name.localName == name }
 
     fun handleDeclaratorList(
         node: Python.AST.WithLocation,
