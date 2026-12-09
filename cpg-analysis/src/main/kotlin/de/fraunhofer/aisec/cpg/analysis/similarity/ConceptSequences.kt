@@ -143,23 +143,39 @@ fun <T> collectConceptSequences(
  *
  * [maxWallClockMillis] is an optional *additional* safety net on top of [maxExplorationSteps], for
  * callers that care about a hard wall-clock deadline (e.g. a CI time budget) more than exact
- * reproducibility: once that many milliseconds have elapsed since a given [starts] element began
- * exploring, it is truncated the same way [maxExplorationSteps] truncates it (every branch still
- * open at that point is cut short as if it had just run out of [maxDepth], and already-completed
- * branches are kept). Unlike [maxExplorationSteps], this makes the result non-deterministic -- the
- * same graph can truncate at a different point, or not at all, depending on machine speed and load
- * at the time it ran, which breaks the "same graph always yields the same score" property the rest
- * of this similarity pipeline otherwise guarantees. Leave it `null` (the default, meaning disabled)
- * unless an operational deadline outweighs that guarantee for your use case; prefer tuning
- * [maxDepth]/[maxExplorationSteps] first, since those stay deterministic.
+ * reproducibility: once that many milliseconds have elapsed since this call began -- a single
+ * deadline shared by every element of [starts], not a fresh budget per element -- each one still
+ * exploring is truncated the same way [maxExplorationSteps] truncates it (every branch still open
+ * at that point is cut short as if it had just run out of [maxDepth], and already-completed
+ * branches are kept). Sharing one deadline matters because [starts] are explored concurrently on
+ * [Dispatchers.Default], which only has as many worker threads as CPU cores: with more elements in
+ * [starts] than that, later ones wait for an earlier batch to finish before they even start, and a
+ * per-element deadline would let each batch consume its own full budget, making the actual
+ * wall-clock bound a multiple of [maxWallClockMillis] instead of [maxWallClockMillis] itself.
+ * Unlike [maxExplorationSteps], this makes the result non-deterministic -- the same graph can
+ * truncate at a different point, or not at all, depending on machine speed and load at the time it
+ * ran, which breaks the "same graph always yields the same score" property the rest of this
+ * similarity pipeline otherwise guarantees. Defaults to 10 minutes as a safety net against the
+ * pathological (loop + non-exclusive fork) blowup described above outrunning [maxExplorationSteps]
+ * on a slow or loaded machine; pass `null` to disable it and rely solely on the deterministic
+ * [maxDepth]/[maxExplorationSteps] budgets when exact reproducibility matters more than a hard
+ * deadline.
  */
 fun <T> collectMaximalConceptSequences(
     starts: Set<Node>,
     maxDepth: Int,
     predicate: (Node) -> T?,
     maxExplorationSteps: Long = 500_000L,
-    maxWallClockMillis: Long? = null,
+    maxWallClockMillis: Long? = 600_000L,
 ): Set<List<T>> = runBlocking {
+    // Computed once, before any coroutine is dispatched, so the deadline is a single point in
+    // time shared by every element of [starts] -- not a fresh "maxWallClockMillis from now"
+    // granted to each one individually. Dispatchers.Default only has as many worker threads as
+    // there are CPU cores, so if [starts] has more elements than that, later ones don't start
+    // running until an earlier batch finishes; computing the deadline per-start would let each
+    // batch consume its own full budget, making the real wall-clock bound a multiple of
+    // [maxWallClockMillis] instead of [maxWallClockMillis] itself.
+    val deadlineNanos = maxWallClockMillis?.let { System.nanoTime() + it * 1_000_000L }
     starts
         .map { start ->
             async(Dispatchers.Default) {
@@ -169,6 +185,7 @@ fun <T> collectMaximalConceptSequences(
                     predicate,
                     maxExplorationSteps,
                     maxWallClockMillis,
+                    deadlineNanos,
                 )
             }
         }
@@ -187,6 +204,7 @@ private fun <T> collectMaximalSuffixesFrom(
     predicate: (Node) -> T?,
     maxExplorationSteps: Long,
     maxWallClockMillis: Long?,
+    deadlineNanos: Long?,
 ): Set<List<T>> {
     val predicateCache = IdentityHashMap<Node, T?>()
     fun cachedPredicate(node: Node): T? {
@@ -209,11 +227,6 @@ private fun <T> collectMaximalSuffixesFrom(
     // instead of a silent, very long (but technically finite) hang.
     var steps = 0L
     var budgetExceeded = false
-
-    // Optional, additional wall-clock deadline (see [collectMaximalConceptSequences]'s KDoc for the
-    // determinism trade-off). Computed once so every [suffixesOf] call checks against the same
-    // fixed point in time rather than a sliding "time since last check" window.
-    val deadlineNanos = maxWallClockMillis?.let { System.nanoTime() + it * 1_000_000L }
 
     // Returns the set of maximal continuations from [node] onward (including [node]'s own hit, if
     // any), i.e. what the original mutable-sequence-plus-backtracking DFS would have appended to
