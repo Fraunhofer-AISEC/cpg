@@ -35,6 +35,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import org.slf4j.LoggerFactory
+
+private val log =
+    LoggerFactory.getLogger("de.fraunhofer.aisec.cpg.analysis.similarity.ConceptSequences")
 
 /**
  * Explores the PDG reachable from [starts] via depth-limited DFS, following outgoing PDG edges
@@ -122,15 +126,32 @@ fun <T> collectConceptSequences(
  * happen every time two branches reconverge on the same downstream node (a very common "diamond"
  * shape wherever a value has more than one reader), without affecting nodes that sit on an actual
  * PDG cycle (loops): those keep the original, ancestor-sensitive, branch-by-branch recursion.
+ *
+ * That ancestor-sensitive fallback is unmemoized, so a loop body that also contains a "real fork"
+ * (a node with more than one live, non-exclusive outgoing edge, e.g. several readers of the same
+ * loop-carried value) is re-explored from scratch on every iteration reachable within [maxDepth],
+ * i.e. up to branching-factor^iterations work -- astronomically slow, though still mathematically
+ * finite, for an unlucky combination of loop and [maxDepth]. [maxExplorationSteps] bounds this:
+ * once a single element of [starts] has consumed that many [suffixesOf] calls, every branch still
+ * open at that point is cut short exactly as if it had just run out of [maxDepth] (same as any
+ * other dead end -- see [collectConceptSequences]'s KDoc), and a warning is logged. The
+ * already-completed parts of the result are returned as-is; nothing throws and the other elements
+ * of [starts] are unaffected. The result for the truncated start is a best-effort,
+ * possibly-incomplete subset of the true maximal sequences -- treat a truncation warning as a
+ * signal to lower [maxDepth] or investigate the loop/fork combination responsible, not as a
+ * transient error to retry.
  */
 fun <T> collectMaximalConceptSequences(
     starts: Set<Node>,
     maxDepth: Int,
     predicate: (Node) -> T?,
+    maxExplorationSteps: Long = 2_000_000L,
 ): Set<List<T>> = runBlocking {
     starts
         .map { start ->
-            async(Dispatchers.Default) { collectMaximalSuffixesFrom(start, maxDepth, predicate) }
+            async(Dispatchers.Default) {
+                collectMaximalSuffixesFrom(start, maxDepth, predicate, maxExplorationSteps)
+            }
         }
         .awaitAll()
         .flatten()
@@ -145,6 +166,7 @@ private fun <T> collectMaximalSuffixesFrom(
     start: Node,
     maxDepth: Int,
     predicate: (Node) -> T?,
+    maxExplorationSteps: Long,
 ): Set<List<T>> {
     val predicateCache = IdentityHashMap<Node, T?>()
     fun cachedPredicate(node: Node): T? {
@@ -160,6 +182,14 @@ private fun <T> collectMaximalSuffixesFrom(
     val memoizable = acyclicNodesWithin(start, maxDepth)
     val memo = IdentityHashMap<Node, MutableMap<Int, Set<List<T>>>>()
 
+    // A per-start call counter, checked on every [suffixesOf] invocation. Once it crosses
+    // [maxExplorationSteps] (see [collectMaximalConceptSequences]'s KDoc), every branch still open
+    // is truncated -- treated as having run out of depth -- instead of continuing to explore, so a
+    // pathological (loop + non-exclusive fork) blowup degrades to a fast, logged, partial result
+    // instead of a silent, very long (but technically finite) hang.
+    var steps = 0L
+    var budgetExceeded = false
+
     // Returns the set of maximal continuations from [node] onward (including [node]'s own hit, if
     // any), i.e. what the original mutable-sequence-plus-backtracking DFS would have appended to
     // `sequence` before unwinding past [node]. [depthRemaining] counts hops still allowed, and
@@ -171,6 +201,23 @@ private fun <T> collectMaximalSuffixesFrom(
         droppableIn: Boolean,
         onBranch: MutableSet<Node>,
     ): Set<List<T>> {
+        if (!budgetExceeded && ++steps > maxExplorationSteps) {
+            budgetExceeded = true
+            log.warn(
+                "collectMaximalConceptSequences: exploration from {} exceeded {} steps " +
+                    "(maxDepth={}); truncating all branches still open at this point as if they " +
+                    "had run out of depth. The returned sequences for this start are a " +
+                    "best-effort, possibly-incomplete subset of the true maximal ones. This " +
+                    "usually means a PDG cycle (loop) contains a non-exclusive fork (a node with " +
+                    "several live readers of the same value), which defeats this function's " +
+                    "memoization and falls back to exponential, branch-by-branch re-exploration " +
+                    "on every loop iteration reachable within maxDepth.",
+                start,
+                maxExplorationSteps,
+                maxDepth,
+            )
+        }
+
         val canMemo = node in memoizable
         val memoKey = (depthRemaining shl 1) or (if (droppableIn) 1 else 0)
         if (canMemo) {
@@ -187,7 +234,7 @@ private fun <T> collectMaximalSuffixesFrom(
         // Count live edges without allocating a filtered list: this runs once per node per branch,
         // so avoiding the intermediate List matters.
         var liveEdgeCount = 0
-        if (depthRemaining > 0) {
+        if (depthRemaining > 0 && !budgetExceeded) {
             for (edge in node.nextPDGEdges) {
                 if (edge.end !in onBranch) liveEdgeCount++
             }
