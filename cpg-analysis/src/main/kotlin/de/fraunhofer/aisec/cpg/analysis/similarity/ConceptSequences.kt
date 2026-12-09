@@ -28,7 +28,13 @@ package de.fraunhofer.aisec.cpg.analysis.similarity
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ControlDependence
 import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
+import de.fraunhofer.aisec.cpg.helpers.IdentitySet
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
+import java.util.IdentityHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 
 /**
  * Explores the PDG reachable from [starts] via depth-limited DFS, following outgoing PDG edges
@@ -106,62 +112,205 @@ fun <T> collectConceptSequences(
  * return) are never affected: a branch that stops short because of a real, mutually-exclusive
  * control decision is always kept, regardless of length, since it reflects an execution that
  * actually differs from its sibling branches.
+ *
+ * Implementation notes (performance): each element of [starts] is explored on its own coroutine,
+ * since the branches below different starts never interact. Within a single start's exploration,
+ * [predicate] is cached per node (it is invoked at most once per distinct node), and the set of
+ * continuations ("suffixes") of a node is memoized whenever that node cannot be its own descendant
+ * -- i.e. it is not part of any cycle in the [maxDepth]-bounded reachable subgraph, detected once
+ * up front via Tarjan's algorithm. This collapses the repeated re-exploration that would otherwise
+ * happen every time two branches reconverge on the same downstream node (a very common "diamond"
+ * shape wherever a value has more than one reader), without affecting nodes that sit on an actual
+ * PDG cycle (loops): those keep the original, ancestor-sensitive, branch-by-branch recursion.
  */
 fun <T> collectMaximalConceptSequences(
     starts: Set<Node>,
     maxDepth: Int,
     predicate: (Node) -> T?,
-): Set<List<T>> {
-    val results = mutableSetOf<List<T>>()
+): Set<List<T>> = runBlocking {
+    starts
+        .map { start ->
+            async(Dispatchers.Default) { collectMaximalSuffixesFrom(start, maxDepth, predicate) }
+        }
+        .awaitAll()
+        .flatten()
+        .toSet()
+}
 
-    fun dfs(
+/**
+ * Explores [start] alone (see [collectMaximalConceptSequences]) and returns the resulting set of
+ * sequences. Split out so each start can run on its own coroutine independently.
+ */
+private fun <T> collectMaximalSuffixesFrom(
+    start: Node,
+    maxDepth: Int,
+    predicate: (Node) -> T?,
+): Set<List<T>> {
+    val predicateCache = IdentityHashMap<Node, T?>()
+    fun cachedPredicate(node: Node): T? {
+        if (predicateCache.containsKey(node)) return predicateCache[node]
+        return predicate(node).also { predicateCache[node] = it }
+    }
+
+    // Nodes that cannot be their own ancestor (i.e. cannot sit on a cycle) within the reachable,
+    // depth-bounded subgraph: these are safe to memoize regardless of which ancestors happen to be
+    // on the current DFS branch, since nothing below them can ever loop back to one of those
+    // ancestors (doing so would make them part of a cycle themselves, contradicting that they
+    // aren't). See [acyclicNodesWithin]'s KDoc for the full argument.
+    val memoizable = acyclicNodesWithin(start, maxDepth)
+    val memo = IdentityHashMap<Node, MutableMap<Int, Set<List<T>>>>()
+
+    // Returns the set of maximal continuations from [node] onward (including [node]'s own hit, if
+    // any), i.e. what the original mutable-sequence-plus-backtracking DFS would have appended to
+    // `sequence` before unwinding past [node]. [depthRemaining] counts hops still allowed, and
+    // [onBranch] is the set of nodes already on the current branch (for cycle avoidance) -- both
+    // match the original dfs()'s (depth, maxDepth) and `onBranch` one-to-one.
+    fun suffixesOf(
         node: Node,
-        depth: Int,
-        onBranch: MutableSet<Node>,
-        sequence: MutableList<T>,
+        depthRemaining: Int,
         droppableIn: Boolean,
-    ) {
-        val hit = predicate(node)
-        if (hit != null) sequence.add(hit)
+        onBranch: MutableSet<Node>,
+    ): Set<List<T>> {
+        val canMemo = node in memoizable
+        val memoKey = (depthRemaining shl 1) or (if (droppableIn) 1 else 0)
+        if (canMemo) {
+            memo[node]?.get(memoKey)?.let {
+                return it
+            }
+        }
+
+        val hit = cachedPredicate(node)
         // A hit always proves this branch carries information beyond its last fork; otherwise the
         // incoming state (droppable or not) still applies.
         val droppable = if (hit != null) false else droppableIn
 
-        val edges =
-            if (depth >= maxDepth) emptyList() else node.nextPDGEdges.filter { it.end !in onBranch }
-
-        if (edges.isEmpty()) {
-            if (!droppable) results.add(sequence.toList())
-        } else {
-            // Only a node with more than one live outgoing edge is an actual fork/choice; a single
-            // successor is a mandatory hop, not something to be "redundant" relative to.
-            val isRealFork = edges.size > 1
-            edges.forEach { edge ->
-                val next = edge.end
-                val childDroppable =
-                    when {
-                        // A real control alternative is never discarded, however short.
-                        edge is ControlDependence -> false
-                        // Re-arm: this child is one of several non-exclusive readers of the same
-                        // value, so it's only worth keeping if it goes on to add something new.
-                        edge is Dataflow && isRealFork -> true
-                        // No real choice was made reaching this child; inherit the current state.
-                        else -> droppable
-                    }
-                onBranch.add(next)
-                dfs(next, depth + 1, onBranch, sequence, childDroppable)
-                onBranch.remove(next)
+        // Count live edges without allocating a filtered list: this runs once per node per branch,
+        // so avoiding the intermediate List matters.
+        var liveEdgeCount = 0
+        if (depthRemaining > 0) {
+            for (edge in node.nextPDGEdges) {
+                if (edge.end !in onBranch) liveEdgeCount++
             }
         }
 
-        if (hit != null) sequence.removeAt(sequence.lastIndex)
+        val tails: Set<List<T>> =
+            if (liveEdgeCount == 0) {
+                if (!droppable) setOf(emptyList()) else emptySet()
+            } else {
+                // Only a node with more than one live outgoing edge is an actual fork/choice; a
+                // single successor is a mandatory hop, not something to be "redundant" relative to.
+                val isRealFork = liveEdgeCount > 1
+                val acc = mutableSetOf<List<T>>()
+                for (edge in node.nextPDGEdges) {
+                    val next = edge.end
+                    if (next in onBranch) continue
+                    val childDroppable =
+                        when {
+                            // A real control alternative is never discarded, however short.
+                            edge is ControlDependence -> false
+                            // Re-arm: this child is one of several non-exclusive readers of the
+                            // same value, so it's only worth keeping if it adds something new.
+                            edge is Dataflow && isRealFork -> true
+                            // No real choice was made reaching this child; inherit current state.
+                            else -> droppable
+                        }
+                    onBranch.add(next)
+                    acc += suffixesOf(next, depthRemaining - 1, childDroppable, onBranch)
+                    onBranch.remove(next)
+                }
+                acc
+            }
+
+        val result = if (hit != null) tails.mapTo(mutableSetOf()) { listOf(hit) + it } else tails
+
+        if (canMemo) {
+            memo.getOrPut(node) { mutableMapOf() }[memoKey] = result
+        }
+
+        return result
     }
 
-    starts.forEach { start ->
-        dfs(start, 0, identitySetOf(start), mutableListOf(), droppableIn = false)
+    return suffixesOf(start, maxDepth, droppableIn = false, onBranch = identitySetOf(start))
+}
+
+/**
+ * The nodes reachable from [start] within [maxDepth] [Node.nextPDG] hops (a safe superset of what
+ * the bounded DFS in [collectMaximalConceptSequences] can ever visit from [start]), restricted to
+ * those that are *not* part of any cycle in that reachable subgraph -- found via Tarjan's strongly
+ * connected components algorithm.
+ *
+ * Why this is the right (and sound) criterion for memoizing a node's continuations independent of
+ * the ancestors on the current DFS branch: suppose node `X` is not part of any cycle, but one of
+ * its descendants `Y` (reachable from `X`) has an edge back to some node `A` that is an ancestor of
+ * `X` on the current branch. Since `A` is an ancestor of `X`, there is a path `A -> ... -> X`;
+ * since `Y` is a descendant of `X`, there is a path `X -> ... -> Y`; and `Y -> A` closes the loop.
+ * That means `A`, `X`, and `Y` all lie on one cycle -- including `X`, contradicting the assumption
+ * that `X` isn't part of any cycle. So a non-cyclic node can never have a descendant that loops
+ * back to one of *its* ancestors, which is exactly the only way [Node.nextPDG]'s cycle-avoidance
+ * (`onBranch` in the DFS above) could make a node's continuations depend on anything other than
+ * `(node, depthRemaining, droppable)`.
+ */
+private fun acyclicNodesWithin(start: Node, maxDepth: Int): IdentitySet<Node> {
+    val universe = identitySetOf(start)
+    var frontier: List<Node> = listOf(start)
+    var hops = 0
+    while (hops < maxDepth && frontier.isNotEmpty()) {
+        val next = mutableListOf<Node>()
+        for (node in frontier) {
+            for (successor in node.nextPDG) {
+                if (universe.add(successor)) next.add(successor)
+            }
+        }
+        frontier = next
+        hops++
     }
 
-    return results
+    val adjacency = IdentityHashMap<Node, List<Node>>()
+    universe.forEach { node -> adjacency[node] = node.nextPDG.filter { it in universe } }
+
+    var indexCounter = 0
+    val indices = IdentityHashMap<Node, Int>()
+    val lowlink = IdentityHashMap<Node, Int>()
+    val onStack = identitySetOf<Node>()
+    val stack = ArrayDeque<Node>()
+    val acyclic = identitySetOf<Node>()
+
+    fun strongConnect(v: Node) {
+        indices[v] = indexCounter
+        lowlink[v] = indexCounter
+        indexCounter++
+        stack.addLast(v)
+        onStack.add(v)
+
+        for (w in adjacency[v] ?: emptyList()) {
+            if (w !in indices) {
+                strongConnect(w)
+                lowlink[v] = minOf(lowlink[v]!!, lowlink[w]!!)
+            } else if (w in onStack) {
+                lowlink[v] = minOf(lowlink[v]!!, indices[w]!!)
+            }
+        }
+
+        if (lowlink[v] == indices[v]) {
+            val component = mutableListOf<Node>()
+            while (true) {
+                val w = stack.removeLast()
+                onStack.remove(w)
+                component.add(w)
+                if (w === v) break
+            }
+            // A trivial (single-node) component is only truly acyclic if that node has no
+            // self-loop -- Tarjan reports a self-loop as its own singleton SCC too.
+            val only = component.singleOrNull()
+            if (only != null && only !in (adjacency[only] ?: emptyList())) {
+                acyclic.add(only)
+            }
+        }
+    }
+
+    universe.forEach { node -> if (node !in indices) strongConnect(node) }
+
+    return acyclic
 }
 
 /**
