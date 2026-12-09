@@ -806,6 +806,42 @@ class PythonFrontendTest : BaseTest() {
     }
 
     @Test
+    fun testStaticMethodOutsideRecordIsNotStatic() {
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("decorators.py").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val freeFunction = result.functions["free_function"]
+        assertNotNull(freeFunction)
+        assertFalse(freeFunction.isStatic, "isStatic only applies to record members")
+    }
+
+    @Test
+    fun testDecoratorArgumentInEnclosingScope() {
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("decorators.py").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val usesX = result.functions["uses_x"]
+        assertNotNull(usesX)
+        val arg = usesX.annotations.singleOrNull()?.members?.singleOrNull()?.value
+        assertIs<Reference>(arg)
+        assertLocalName("x", arg)
+        // `x` in `@deco(x)` is the module-level `x`, not the parameter of `uses_x`
+        assertEquals(usesX.scope, arg.scope)
+    }
+
+    @Test
     fun testIssue432() {
         val topLevel = Path.of("src", "test", "resources", "python")
         val tu =
