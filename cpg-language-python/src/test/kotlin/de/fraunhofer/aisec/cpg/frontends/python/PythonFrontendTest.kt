@@ -676,11 +676,79 @@ class PythonFrontendTest : BaseTest() {
             "@classmethod receiver must carry the class-receiver modifier",
         )
         // The instance-method `__init__` receiver must NOT carry it.
-        val init = foo.constructors.singleOrNull()
+        val init =
+            foo.constructors.firstOrNull { it.name.localName == PythonLanguage.IDENTIFIER_INIT }
         assertNotNull(init)
         val selfRecv = init.receiver
         assertNotNull(selfRecv)
         assertFalse(PythonLanguage.MODIFIER_CLASS_RECEIVER in selfRecv.modifiers)
+    }
+
+    @Test
+    fun testClassMethodClsConstructs() {
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("classmethod.py").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val foo = result.records["Foo"]
+        assertNotNull(foo)
+        val fromValue = foo.methods["from_value"]
+        assertNotNull(fromValue)
+        val retStmt = (fromValue.body as? Block)?.statements?.lastOrNull()
+        val clsCall = (retStmt as? Return)?.returnValue
+        assertIs<Construction>(clsCall, "cls(v) inside a @classmethod must construct")
+        assertEquals(foo, clsCall.instantiates, "cls() must instantiate the defining class")
+        val init =
+            foo.constructors.firstOrNull { it.name.localName == PythonLanguage.IDENTIFIER_INIT }
+        assertNotNull(init, "constructors: ${foo.constructors.map { it.name.localName }}")
+        assertEquals(init, clsCall.constructor, "cls(v) must resolve to the class's constructor")
+    }
+
+    @Test
+    fun testClassMethodCustomReceiverName() {
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("classmethod.py").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val foo = result.records["Foo"]
+        assertNotNull(foo)
+        val make = foo.methods["make"]
+        assertNotNull(make)
+        val retStmt = (make.body as? Block)?.statements?.lastOrNull()
+        val retExpr = (retStmt as? Return)?.returnValue
+        assertIs<Construction>(retExpr, "klass() must construct even with a non-cls receiver name")
+        assertEquals(foo, retExpr.instantiates)
+    }
+
+    @Test
+    fun testInstanceMethodSelfDoesNotConstruct() {
+        val topLevel = Path.of("src", "test", "resources", "python")
+        val result =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("classmethod.py").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<PythonLanguage>()
+            }
+        val foo = result.records["Foo"]
+        assertNotNull(foo)
+        val init =
+            foo.constructors.firstOrNull { it.name.localName == PythonLanguage.IDENTIFIER_INIT }
+        assertNotNull(init)
+        val self = init.receiver
+        assertNotNull(self)
+        assertFalse(PythonLanguage.MODIFIER_CLASS_RECEIVER in self.modifiers)
     }
 
     @Test
