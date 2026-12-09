@@ -369,8 +369,8 @@ open class PythonLanguage :
      * type so that `cls()` can be recognized as a construction.
      *
      * Approximation: this returns the *defining* class, not the most-derived subclass through which
-     * a classmethod is accessed at runtime (e.g. `Sub.from_value()` still constructs `Base`). That
-     * runtime fact depends on the access site; no static IR surveyed captures it.
+     * a classmethod is accessed at runtime (e.g. `Sub.from_value()` still constructs `Base`), which
+     * depends on the access site.
      *
      * Known limitation: if `cls` is reassigned in the body (e.g. `cls = Other; cls()`), the name
      * still resolves to the tagged receiver variable, so the call still constructs the defining
