@@ -140,17 +140,36 @@ fun <T> collectConceptSequences(
  * possibly-incomplete subset of the true maximal sequences -- treat a truncation warning as a
  * signal to lower [maxDepth] or investigate the loop/fork combination responsible, not as a
  * transient error to retry.
+ *
+ * [maxWallClockMillis] is an optional *additional* safety net on top of [maxExplorationSteps], for
+ * callers that care about a hard wall-clock deadline (e.g. a CI time budget) more than exact
+ * reproducibility: once that many milliseconds have elapsed since a given [starts] element began
+ * exploring, it is truncated the same way [maxExplorationSteps] truncates it (every branch still
+ * open at that point is cut short as if it had just run out of [maxDepth], and already-completed
+ * branches are kept). Unlike [maxExplorationSteps], this makes the result non-deterministic -- the
+ * same graph can truncate at a different point, or not at all, depending on machine speed and load
+ * at the time it ran, which breaks the "same graph always yields the same score" property the rest
+ * of this similarity pipeline otherwise guarantees. Leave it `null` (the default, meaning disabled)
+ * unless an operational deadline outweighs that guarantee for your use case; prefer tuning
+ * [maxDepth]/[maxExplorationSteps] first, since those stay deterministic.
  */
 fun <T> collectMaximalConceptSequences(
     starts: Set<Node>,
     maxDepth: Int,
     predicate: (Node) -> T?,
-    maxExplorationSteps: Long = 2_000_000L,
+    maxExplorationSteps: Long = 500_000L,
+    maxWallClockMillis: Long? = null,
 ): Set<List<T>> = runBlocking {
     starts
         .map { start ->
             async(Dispatchers.Default) {
-                collectMaximalSuffixesFrom(start, maxDepth, predicate, maxExplorationSteps)
+                collectMaximalSuffixesFrom(
+                    start,
+                    maxDepth,
+                    predicate,
+                    maxExplorationSteps,
+                    maxWallClockMillis,
+                )
             }
         }
         .awaitAll()
@@ -167,6 +186,7 @@ private fun <T> collectMaximalSuffixesFrom(
     maxDepth: Int,
     predicate: (Node) -> T?,
     maxExplorationSteps: Long,
+    maxWallClockMillis: Long?,
 ): Set<List<T>> {
     val predicateCache = IdentityHashMap<Node, T?>()
     fun cachedPredicate(node: Node): T? {
@@ -190,6 +210,11 @@ private fun <T> collectMaximalSuffixesFrom(
     var steps = 0L
     var budgetExceeded = false
 
+    // Optional, additional wall-clock deadline (see [collectMaximalConceptSequences]'s KDoc for the
+    // determinism trade-off). Computed once so every [suffixesOf] call checks against the same
+    // fixed point in time rather than a sliding "time since last check" window.
+    val deadlineNanos = maxWallClockMillis?.let { System.nanoTime() + it * 1_000_000L }
+
     // Returns the set of maximal continuations from [node] onward (including [node]'s own hit, if
     // any), i.e. what the original mutable-sequence-plus-backtracking DFS would have appended to
     // `sequence` before unwinding past [node]. [depthRemaining] counts hops still allowed, and
@@ -201,21 +226,34 @@ private fun <T> collectMaximalSuffixesFrom(
         droppableIn: Boolean,
         onBranch: MutableSet<Node>,
     ): Set<List<T>> {
-        if (!budgetExceeded && ++steps > maxExplorationSteps) {
-            budgetExceeded = true
-            log.warn(
-                "collectMaximalConceptSequences: exploration from {} exceeded {} steps " +
-                    "(maxDepth={}); truncating all branches still open at this point as if they " +
-                    "had run out of depth. The returned sequences for this start are a " +
-                    "best-effort, possibly-incomplete subset of the true maximal ones. This " +
-                    "usually means a PDG cycle (loop) contains a non-exclusive fork (a node with " +
-                    "several live readers of the same value), which defeats this function's " +
-                    "memoization and falls back to exponential, branch-by-branch re-exploration " +
-                    "on every loop iteration reachable within maxDepth.",
-                start,
-                maxExplorationSteps,
-                maxDepth,
-            )
+        if (!budgetExceeded) {
+            ++steps
+            val stepBudgetExceeded = steps > maxExplorationSteps
+            // Checking the clock on every step would dominate runtime on cheap steps, so it's only
+            // sampled every 4096 steps -- plenty fine-grained relative to [maxExplorationSteps].
+            val wallClockExceeded =
+                deadlineNanos != null &&
+                    (steps and 0xFFFL) == 0L &&
+                    System.nanoTime() >= deadlineNanos
+            if (stepBudgetExceeded || wallClockExceeded) {
+                budgetExceeded = true
+                log.warn(
+                    "collectMaximalConceptSequences: exploration from {} truncated after {} " +
+                        "steps (maxDepth={}) because its {} was exceeded; truncating all " +
+                        "branches still open at this point as if they had run out of depth. The " +
+                        "returned sequences for this start are a best-effort, " +
+                        "possibly-incomplete subset of the true maximal ones. This usually means " +
+                        "a PDG cycle (loop) contains a non-exclusive fork (a node with several " +
+                        "live readers of the same value), which defeats this function's " +
+                        "memoization and falls back to exponential, branch-by-branch " +
+                        "re-exploration on every loop iteration reachable within maxDepth.",
+                    start,
+                    steps,
+                    maxDepth,
+                    if (wallClockExceeded) "wall-clock deadline ($maxWallClockMillis ms)"
+                    else "step budget ($maxExplorationSteps steps)",
+                )
+            }
         }
 
         val canMemo = node in memoizable
