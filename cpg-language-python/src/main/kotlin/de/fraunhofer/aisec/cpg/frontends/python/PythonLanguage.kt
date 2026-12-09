@@ -343,25 +343,21 @@ open class PythonLanguage :
     }
 
     /**
-     * Python knows no access control modifiers at all, so the only "modifier" we can interpret is
-     * the name of the [declaration] itself: the PEP 8 leading-underscore convention, mapped by
-     * [visibilityForName].
+     * Python knows no access control modifiers at all. What we can interpret is the name of the
+     * [declaration] itself, i.e., the PEP 8 leading-underscore convention mapped by
+     * [visibilityForName], and the `@staticmethod` decorator, which marks a method as
+     * [Declaration.isStatic].
      *
-     * That convention only carries meaning for *record members*, which is why we restrict it to
-     * declarations appearing in a [RecordScope] (methods, constructors, operators and fields).
-     * Module-level functions and local variables keep the default [Visibility.UNKNOWN].
+     * Both only carry meaning for *record members*, which is why we restrict them to declarations
+     * appearing in a [RecordScope] (methods, constructors, operators and fields). Module-level
+     * functions and local variables keep the default [Visibility.UNKNOWN] and are never static.
      */
     override fun applyModifiers(declaration: Declaration, scope: Scope?) {
         if (scope is RecordScope) {
             declaration.visibility = visibilityForName(declaration.name.localName)
-        }
-        // @staticmethod has no implicit receiver; mirror this in the CPG's isStatic flag, the
-        // same place the Java frontend populates it from the `static` keyword.
-        if (
-            declaration is Function &&
-                declaration.annotations.any { it.name.localName == "staticmethod" }
-        ) {
-            declaration.isStatic = true
+            if (declaration is Function && declaration.hasDecorator("staticmethod")) {
+                declaration.isStatic = true
+            }
         }
     }
 
@@ -437,3 +433,10 @@ open class PythonLanguage :
         const val IDENTIFIER_INIT = "__init__"
     }
 }
+
+/**
+ * Returns whether this function has a decorator (translated into an annotation) with the local name
+ * [name], e.g. `staticmethod`.
+ */
+internal fun Function.hasDecorator(name: String): Boolean =
+    annotations.any { it.name.localName == name }
