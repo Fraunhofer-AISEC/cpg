@@ -119,8 +119,8 @@ internal inline fun <reified T> decodeArguments(
 /**
  * The answer to a call whose argument string was not a JSON object ([UNPARSABLE_ARGUMENTS_KEY]).
  *
- * Arguments that end like an object were not cut off but are malformed, e.g. GLM on vLLM sends
- * `"projectName": ogg"` (opening quote lost). The parser's complaint then shows the model where.
+ * Arguments that end like an object were not cut off but are malformed, e.g. a string value with
+ * its opening quote lost. The parser's complaint then shows the model where.
  */
 @PublishedApi
 internal fun describeUnparsableArguments(tool: String, received: String?): String {

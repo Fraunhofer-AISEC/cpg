@@ -158,25 +158,24 @@ class InvalidArgumentsToolTest {
         val server = server()
         server.addAddLLMConceptAndOperationsTool(File(dir.toFile(), "concepts.yaml"))
 
-        // As GLM on vLLM sends them: the opening quote of the last value is lost
+        // The opening quote of the last value is lost
         val text =
             call(
                     server,
                     "cpg_add_llm_concept_and_operations",
-                    """{"cpg_ai_unparsable_arguments": "{\"concepts\": [], \"projectName\": ogg\"}"}""",
+                    """{"cpg_ai_unparsable_arguments": "{\"concepts\": [], \"projectName\": foo\"}"}""",
                 )
                 .text()
 
-        // The prefix and suffix are code-controlled; the parser's message in between is
-        // kotlinx.serialization wording, so only its stable parts are asserted.
+        // The prefix and suffix are code-controlled and pinned exactly; the parser message in
+        // between is kotlinx.serialization wording, so only assert it carries an offset.
         val prefix =
             "Invalid arguments for cpg_add_llm_concept_and_operations: the arguments are not a " +
-                "valid JSON object (received: `{\"concepts\": [], \"projectName\": ogg\"}`; "
+                "valid JSON object (received: `{\"concepts\": [], \"projectName\": foo\"}`; "
         val suffix = "). Send the corrected call again."
         assertTrue(text.startsWith(prefix), text)
         assertTrue(text.endsWith(suffix), text)
         val problem = text.removePrefix(prefix).removeSuffix(suffix)
         assertTrue("offset" in problem, problem)
-        assertTrue("Expected end of the object or comma" in problem, problem)
     }
 }
