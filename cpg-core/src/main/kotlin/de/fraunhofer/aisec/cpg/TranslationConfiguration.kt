@@ -338,6 +338,19 @@ private constructor(
             return this
         }
 
+        /**
+         * Uses the specified [CompilationDatabase] to supply include paths and defined symbols for
+         * the source files it describes. They are currently only consumed by the C/C++ frontends.
+         *
+         * Note: This does *not* add the files of the compilation database to the analysis. They
+         * need to be specified separately, e.g. via [softwareComponents] (using
+         * [CompilationDatabase.components]) or [sourceLocations] (using
+         * [CompilationDatabase.sourceFiles]). See `analyzeWithCompilationDatabase` in the test
+         * fixtures of cpg-core for the full wiring, including [topLevels] for relative paths.
+         *
+         * @param compilationDatabase The compilation database
+         * @return this
+         */
         fun useCompilationDatabase(compilationDatabase: CompilationDatabase?): Builder {
             this.compilationDatabase = compilationDatabase
             return this
