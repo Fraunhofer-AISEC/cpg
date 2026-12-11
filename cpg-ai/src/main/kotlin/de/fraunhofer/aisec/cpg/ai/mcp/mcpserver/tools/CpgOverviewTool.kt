@@ -65,13 +65,17 @@ fun Server.addOverviewTool() {
         readOnly = true,
         name = "cpg_overview",
         description = toolDescription,
-    ) { session: CpgSession, _ ->
+    ) { session: CpgSession, payload: CpgProjectPayload ->
+        val projectName =
+            payload.projectName
+                ?: analysisSessions.entries.firstOrNull { it.value === session }?.key
         CallToolResult(
             content =
                 listOf(
                     TextContent(
-                        session.translationResult?.overview()?.let { Json.encodeToString(it) }
-                            ?: "No CPG available yet."
+                        session.translationResult?.overview(projectName)?.let {
+                            Json.encodeToString(it)
+                        } ?: "No CPG available yet."
                     )
                 )
         )
@@ -79,7 +83,7 @@ fun Server.addOverviewTool() {
 }
 
 /** Computes the [CpgOverview] of this [TranslationResult]. */
-fun TranslationResult.overview(): CpgOverview {
+fun TranslationResult.overview(projectName: String? = null): CpgOverview {
     val functions = functions.filter { !it.isImplicit }
     val (defined, declared) = functions.partition { it.body != null }
     // A declaration without a body is only external if its definition has none either: the
@@ -96,6 +100,7 @@ fun TranslationResult.overview(): CpgOverview {
             .eachCount()
 
     return CpgOverview(
+        projectName = projectName,
         components =
             components.map { ComponentOverview(it.name.toString(), it.translationUnits.size) },
         definedFunctions = defined.size,

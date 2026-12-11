@@ -48,3 +48,19 @@ mcp {
   # MCP Server Configuration
   serverUrl = "http://localhost:8081/mcp"
 }
+
+# Optional System One decision model used by codyze-console for fast live intent routing ("Autocomplete
+# for Actions").
+# The `/v1/systemone` or `/v1/decisions` path is appended to baseUrl if missing.
+# systemOne {
+#   # A /v1/systemone server, e.g. a local Clef:
+#   baseUrl = "http://localhost:8082"
+#   model = "clef-flash"
+#
+#   # Or the OpenAI Decisions API (selected automatically for api.openai.com):
+#   # baseUrl = "https://api.openai.com"
+#   # apiKeyEnv = "CODYZE_OPENAI_API_KEY"
+#   # model = "gpt-6-luna"
+#
+#   # timeoutMillis = 10000
+# }

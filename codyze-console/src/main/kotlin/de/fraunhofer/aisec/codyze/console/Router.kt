@@ -27,6 +27,7 @@ package de.fraunhofer.aisec.codyze.console
 
 import de.fraunhofer.aisec.cpg.ai.ChatRequestJSON
 import de.fraunhofer.aisec.cpg.ai.ChatService
+import de.fraunhofer.aisec.cpg.ai.systemone.SystemOneService
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.listOverlayClasses
 import de.fraunhofer.aisec.cpg.sarif.Region
@@ -42,7 +43,11 @@ import io.ktor.server.routing.*
 import io.ktor.utils.io.ClosedWriteChannelException
 import kotlin.reflect.KClass
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import org.slf4j.LoggerFactory
+
+private val routerLog = LoggerFactory.getLogger("de.fraunhofer.aisec.codyze.console.Router")
 
 /**
  * This function sets up the API routes for the web application. The functionality itself is handled
@@ -319,7 +324,7 @@ fun Routing.apiRoutes(service: ConsoleService) {
         post("/queries") {
             val request = receiveOrRespond<ExecuteQueryRequestJSON>() ?: return@post
             try {
-                call.respond(mapOf("result" to service.executeQuery(request.scriptCode)))
+                call.respond(service.executeQuery(request.scriptCode))
             } catch (e: Exception) {
                 call.respondError(
                     HttpStatusCode.BadRequest,
@@ -490,6 +495,148 @@ fun Route.chatUnavailableRoutes() {
                 HttpStatusCode.ServiceUnavailable,
                 "The agent is not configured, see application.conf",
             )
+        }
+    }
+}
+
+/**
+ * The routes of the System One decision model ("Autocomplete for Actions" and fast concept
+ * tagging):
+ * - GET `/api/system1/status`: Whether a System One model is configured and its model name.
+ * - POST `/api/system1/intent`: Decides quickly what a question wants, while the user types, see
+ *   [SystemOneService.classifyIntent].
+ * - GET `/api/system1/catalog`: All ontology classes the user can choose from.
+ * - POST `/api/system1/classes`: Ranks the ontology classes by how much a question needs them, see
+ *   [SystemOneService.rankClasses].
+ * - POST `/api/system1/suggest`: Classifies the nodes of the CPG into the confirmed ontology
+ *   classes, see [SystemOneService.suggest].
+ *
+ * The reviewed suggestions are applied with the MCP tool `cpg_apply_concepts`.
+ */
+@Serializable data class SystemOneStatusJSON(val configured: Boolean, val model: String? = null)
+
+@Serializable data class SystemOneIntentRequestJSON(val query: String)
+
+@Serializable
+data class SystemOneClassesRequestJSON(
+    val query: String,
+    /** Changes whenever concepts may have been added, see [SystemOneService.rankClasses]. */
+    val conceptsRevision: Long = 0,
+)
+
+@Serializable
+data class SystemOneSuggestRequestJSON(
+    val query: String = "",
+    /** The fully qualified names of the confirmed ontology classes. */
+    val classes: List<String> = emptyList(),
+    /**
+     * The fully qualified names of other classes System One may choose instead, e.g. the ranked
+     * classes the user did not confirm, see [SystemOneService.suggest].
+     */
+    val alternatives: List<String> = emptyList(),
+)
+
+fun Route.systemOneRoutes(service: ConsoleService, systemOneService: SystemOneService?) {
+    route("/api/system1") {
+        get("/status") {
+            call.respond(
+                SystemOneStatusJSON(
+                    configured = systemOneService != null,
+                    model = systemOneService?.modelName,
+                )
+            )
+        }
+
+        post("/intent") {
+            val s1 =
+                systemOneService
+                    ?: return@post call.respondError(
+                        HttpStatusCode.ServiceUnavailable,
+                        "System One decision model is not configured, see application.conf",
+                    )
+            val request = receiveOrRespond<SystemOneIntentRequestJSON>() ?: return@post
+            if (request.query.isBlank()) {
+                return@post call.respondError(HttpStatusCode.BadRequest, "The question is empty.")
+            }
+            try {
+                call.respond(s1.classifyIntent(request.query))
+            } catch (e: Exception) {
+                routerLog.error("System One /intent failed", e)
+                call.respondError(HttpStatusCode.BadGateway, "System One failed: ${e.message}")
+            }
+        }
+
+        get("/catalog") {
+            val s1 =
+                systemOneService
+                    ?: return@get call.respondError(
+                        HttpStatusCode.ServiceUnavailable,
+                        "System One decision model is not configured, see application.conf",
+                    )
+            call.respond(s1.catalog)
+        }
+
+        post("/classes") {
+            val s1 =
+                systemOneService
+                    ?: return@post call.respondError(
+                        HttpStatusCode.ServiceUnavailable,
+                        "System One decision model is not configured, see application.conf",
+                    )
+            val request = receiveOrRespond<SystemOneClassesRequestJSON>() ?: return@post
+            if (request.query.isBlank()) {
+                return@post call.respondError(HttpStatusCode.BadRequest, "The question is empty.")
+            }
+            try {
+                call.respond(
+                    s1.rankClasses(
+                        query = request.query,
+                        result = service.getTranslationResult()?.analysisResult?.translationResult,
+                        conceptsRevision = request.conceptsRevision,
+                    )
+                )
+            } catch (e: Exception) {
+                routerLog.error("System One /classes failed", e)
+                call.respondError(HttpStatusCode.BadGateway, "System One failed: ${e.message}")
+            }
+        }
+
+        post("/suggest") {
+            val s1 =
+                systemOneService
+                    ?: return@post call.respondError(
+                        HttpStatusCode.ServiceUnavailable,
+                        "System One decision model is not configured, see application.conf",
+                    )
+            val translationResult =
+                service.getTranslationResult()?.analysisResult?.translationResult
+                    ?: return@post call.respondError(
+                        HttpStatusCode.BadRequest,
+                        "No analysis result available. Run an analysis first.",
+                    )
+            val request = receiveOrRespond<SystemOneSuggestRequestJSON>() ?: return@post
+            if (request.classes.isEmpty()) {
+                return@post call.respondError(
+                    HttpStatusCode.BadRequest,
+                    "Select at least one class to classify.",
+                )
+            }
+            try {
+                call.respond(
+                    s1.suggest(
+                        translationResult,
+                        request.query,
+                        request.classes,
+                        request.alternatives,
+                    )
+                )
+            } catch (e: Exception) {
+                routerLog.error("System One /suggest failed", e)
+                call.respondError(
+                    HttpStatusCode.BadGateway,
+                    "System One suggest failed: ${e.message}",
+                )
+            }
         }
     }
 }

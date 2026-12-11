@@ -30,7 +30,7 @@ import kotlinx.serialization.Serializable
 
 /** The description of the `projectName` that every [HasProjectNamePayload] exposes to the LLM. */
 const val PROJECT_NAME_DESCRIPTION =
-    "The name of the analyzed project this tool should operate on, as returned by cpg_analyze or cpg_translate. Can be omitted if only one project is analyzed."
+    "The name of the analyzed project this tool should operate on (the 'projectName' from cpg_overview, cpg_analyze, or cpg_translate — NOT a component or file name). Omit this parameter when only one project is analyzed."
 
 /** The payload of tools that need nothing but the project to operate on. */
 @Serializable
@@ -282,3 +282,15 @@ data class PassInfo(
     )
     val softDependencies: List<String>,
 )
+
+@Serializable
+@Description("The payload to search graph nodes by code substring and/or exact node type.")
+data class CpgSearchNodesPayload(
+    @Description("Case-insensitive substring to match against the node's source code.")
+    val codeContains: String? = null,
+    @Description(
+        "Exact simple class name of the CPG node type, e.g. 'CallExpression' or 'NewExpression'."
+    )
+    val typeName: String? = null,
+    @Description(PROJECT_NAME_DESCRIPTION) override val projectName: String? = null,
+) : HasProjectNamePayload

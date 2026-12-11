@@ -30,12 +30,19 @@ import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.CpgSession
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.NoArguments
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.addTool
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.addToolWithoutCpg
+import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.constructorArgumentsFor
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.findNodeById
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.getAvailableConcepts
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.getAvailableOperations
+import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.linkedConceptClass
+import de.fraunhofer.aisec.cpg.graph.AccessValues
+import de.fraunhofer.aisec.cpg.graph.OverlayNode
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.conceptBuildHelper
+import de.fraunhofer.aisec.cpg.graph.concepts.ontology.LogWrite
 import de.fraunhofer.aisec.cpg.graph.concepts.operationBuildHelper
+import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
+import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
@@ -127,15 +134,30 @@ fun Server.addApplyConceptsTool() {
                     return@forEach
                 }
 
+                val givenArguments = assignment.arguments.orEmpty().associate { it.key to it.value }
+                val overlayClass = Class.forName(assignment.overlay).kotlin
                 when (assignment.overlayType?.lowercase()) {
                     "concept" -> {
-                        session.translationResult?.conceptBuildHelper(
-                            name = assignment.overlay,
-                            underlyingNode = node,
-                            constructorArguments = /*assignment.arguments ?:*/
-                                emptyMap(), // TODO: handle arguments
-                            connectDFGUnderlyingNodeToConcept = true,
-                        )
+                        val concept =
+                            session.translationResult?.conceptBuildHelper(
+                                name = assignment.overlay,
+                                underlyingNode = node,
+                                constructorArguments =
+                                    session.constructorArgumentsFor(overlayClass, givenArguments),
+                                connectDFGUnderlyingNodeToConcept = true,
+                                connectDFGConceptToUnderlyingNode = true,
+                            )
+                        // In languages like Python where PointsToPass routes DFG directly between
+                        // Reference usages rather than through the Variable declaration, connect
+                        // the concept to non-write usages so forward dataflow queries can leave it.
+                        if (
+                            concept != null &&
+                                node is ValueDeclaration &&
+                                node.nextDFG.none { it !is OverlayNode }
+                        ) {
+                            concept.nextDFG +=
+                                node.usages.filter { it.access != AccessValues.WRITE }
+                        }
                         applied.add(
                             "Applied concept ${assignment.overlay} to node ${assignment.nodeId} (${node::class.simpleName})"
                         )
@@ -150,7 +172,13 @@ fun Server.addApplyConceptsTool() {
                         }
 
                         val conceptNode = session.findNodeById(conceptNodeId)
-                        val conceptsOnNode = conceptNode?.overlays?.filterIsInstance<Concept>()
+                        // The concept the operation needs, e.g. a Logging for a LogWrite, so that
+                        // the operation finds it on a node that also carries other concepts
+                        val linkedConceptClass = overlayClass.linkedConceptClass()
+                        val conceptsOnNode =
+                            conceptNode?.overlays?.filterIsInstance<Concept>()?.filter {
+                                linkedConceptClass?.isInstance(it) ?: true
+                            }
                         val concept =
                             when (conceptsOnNode?.size) {
                                 null,
@@ -175,14 +203,28 @@ fun Server.addApplyConceptsTool() {
                             return@forEach
                         }
 
-                        session.translationResult?.operationBuildHelper(
-                            name = assignment.overlay,
-                            underlyingNode = node,
-                            concept = concept,
-                            constructorArguments = /*assignment.arguments ?:*/
-                                emptyMap(), // TODO: handle arguments
-                            connectDFGUnderlyingNodeToConcept = true,
-                        )
+                        val operation =
+                            session.translationResult?.operationBuildHelper(
+                                name = assignment.overlay,
+                                underlyingNode = node,
+                                concept = concept,
+                                constructorArguments =
+                                    session.constructorArgumentsFor(
+                                        overlayClass,
+                                        givenArguments,
+                                        concept,
+                                    ),
+                                connectDFGUnderlyingNodeToConcept = true,
+                                connectDFGConceptToUnderlyingNode = true,
+                            )
+                        // Mirror LoggingBuilder.newLogWrite and ensure call arguments flow into
+                        // Call-backed operations even when the callee is a defined void function.
+                        if (operation is LogWrite) {
+                            operation.prevDFG += operation.logArguments.filterNotNull()
+                            operation.nextDFG += concept
+                        } else if (operation != null && node is Call) {
+                            operation.prevDFG += node.arguments
+                        }
                         applied.add(
                             "Applied operation ${assignment.overlay} to node ${assignment.nodeId} with concept ${concept::class.simpleName}"
                         )

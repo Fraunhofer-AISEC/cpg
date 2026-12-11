@@ -187,13 +187,13 @@ class LlmProviderConfig(private val httpClient: HttpClient, val clients: List<Cl
 
     /**
      * The context window (in tokens) [config]'s server reports for [model], or `null` if it does
-     * not: only OpenAI-compatible servers are asked, and only some report it - `max_model_len`, a
-     * vLLM extension field of `/v1/models` (see [OpenAiModel]).
+     * not: only OpenAI-compatible servers are asked, and only some report it - `max_model_len`
+     * (vLLM) or `max_input_tokens` (LiteLLM / proxies), see [OpenAiModel.contextLength].
      */
     private suspend fun contextLengthFor(config: ClientConfig, model: String): Long? {
         if (config.provider != ClientProvider.OPENAI_COMPATIBLE) return null
         return try {
-            fetchOpenAiModelList(config).firstOrNull { it.id == model }?.maxModelLen
+            fetchOpenAiModelList(config).firstOrNull { it.id == model }?.contextLength
         } catch (e: Exception) {
             log.debug("Could not fetch context length for {}/{}: {}", config.name, model, e.message)
             null

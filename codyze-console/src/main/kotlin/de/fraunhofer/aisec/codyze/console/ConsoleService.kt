@@ -31,9 +31,11 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import de.fraunhofer.aisec.codyze.AnalysisProject
 import de.fraunhofer.aisec.codyze.AnalysisResult
 import de.fraunhofer.aisec.cpg.TranslationResult.Companion.DEFAULT_APPLICATION_NAME
+import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.CpgQueryScript
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.analysisSessions
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.registerSession
 import de.fraunhofer.aisec.cpg.graph.Node
+import de.fraunhofer.aisec.cpg.graph.OverlayNode
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.conceptBuildHelper
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
@@ -45,6 +47,7 @@ import de.fraunhofer.aisec.cpg.passes.concepts.LoadPersistedConcepts.PersistedCo
 import de.fraunhofer.aisec.cpg.passes.concepts.config.python.PythonStdLibConfigurationPass
 import de.fraunhofer.aisec.cpg.project.Project
 import de.fraunhofer.aisec.cpg.query.QueryTree
+import de.fraunhofer.aisec.cpg.query.SinglePathResult
 import de.fraunhofer.aisec.cpg.sarif.Region
 import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
 import de.fraunhofer.aisec.cpg.serialization.GraphNodeKind
@@ -447,11 +450,15 @@ class ConsoleService {
      * @param scriptCode The Kotlin script code to evaluate
      * @return The result of the last expression in the script as a string, or an error message
      */
-    suspend fun executeQuery(scriptCode: String): String =
+    suspend fun executeQuery(scriptCode: String): ExecuteQueryResponseJSON =
         withContext(Dispatchers.IO) {
             val translationResult =
                 analysisResult?.analysisResult?.translationResult
-                    ?: return@withContext "No analysis result available. Please run an analysis first."
+                    ?: return@withContext ExecuteQueryResponseJSON(
+                        result = "No analysis result available. Please run an analysis first.",
+                        verdict = "error",
+                        summary = "No analysis result available.",
+                    )
 
             try {
                 val compilationConfiguration =
@@ -472,10 +479,26 @@ class ConsoleService {
                 when (scriptResult) {
                     is ResultWithDiagnostics.Success -> {
                         when (val returnValue = scriptResult.value.returnValue) {
-                            is ResultValue.Value -> returnValue.value?.toString() ?: "null"
-                            is ResultValue.Unit -> "Query executed successfully (no return value)"
-                            is ResultValue.Error -> "Error: ${returnValue.error}"
-                            else -> "Query executed (no result)"
+                            is ResultValue.Value -> summarizeQueryValue(returnValue.value)
+                            is ResultValue.Unit ->
+                                ExecuteQueryResponseJSON(
+                                    result = "Query executed successfully (no return value)",
+                                    verdict = "info",
+                                    summary = "Query executed (no return value)",
+                                )
+                            is ResultValue.Error ->
+                                ExecuteQueryResponseJSON(
+                                    result = "Error: ${returnValue.error}",
+                                    verdict = "error",
+                                    summary =
+                                        "Runtime error: ${returnValue.error.message ?: returnValue.error}",
+                                )
+                            else ->
+                                ExecuteQueryResponseJSON(
+                                    result = "Query executed (no result)",
+                                    verdict = "info",
+                                    summary = "Query executed (no result)",
+                                )
                         }
                     }
                     is ResultWithDiagnostics.Failure -> {
@@ -483,13 +506,230 @@ class ConsoleService {
                             scriptResult.reports.filter {
                                 it.severity >= ScriptDiagnostic.Severity.ERROR
                             }
-                        "Compilation error: ${errors.joinToString("; ") { it.message }}"
+                        val msg = errors.joinToString("; ") { it.message }
+                        ExecuteQueryResponseJSON(
+                            result = "Compilation error: $msg",
+                            verdict = "error",
+                            summary = "Compilation error",
+                        )
                     }
                 }
             } catch (e: Exception) {
-                "Error executing query: ${e.message}"
+                ExecuteQueryResponseJSON(
+                    result = "Error executing query: ${e.message}",
+                    verdict = "error",
+                    summary = e.message ?: "Error executing query",
+                )
             }
         }
+
+    /**
+     * Converts a raw script return value (typically a [QueryTree], a [Node], or a collection of
+     * nodes) into a structured [ExecuteQueryResponseJSON] with verdict, clickable nodes, and an
+     * optional statement graph of any dataflow/execution paths found.
+     */
+    private fun summarizeQueryValue(value: Any?): ExecuteQueryResponseJSON {
+        val raw = value?.toString() ?: "null"
+        if (value == null) {
+            return ExecuteQueryResponseJSON(
+                result = raw,
+                verdict = "info",
+                summary = "Returned null",
+            )
+        }
+
+        if (value is QueryTree<*>) {
+            val collectedNodes = linkedMapOf<String, QueryResultNodeJSON>()
+            val fulfilledPaths = mutableListOf<Pair<List<Node>, String?>>()
+            val failedPaths = mutableListOf<Pair<List<Node>, String?>>()
+
+            fun recordNode(node: Node, passed: Boolean?, detail: String?) {
+                val target = (node as? OverlayNode)?.underlyingNode ?: node
+                val key = target.id.toString()
+                // Prefer failing/more specific entries if the same AST node appears twice
+                val existing = collectedNodes[key]
+                if (existing == null || (existing.passed != false && passed == false)) {
+                    collectedNodes[key] =
+                        QueryResultNodeJSON(
+                            nodeId = target.id.toString(),
+                            name = node.name.localName.ifBlank { target.name.localName },
+                            type = node.javaClass.simpleName,
+                            fileName = target.location?.artifactLocation?.uri?.path,
+                            startLine = target.location?.region?.startLine,
+                            code =
+                                (target.code ?: target.name.localName)
+                                    .trim()
+                                    .lines()
+                                    .firstOrNull()
+                                    ?.take(140),
+                            passed = passed,
+                            detail = detail?.takeIf { it.isNotBlank() }?.take(140),
+                        )
+                }
+            }
+
+            fun walk(tree: QueryTree<*>) {
+                if (tree is SinglePathResult) {
+                    val pathNodes =
+                        buildList {
+                                // FlowQueries stores the path as QueryTree(value = it.nodes) in
+                                // children[0] (and edges in children[1]).
+                                tree.children.forEach { child ->
+                                    when (val v = child.value) {
+                                        is Iterable<*> ->
+                                            v.filterIsInstance<Node>().forEach { add(it) }
+                                        else -> child.node?.let { add(it) }
+                                    }
+                                }
+                                if (isEmpty()) tree.node?.let { add(it) }
+                            }
+                            .map { (it as? OverlayNode)?.underlyingNode ?: it }
+                    val targetList = if (tree.value) fulfilledPaths else failedPaths
+                    targetList += pathNodes to tree.stringRepresentation
+                    return
+                }
+
+                val boolVal = tree.value as? Boolean
+                if (tree.children.isEmpty()) {
+                    tree.node?.let { recordNode(it, boolVal, tree.stringRepresentation) }
+                    when (val inner = tree.value) {
+                        is Node -> recordNode(inner, null, tree.stringRepresentation)
+                        is Iterable<*> ->
+                            inner.filterIsInstance<Node>().forEach {
+                                recordNode(it, null, tree.stringRepresentation)
+                            }
+                    }
+                } else {
+                    tree.children.forEach { walk(it) }
+                    // If children had no concrete nodes, fall back to this node
+                    if (
+                        collectedNodes.isEmpty() &&
+                            fulfilledPaths.isEmpty() &&
+                            failedPaths.isEmpty()
+                    ) {
+                        tree.node?.let { recordNode(it, boolVal, tree.stringRepresentation) }
+                    }
+                }
+            }
+
+            walk(value)
+
+            // When fulfilled paths exist, show only those instead of cluttering the UI with
+            // every dead-end failed EOG/DFG branch terminal.
+            val pathsToShow = fulfilledPaths.ifEmpty { failedPaths }
+            val pathsPassed = fulfilledPaths.isNotEmpty()
+            val collectedPaths = mutableListOf<List<Node>>()
+            for ((pathNodes, detail) in pathsToShow) {
+                if (pathNodes.size >= 2) {
+                    collectedPaths += pathNodes
+                }
+                pathNodes.firstOrNull()?.let { recordNode(it, pathsPassed, detail) }
+                if (pathNodes.size > 1) {
+                    pathNodes.last().let { recordNode(it, pathsPassed, detail) }
+                }
+            }
+
+            val nodes = collectedNodes.values.take(50)
+            val graph =
+                if (collectedPaths.isNotEmpty()) {
+                    runCatching { pathsGraph(collectedPaths.take(20), "dataflow") }.getOrNull()
+                } else {
+                    null
+                }
+            val boolRoot = value.value as? Boolean
+            val verdict =
+                when (boolRoot) {
+                    true -> "pass"
+                    false -> "fail"
+                    null -> if (nodes.isNotEmpty()) "findings" else "info"
+                }
+            val summary =
+                when (boolRoot) {
+                    true ->
+                        if (collectedPaths.isNotEmpty()) {
+                            "Result: true (${collectedPaths.size} matching path${if (collectedPaths.size == 1) "" else "s"})"
+                        } else if (nodes.isNotEmpty()) {
+                            "Result: true (${nodes.size} evaluated node${if (nodes.size == 1) "" else "s"})"
+                        } else {
+                            "Result: true"
+                        }
+                    false -> {
+                        val failedCount = nodes.count { it.passed == false }
+                        if (failedCount > 0) {
+                            "Result: false ($failedCount failing node${if (failedCount == 1) "" else "s"})"
+                        } else if (nodes.isNotEmpty()) {
+                            "Result: false (${nodes.size} evaluated node${if (nodes.size == 1) "" else "s"})"
+                        } else {
+                            "Result: false"
+                        }
+                    }
+                    null ->
+                        if (nodes.isNotEmpty()) {
+                            "Found ${nodes.size} matching node${if (nodes.size == 1) "" else "s"}"
+                        } else {
+                            raw.lines().firstOrNull()?.take(120) ?: "Query executed"
+                        }
+                }
+            return ExecuteQueryResponseJSON(
+                result = raw,
+                verdict = verdict,
+                summary = summary,
+                nodes = nodes,
+                graph = graph,
+                pathCount = collectedPaths.size,
+            )
+        }
+
+        // Plain Node or Collection<Node> return values
+        val plainNodes =
+            when (value) {
+                is Node -> listOf(value)
+                is Iterable<*> -> value.filterIsInstance<Node>()
+                else -> emptyList()
+            }
+        if (plainNodes.isNotEmpty()) {
+            val mapped =
+                plainNodes
+                    .map { node ->
+                        val target = (node as? OverlayNode)?.underlyingNode ?: node
+                        QueryResultNodeJSON(
+                            nodeId = target.id.toString(),
+                            name = node.name.localName.ifBlank { target.name.localName },
+                            type = node.javaClass.simpleName,
+                            fileName = target.location?.artifactLocation?.uri?.path,
+                            startLine = target.location?.region?.startLine,
+                            code =
+                                (target.code ?: target.name.localName)
+                                    .trim()
+                                    .lines()
+                                    .firstOrNull()
+                                    ?.take(140),
+                        )
+                    }
+                    .distinctBy { it.nodeId }
+                    .take(50)
+            return ExecuteQueryResponseJSON(
+                result = raw,
+                verdict = "findings",
+                summary = "Found ${mapped.size} matching node${if (mapped.size == 1) "" else "s"}",
+                nodes = mapped,
+            )
+        }
+
+        if (value is Boolean) {
+            return ExecuteQueryResponseJSON(
+                result = raw,
+                verdict = if (value) "pass" else "fail",
+                summary = "Result: $value",
+            )
+        }
+
+        return ExecuteQueryResponseJSON(
+            result = raw,
+            verdict = "info",
+            summary = raw.lines().firstOrNull()?.take(120) ?: "Query executed",
+        )
+    }
 
     /**
      * Adds a new [Concept] node as an [OverlayNode] to an existing node in the analysis result. The

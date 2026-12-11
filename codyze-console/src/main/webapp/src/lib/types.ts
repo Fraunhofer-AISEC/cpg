@@ -1,4 +1,5 @@
 import type { ConfidenceType } from '$lib/components/ui/ConfidencePill.svelte';
+import type { GraphSlice } from './graph';
 
 export interface AnalysisResultJSON {
   components: ComponentJSON[];
@@ -343,6 +344,8 @@ export interface LLMOperation {
   description: string;
   nodeId: string;
   properties: LLMProperty[];
+  /** Free-text notes of the model about this operation, e.g. its reasoning */
+  notes?: string | null;
 }
 
 export interface LLMConcept {
@@ -351,6 +354,8 @@ export interface LLMConcept {
   nodeId: string;
   properties: LLMProperty[];
   operations: LLMOperation[];
+  /** Free-text notes of the model about this concept, e.g. its reasoning */
+  notes?: string | null;
 }
 
 export type SuggestionItemStatus = 'pending' | 'accepted' | 'rejected';
@@ -609,4 +614,130 @@ export interface StatementGraphJSON {
 export interface SliceCountsJSON {
   backward: number;
   forward: number;
+}
+
+// System One decision model (see `SystemOneService` in cpg-ai)
+export interface SystemOneStatusJSON {
+  configured: boolean;
+  model?: string | null;
+}
+
+/** What a question wants, decided while the user types (see `SystemOneIntentResponseJSON`). */
+export interface SystemOneIntentResponseJSON {
+  model: string;
+  latencyMs: number;
+  intent?: 'QUERY_OR_CHECK' | 'TAG_CONCEPTS' | 'EXPLAIN_CODE' | null;
+  intentProbability: number;
+  /** Whether to offer actions at all (not for a plain explanation of code). */
+  offerActions: boolean;
+  /** Whether the question asks about code by its meaning, so the classes are ranked right away. */
+  rankClasses: boolean;
+  /** The prompt for the agent to generate a query. */
+  queryPrompt: string;
+}
+
+/** A concept or operation class of the ontology (see `OntologyClassJSON`). */
+export interface OntologyClassJSON {
+  name: string;
+  fqn: string;
+  kind: 'concept' | 'operation';
+  domain: string;
+  description?: string | null;
+}
+
+/** A class a question needs according to System One (see `RankedClassJSON`). */
+export interface RankedClassJSON {
+  ontologyClass: OntologyClassJSON;
+  /** The probability System One gave the class among all classes of the ontology. */
+  probability: number;
+  /** How many concepts or operations of this class are already in the CPG. */
+  inCpg: number;
+  preselected: boolean;
+}
+
+export interface SystemOneClassesResponseJSON {
+  model: string;
+  latencyMs: number;
+  classes: RankedClassJSON[];
+}
+
+/** A constructor argument of a suggested concept or operation (see `SuggestedArgumentJSON`). */
+export interface SuggestedArgumentJSON {
+  name: string;
+  /** The value as `cpg_apply_concepts` expects it: a node ID, comma-separated IDs or a name. */
+  value: string;
+  /** The value for the user, e.g. the code of the node. */
+  label: string;
+}
+
+/** An ontology concept or operation System One suggests for a node (see `OverlaySuggestionJSON`). */
+export interface OverlaySuggestionJSON {
+  id: string;
+  kind: 'concept' | 'operation';
+  className: string;
+  fqn: string;
+  domain: string;
+  description?: string | null;
+  nodeId: string;
+  fileName?: string | null;
+  startLine?: number | null;
+  code?: string | null;
+  /** The probability System One gave the class, `null` if the graph derived it. */
+  confidence?: number | null;
+  source: 'system1' | 'auto';
+  /** Whether the suggestion is selected from the start. */
+  preselected?: boolean;
+  /** For operations: the node ID of the concept it belongs to. */
+  conceptNodeId?: string | null;
+  /** For operations: the id of the suggested concept it belongs to, if it is a new one. */
+  conceptSuggestionId?: string | null;
+  arguments: SuggestedArgumentJSON[];
+  reason?: string | null;
+}
+
+export interface SystemOneSuggestResponseJSON {
+  model: string;
+  latencyMs: number;
+  /** The number of questions System One answered. */
+  questions: number;
+  /** The number of nodes System One classified. */
+  classifiedNodes: number;
+  /** The number of nodes that were not classified because of the limit of questions. */
+  skippedNodes: number;
+  /** The simple names of the classes the nodes were classified into. */
+  classes: string[];
+  suggestions: OverlaySuggestionJSON[];
+}
+
+/** The outcome of `cpg_validate_query` (see `QueryValidationStatus` in cpg-ai). */
+export type QueryValidationStatus =
+  'passed' | 'empty' | 'no_value' | 'compiled' | 'compile_error' | 'runtime_error' | 'timeout';
+
+/** The result of `cpg_validate_query`. */
+export interface QueryValidationJSON {
+  status: QueryValidationStatus;
+  message: string;
+  preview?: string | null;
+}
+
+/** A CPG node surfaced by an executed query, with file/line metadata for direct navigation. */
+export interface QueryResultNodeJSON {
+  nodeId: string;
+  name: string;
+  type: string;
+  fileName?: string | null;
+  startLine?: number | null;
+  code?: string | null;
+  passed?: boolean | null;
+  detail?: string | null;
+}
+
+/** Structured result of `POST /api/queries`. */
+export interface ExecuteQueryResponseJSON {
+  result: string;
+  verdict?: 'pass' | 'fail' | 'findings' | 'info' | 'error' | string;
+  summary?: string;
+  nodes?: QueryResultNodeJSON[];
+  graph?: GraphSlice | null;
+  pathCount?: number;
 }

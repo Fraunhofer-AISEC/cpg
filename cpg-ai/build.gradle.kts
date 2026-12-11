@@ -1,5 +1,6 @@
 import groovy.util.Node
 import groovy.util.NodeList
+import java.util.Properties
 
 /*
  * Copyright (c) 2021, Fraunhofer AISEC. All rights reserved.
@@ -93,6 +94,10 @@ dependencies {
     implementation(libs.bundles.ktor.client)
     implementation(libs.ktor.client.logging)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlin.scripting.common)
+    implementation(libs.kotlin.scripting.dependencies)
+    implementation(libs.kotlin.scripting.jvm)
+    implementation(libs.kotlin.scripting.jvm.host)
     testFixturesImplementation(libs.kotlinx.serialization.json)
 
     // Test dependencies
@@ -134,3 +139,56 @@ dependencies {
     implementation(project(":cpg-analysis"))
     implementation(project(":cpg-serialization"))
 }
+
+// The descriptions of the concept and operation classes exist only as KDoc (the ontology generator
+// writes the OWL comments there), which is not part of the compiled classes. System One needs them
+// at runtime to tell the classes apart, so they are extracted from the sources of cpg-concepts into
+// a properties file (fully qualified class name = description).
+val generateOntologyDescriptions by
+    tasks.registering {
+        val conceptSources = rootDir.resolve("cpg-concepts/src/main/kotlin")
+        val outputDir = layout.buildDirectory.dir("generated/resources/ontology-descriptions")
+        inputs.dir(conceptSources)
+        outputs.dir(outputDir)
+        doLast {
+            val classWithKDoc =
+                Regex(
+                    """/\*\*((?:(?!\*/)[\s\S])*)\*/\s*(?:@[\w.]+(?:\([^)]*\))?\s*)*(?:(?:public|internal|open|abstract|sealed|data)\s+)*class\s+(\w+)"""
+                )
+            val packageLine = Regex("""^package\s+([\w.]+)""", RegexOption.MULTILINE)
+            val descriptions = Properties()
+            conceptSources
+                .walkTopDown()
+                .filter {
+                    it.isFile &&
+                        it.extension == "kt" &&
+                        "/graph/concepts/" in it.invariantSeparatorsPath
+                }
+                .forEach { file ->
+                    val source = file.readText()
+                    val pkg = packageLine.find(source)?.groupValues?.get(1) ?: return@forEach
+                    for (match in classWithKDoc.findAll(source)) {
+                        val text =
+                            match.groupValues[1]
+                                .lines()
+                                .map { it.trim().removePrefix("*").trim() }
+                                .takeWhile { !it.startsWith("@") }
+                                .joinToString(" ")
+                                .replace(Regex("""\s+"""), " ")
+                                .trim()
+                        if (text.isNotEmpty()) descriptions["$pkg.${match.groupValues[2]}"] = text
+                    }
+                }
+            val target =
+                outputDir
+                    .get()
+                    .file("de/fraunhofer/aisec/cpg/ai/systemone/ontology-descriptions.properties")
+                    .asFile
+            target.parentFile.mkdirs()
+            target.outputStream().use {
+                descriptions.store(it, "Generated from the KDoc of cpg-concepts")
+            }
+        }
+    }
+
+sourceSets.main { resources.srcDir(generateOntologyDescriptions) }

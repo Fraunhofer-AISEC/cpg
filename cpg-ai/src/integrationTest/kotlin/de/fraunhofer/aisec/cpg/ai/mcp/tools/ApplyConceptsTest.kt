@@ -32,7 +32,16 @@ import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.CpgAnalyzePayload
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.analysisSessions
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.getSession
 import de.fraunhofer.aisec.cpg.ai.mcp.utils.withClient
+import de.fraunhofer.aisec.cpg.graph.Forward
+import de.fraunhofer.aisec.cpg.graph.GraphToFollow
+import de.fraunhofer.aisec.cpg.graph.Interprocedural
+import de.fraunhofer.aisec.cpg.graph.calls
+import de.fraunhofer.aisec.cpg.graph.conceptNodes
+import de.fraunhofer.aisec.cpg.graph.concepts.ontology.LogWrite
+import de.fraunhofer.aisec.cpg.graph.concepts.ontology.Secret
+import de.fraunhofer.aisec.cpg.graph.followDFGEdgesUntilHit
 import de.fraunhofer.aisec.cpg.graph.literals
+import de.fraunhofer.aisec.cpg.graph.variables
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,4 +109,76 @@ class ApplyConceptsTest {
                 "We did apply a concept, so it should not be empty",
             )
         }
+
+    @Test
+    fun appliedSecretFlowsToAppliedLogWrite() {
+        analysisSessions.clear()
+        runCpgAnalyze(
+            CpgAnalyzePayload(
+                content = "def leak():\n    api_key = 'super-secret'\n    print(api_key)\n",
+                extension = "py",
+            ),
+            runPasses = true,
+            cleanup = true,
+        )
+        withClient(registerTools = { addApplyConceptsTool() }) { client ->
+            val result = assertNotNull(getSession()?.translationResult)
+            val apiKey =
+                assertNotNull(result.variables.singleOrNull { it.name.localName == "api_key" })
+            val printCall =
+                assertNotNull(result.calls.singleOrNull { it.name.localName == "print" })
+            val argIds = printCall.arguments.joinToString(",") { it.id.toString() }
+
+            val applyResult =
+                client.callTool(
+                    name = "cpg_apply_concepts",
+                    arguments =
+                        mapOf(
+                            "assignments" to
+                                listOf(
+                                    mapOf(
+                                        "nodeId" to apiKey.id.toString(),
+                                        "overlay" to
+                                            "de.fraunhofer.aisec.cpg.graph.concepts.ontology.Secret",
+                                        "overlayType" to "concept",
+                                    ),
+                                    mapOf(
+                                        "nodeId" to printCall.id.toString(),
+                                        "overlay" to
+                                            "de.fraunhofer.aisec.cpg.graph.concepts.ontology.Logging",
+                                        "overlayType" to "concept",
+                                    ),
+                                    mapOf(
+                                        "nodeId" to printCall.id.toString(),
+                                        "overlay" to
+                                            "de.fraunhofer.aisec.cpg.graph.concepts.ontology.LogWrite",
+                                        "overlayType" to "operation",
+                                        "conceptNodeId" to printCall.id.toString(),
+                                        "arguments" to
+                                            listOf(
+                                                mapOf("key" to "logArguments", "value" to argIds)
+                                            ),
+                                    ),
+                                )
+                        ),
+                )
+            val applyText = (applyResult.content.singleOrNull() as? TextContent)?.text.orEmpty()
+            assertTrue("Failed" !in applyText, "Unexpected failure applying overlays:\n$applyText")
+
+            val secret =
+                assertNotNull(result.conceptNodes.filterIsInstance<Secret>().singleOrNull())
+            val paths =
+                secret.followDFGEdgesUntilHit(
+                    direction = Forward(GraphToFollow.DFG),
+                    scope = Interprocedural(),
+                ) {
+                    it is LogWrite
+                }
+            assertTrue(
+                paths.fulfilled.isNotEmpty(),
+                "Applied Secret should have a forward dataflow path to applied LogWrite. " +
+                    "applyText=$applyText, secret.nextDFG=${secret.nextDFG}, apiKey.nextDFG=${apiKey.nextDFG}",
+            )
+        }
+    }
 }

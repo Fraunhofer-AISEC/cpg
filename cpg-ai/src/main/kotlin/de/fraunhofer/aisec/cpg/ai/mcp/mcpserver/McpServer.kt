@@ -60,6 +60,7 @@ fun configureServer(
         this.addAddOrUpdateLLMConceptTool()
         this.addSuggestLLMConceptsAndOperationsTool()
         this.addAddLLMConceptAndOperationsTool()
+        this.addQueryTools()
         // PROMPTS
         this.addSuggestConceptsPrompt()
         this

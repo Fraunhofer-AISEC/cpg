@@ -26,10 +26,12 @@
 package de.fraunhofer.aisec.codyze.console
 
 import de.fraunhofer.aisec.cpg.ai.ChatService
+import de.fraunhofer.aisec.cpg.ai.clients.SystemOneClient
 import de.fraunhofer.aisec.cpg.ai.mcp.DEFAULT_MCP_HOST
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.configureDefaultServer
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.registerSession
 import de.fraunhofer.aisec.cpg.ai.mcp.runHttpMcpServerUsingKtorPlugin
+import de.fraunhofer.aisec.cpg.ai.systemone.SystemOneService
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.application.*
@@ -62,8 +64,13 @@ internal const val CITATION_INSTRUCTIONS =
  */
 fun ConsoleService.startConsole(host: String = "localhost", port: Int = 8080) {
     val chatService: ChatService? = runBlocking { initChatService() }
+    val systemOneService: SystemOneService? =
+        SystemOneClient.createIfConfigured()?.let { client ->
+            log.info("System One decision model configured: {}", client.config.model)
+            SystemOneService(client)
+        }
     embeddedServer(Netty, host = host, port = port) {
-            configureWebconsole(this@startConsole, chatService)
+            configureWebconsole(this@startConsole, chatService, systemOneService)
         }
         .start(wait = true)
 }
@@ -112,6 +119,7 @@ private suspend fun ConsoleService.initChatService(): ChatService? {
 fun Application.configureWebconsole(
     service: ConsoleService = ConsoleService(),
     chatService: ChatService? = null,
+    systemOneService: SystemOneService? = null,
 ) {
     install(CORS) {
         anyHost()
@@ -127,15 +135,20 @@ fun Application.configureWebconsole(
         )
     }
 
-    configureRouting(service, chatService)
+    configureRouting(service, chatService, systemOneService)
 }
 
 /**
  * This function sets up the routing for the web console. It defines the API routes and static
  * resources (for serving the single-page application frontend).
  */
-fun Application.configureRouting(service: ConsoleService, chatService: ChatService? = null) {
+fun Application.configureRouting(
+    service: ConsoleService,
+    chatService: ChatService? = null,
+    systemOneService: SystemOneService? = null,
+) {
     routing {
+        systemOneRoutes(service, systemOneService)
         apiRoutes(service)
         // The chat needs a configured LLM provider (see ChatService.createIfConfigExist)
         if (chatService != null) {

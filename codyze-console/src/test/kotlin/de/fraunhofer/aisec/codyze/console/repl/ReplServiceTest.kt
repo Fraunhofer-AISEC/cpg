@@ -25,9 +25,9 @@
  */
 package de.fraunhofer.aisec.codyze.console.repl
 
-import de.fraunhofer.aisec.codyze.console.CpgQueryScript
 import de.fraunhofer.aisec.codyze.console.emptyService
 import de.fraunhofer.aisec.codyze.console.mockService
+import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.CpgQueryScript
 import kotlin.script.experimental.api.ScriptCompilationConfiguration
 import kotlin.script.experimental.api.defaultImports
 import kotlin.script.experimental.jvmhost.createJvmCompilationConfigurationFromTemplate

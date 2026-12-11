@@ -81,7 +81,15 @@ data class OpenAiModel(
      * extension field. Absent (`null`) for servers that don't report it.
      */
     @SerialName("max_model_len") val maxModelLen: Long? = null,
-)
+    /**
+     * Context window reported by OpenAI-compatible proxies (e.g. LiteLLM) as `max_input_tokens`.
+     */
+    @SerialName("max_input_tokens") val maxInputTokens: Long? = null,
+) {
+    /** Best available context length reported by the server, or `null` if absent. */
+    val contextLength: Long?
+        get() = maxModelLen ?: maxInputTokens
+}
 
 @Serializable data class GeminiModelsResponse(val models: List<GeminiModel> = emptyList())
 

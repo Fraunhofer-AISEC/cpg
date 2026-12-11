@@ -138,6 +138,7 @@ fun MetadataProvider.conceptBuildHelper(
             concept.codeAndLocationFrom(underlyingNode)
             concept.name = Name("${conceptClass.simpleName}", underlyingNode.name)
             NodeBuilder.log(concept)
+            concept.setDFG()
 
             if (connectDFGUnderlyingNodeToConcept == true) {
                 underlyingNode.nextDFG += concept
@@ -215,6 +216,7 @@ fun MetadataProvider.operationBuildHelper(
             NodeBuilder.log(operation)
 
             underlyingNode.insertNodeAfterwardInEOGPath(operation)
+            operation.setDFG()
 
             if (connectDFGUnderlyingNodeToConcept) {
                 underlyingNode.nextDFG += operation

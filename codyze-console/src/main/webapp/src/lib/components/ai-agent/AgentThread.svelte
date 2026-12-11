@@ -15,8 +15,11 @@
   import type { ConversationEvidence } from '$lib/stores/conversationEvidence.svelte';
   import { toolCallLabel, toolNodeIds, type ToolCallLabel } from '$lib/toolLabels';
   import { motion } from '$lib/utils/motion';
+  import type { GraphSlice } from '$lib/graph';
   import type { ChatMessage, ConceptSuggestionItem, NodeJSON, ToolActivity } from '$lib/types';
   import MarkdownRenderer from './MarkdownRenderer.svelte';
+  import QueryActionCard from './QueryActionCard.svelte';
+  import { answerQuery, queryValidations } from '$lib/utils/cpgQuery';
   import ToolStep from './ToolStep.svelte';
 
   /**
@@ -52,6 +55,8 @@
     hasGraph: (b: number) => boolean;
     onStepThrough: (b: number) => void;
     onShowGraph: (b: number) => void;
+    /** Shows a graph slice returned by running a generated CPG query. */
+    onShowQueryGraph?: (slice: GraphSlice, pathCount: number) => void;
   }
 
   let {
@@ -73,7 +78,8 @@
     onHighlightStep,
     hasGraph,
     onStepThrough,
-    onShowGraph
+    onShowGraph,
+    onShowQueryGraph
   }: Props = $props();
 
   const SUGGEST_LLM_CONCEPTS_TOOL = 'cpg_suggest_llm_concepts_and_operations';
@@ -500,7 +506,19 @@ folded, so that it does not read like what the model wrote in between; opened, i
                 {entry.message.content}
               </p>
             {:else}
+              {@const query = answerQuery(
+                entry.message.content,
+                queryValidations(block.entries.map((e) => e.message))
+              )}
               {@render answer(entry.message.content)}
+              {#if query}
+                <QueryActionCard
+                  queryCode={query.code}
+                  validation={query.validation}
+                  onRevealNode={(nodeId) => onReveal(nodeId)}
+                  onShowGraph={onShowQueryGraph}
+                />
+              {/if}
             {/if}
           {/each}
 

@@ -285,8 +285,36 @@ data class ConceptRequestJSON(
     }
 }
 
-/** Request body for the `/api/execute-query` endpoint. */
+/** Request body for the `/api/queries` endpoint. */
 @Serializable data class ExecuteQueryRequestJSON(val scriptCode: String)
+
+/** A CPG node surfaced by an executed query, with file/line metadata for direct navigation. */
+@Serializable
+data class QueryResultNodeJSON(
+    val nodeId: String,
+    val name: String,
+    val type: String,
+    val fileName: String? = null,
+    val startLine: Int? = null,
+    val code: String? = null,
+    val passed: Boolean? = null,
+    val detail: String? = null,
+)
+
+/**
+ * Structured result of `POST /api/queries`: keeps [result] as a backward-compatible raw string
+ * while surfacing the verdict, affected nodes (for clickable code jumps), and any dataflow/path
+ * graph (for the graph panel).
+ */
+@Serializable
+data class ExecuteQueryResponseJSON(
+    val result: String,
+    val verdict: String = "info",
+    val summary: String = "",
+    val nodes: List<QueryResultNodeJSON> = emptyList(),
+    val graph: GraphSliceJSON? = null,
+    val pathCount: Int = 0,
+)
 
 /**
  * Upper bound for each list in [NodeDetailsJSON], so that hub nodes do not blow up the response.

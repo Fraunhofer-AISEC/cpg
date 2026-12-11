@@ -26,8 +26,8 @@
 package de.fraunhofer.aisec.codyze.console.repl
 
 import de.fraunhofer.aisec.codyze.console.ConsoleService
-import de.fraunhofer.aisec.codyze.console.CpgQueryScript
 import de.fraunhofer.aisec.cpg.TranslationResult
+import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.CpgQueryScript
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.printDFG
 import java.io.File

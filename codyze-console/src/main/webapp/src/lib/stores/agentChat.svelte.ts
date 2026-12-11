@@ -1,4 +1,4 @@
-import { endpoints } from '$lib/api';
+import { ADD_LLM_CONCEPTS_TOOL, applyConcepts, endpoints } from '$lib/api';
 import { llmAgent, type StreamingCallbacks } from '$lib/services/llmAgent';
 import { agentSession } from '$lib/stores/agentSession.svelte';
 import type {
@@ -12,7 +12,6 @@ import type {
 } from '$lib/types';
 
 const SUGGEST_LLM_CONCEPTS_TOOL = 'cpg_suggest_llm_concepts_and_operations';
-const ADD_LLM_CONCEPTS_TOOL = 'cpg_add_llm_concept_and_operations';
 
 const storageKey = 'codyze-agent-state';
 
@@ -256,17 +255,18 @@ class AgentChat {
       return;
     }
     try {
-      const res = await fetch(endpoints.mcpTool(ADD_LLM_CONCEPTS_TOOL), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ concepts: accepted.map((item) => item.suggestion) })
-      });
-      const result = await res.json();
+      const result = await applyConcepts(accepted.map((item) => item.suggestion));
       this.addMessage({
         role: 'assistant',
         content: '',
         contentType: 'tool-result',
         toolResult: { toolName: ADD_LLM_CONCEPTS_TOOL, content: result }
+      });
+      const names = [...new Set(accepted.map((item) => item.suggestion.name))].join(', ');
+      this.addMessage({
+        role: 'assistant',
+        content: `Applied ${accepted.length} concept${accepted.length === 1 ? '' : 's'} (${names}) to the CPG.`,
+        contentType: 'text'
       });
       this.suggestions = [];
     } catch (error) {

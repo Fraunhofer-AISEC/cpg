@@ -1,3 +1,5 @@
+import type { LLMConcept, OverlaySuggestionJSON } from '$lib/types';
+
 /**
  * The endpoints of the backend of the console (see Router.kt) and the requests to them. Every path
  * is built here, with its parameters encoded, so that no component writes a URL of its own.
@@ -74,7 +76,13 @@ export const endpoints = {
   mcpCapabilities: '/api/chat/mcp/capabilities',
   mcpPrompt: (name: string) => `/api/chat/mcp/prompts/${enc(name)}`,
   mcpTool: (name: string) => `/api/chat/mcp/tools/${enc(name)}`,
-  skills: '/api/chat/skills'
+  skills: '/api/chat/skills',
+
+  systemOneStatus: '/api/system1/status',
+  systemOneIntent: '/api/system1/intent',
+  systemOneClasses: '/api/system1/classes',
+  systemOneCatalog: '/api/system1/catalog',
+  systemOneSuggest: '/api/system1/suggest'
 };
 
 /** An answer of the backend outside of 2xx, with the message of its `{"error": ...}` body. */
@@ -136,4 +144,49 @@ export async function getJsonOrNull<T>(url: string, fetchFn: Fetch = fetch): Pro
   } catch {
     return null;
   }
+}
+
+/** The MCP tool that applies concept and operation classes of the ontology to nodes. */
+export const APPLY_CONCEPTS_TOOL = 'cpg_apply_concepts';
+
+/**
+ * Applies the System One [suggestions] with [APPLY_CONCEPTS_TOOL], concepts before operations so
+ * that every operation finds its concept. Returns the lines of the tool's report that are not a
+ * success, e.g. an operation whose concept was not selected.
+ */
+export async function applyOverlays(
+  suggestions: OverlaySuggestionJSON[],
+  fetchFn: Fetch = fetch
+): Promise<string[]> {
+  const ordered = [
+    ...suggestions.filter((s) => s.kind === 'concept'),
+    ...suggestions.filter((s) => s.kind === 'operation')
+  ];
+  const assignments = ordered.map((s) => ({
+    nodeId: s.nodeId,
+    overlay: s.fqn,
+    overlayType: s.kind,
+    conceptNodeId: s.conceptNodeId ?? null,
+    arguments: s.arguments.map((a) => ({ key: a.name, value: a.value }))
+  }));
+  const result = await postJson<unknown>(
+    endpoints.mcpTool(APPLY_CONCEPTS_TOOL),
+    { assignments },
+    fetchFn
+  );
+  const report = typeof result === 'string' ? result : JSON.stringify(result);
+  return report
+    .split('\n')
+    .slice(1)
+    .filter((line) => line.trim() && !line.startsWith('Applied '));
+}
+
+export const ADD_LLM_CONCEPTS_TOOL = 'cpg_add_llm_concept_and_operations';
+
+/**
+ * Adds [concepts] (with their operations) to the CPG with [ADD_LLM_CONCEPTS_TOOL] and returns the
+ * result of the tool. Used by the concept suggestions of the agent and of System One.
+ */
+export function applyConcepts(concepts: LLMConcept[], fetchFn: Fetch = fetch): Promise<unknown> {
+  return postJson<unknown>(endpoints.mcpTool(ADD_LLM_CONCEPTS_TOOL), { concepts }, fetchFn);
 }

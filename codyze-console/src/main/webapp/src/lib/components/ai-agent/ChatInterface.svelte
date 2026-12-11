@@ -4,6 +4,7 @@
   import { fly } from 'svelte/transition';
   import AgentThread from './AgentThread.svelte';
   import MessageInput from './MessageInput.svelte';
+  import SystemOneActionBar from './SystemOneActionBar.svelte';
   import NotConfigured from './NotConfigured.svelte';
   import {
     ActivityBar,
@@ -655,8 +656,13 @@
     ];
   });
 
+  // Changes whenever concepts may have been added to the CPG: when suggestions are applied and
+  // after every turn of the agent, whose tools can add concepts as well
+  let conceptsRevision = $state(0);
+
   async function handleApplyAndReload(accepted: ConceptSuggestionItem[]) {
     await onApplySuggestions?.(accepted);
+    conceptsRevision += 1;
     // The applied concepts change the details of the nodes they are attached to, the annotations
     // and the counts in the file tree
     clearNodeDetailsCache();
@@ -1115,6 +1121,12 @@
     ];
     const evidence = await getEvidenceGraph(steps, citations).catch(() => null);
     if (!evidence || evidence.graph.nodes.length === 0) return;
+    // Do not auto-open the graph panel after an answer when there are no dependence edges to show
+    // (manual clicks via reveal=true still open it).
+    if (!reveal && evidence.graph.edges.length === 0) {
+      if (graph.open && graph.evidence) graph.close();
+      return;
+    }
     if (!graph.open) graphByAgent = true;
     graph.showPaths(
       { description: 'the evidence of the answer', kind: 'evidence', count: steps.length },
@@ -1136,7 +1148,12 @@
   let wasLoading = false;
   $effect(() => {
     const loading = isLoading;
-    if (wasLoading && !loading) untrack(afterAnswer);
+    if (wasLoading && !loading) {
+      untrack(() => {
+        conceptsRevision += 1;
+        afterAnswer();
+      });
+    }
     wasLoading = loading;
   });
 
@@ -1790,6 +1807,17 @@
               focus.showing = 'thread';
               showEvidence(b);
             }}
+            onShowQueryGraph={(slice, pathCount) => {
+              if (!graph.open) graphByAgent = true;
+              graph.showPaths(
+                {
+                  kind: 'dataflow',
+                  description: 'CPG query result',
+                  count: pathCount || 1
+                },
+                slice
+              );
+            }}
           />
         </div>
 
@@ -1815,6 +1843,38 @@
               </Chip>
             </div>
           {/if}
+          <!-- System 1 is experimental: an error in its bar must not take down the workspace -->
+          <svelte:boundary onerror={(error) => console.error('System 1 action bar failed', error)}>
+            <SystemOneActionBar
+              query={currentMessage}
+              disabled={!selectedModel || isLoading}
+              agentRunning={isLoading}
+              {conceptsRevision}
+              onConceptsApplied={() => {
+                conceptsRevision += 1;
+                clearNodeDetailsCache();
+                clearGraphCache();
+                focus.invalidate();
+              }}
+              onRunPrompt={(prompt) => {
+                if (isLoading || !selectedModel) return;
+                onMessageChange(prompt);
+                showAgent();
+                send();
+              }}
+              onRevealNode={(nodeId) => revealFromAgent(nodeId)}
+            />
+            {#snippet failed(error, reset)}
+              <p
+                class="mb-2 flex items-center gap-2 rounded-md border border-bad-line bg-bad-soft px-2.5 py-1.5 text-label text-bad"
+              >
+                <span class="min-w-0 flex-1 truncate">
+                  System 1 failed: {error instanceof Error ? error.message : String(error)}
+                </span>
+                <Button variant="ghost" onclick={reset}>Retry</Button>
+              </p>
+            {/snippet}
+          </svelte:boundary>
           <MessageInput
             value={currentMessage}
             onSend={send}
