@@ -38,7 +38,10 @@ import de.fraunhofer.aisec.cpg.graph.concepts.ontology.HttpEndpoint
  */
 open class Boundary() : Concept() {
 
-    /** All exit operations that are part of this boundary. */
+    /**
+     * All exit operations that are part of this boundary, i.e., the [ExitBoundary]s in [ops]. An
+     * [ExitBoundary] is only in [ops] once it is attached, see [Concept.ops].
+     */
     val exits: List<ExitBoundary>
         get() {
             return ops.filterIsInstance<ExitBoundary>()
@@ -48,6 +51,8 @@ open class Boundary() : Concept() {
 /**
  * Represents an exit operation that is part of a [Boundary]. This operation is used to define the
  * point at which data leaves the boundary.
+ *
+ * Creating it does not add it to [Boundary.exits]; attaching it does, see [Concept.ops].
  */
 open class ExitBoundary(concept: Boundary) : Operation(concept = concept) {
     override fun setDFG() {
