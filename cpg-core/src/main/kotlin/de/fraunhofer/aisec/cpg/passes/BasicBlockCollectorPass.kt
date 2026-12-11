@@ -26,12 +26,10 @@
 package de.fraunhofer.aisec.cpg.passes
 
 import de.fraunhofer.aisec.cpg.TranslationContext
-import de.fraunhofer.aisec.cpg.frontends.HasShortCircuitOperators
 import de.fraunhofer.aisec.cpg.graph.EOGStarterHolder
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
-import de.fraunhofer.aisec.cpg.graph.expressions.ShortCircuitOperator
 import de.fraunhofer.aisec.cpg.graph.overlays.BasicBlock
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
 
@@ -48,26 +46,21 @@ class BasicBlockCollectorPass(ctx: TranslationContext) : EOGStarterPass(ctx) {
     }
 
     override fun accept(t: Node) {
-        val firstBasicBlock = collectBasicBlocks(t, t.language is HasShortCircuitOperators)
+        val firstBasicBlock = collectBasicBlocks(t)
         (t as? EOGStarterHolder)?.firstBasicBlock = firstBasicBlock
     }
 
     /**
      * Collects all basic blocks starting at the given [startNode]. We identify basic blocks by
      * iterating through the EOG in O(n) and collecting all nodes which are reachable from the
-     * [startNode]. We identify basic blocks by merges and branches in the EOG but may not consider
-     * [ShortCircuitOperator]s as EOG-splitting nodes if we set [splitOnShortCircuitOperator] to
-     * `false`.
+     * [startNode]. A basic block ends at a merge or branch in the EOG, i.e. when a node has more
+     * than one incoming or outgoing EOG edge.
      *
      * It returns the first basic block, which is the one starting at the [startNode].
      *
      * @param startNode The node to start the collection from, usually a [Function].
-     * @param splitOnShortCircuitOperator If true, the basic blocks will be split on short-circuit
-     *   operators (e.g., `&&` or `||`). If false, the short-circuit operators will not be
-     *   considered, and the basic blocks will be collected as if they were not splitting up the
-     *   EOG.
      */
-    fun collectBasicBlocks(startNode: Node, splitOnShortCircuitOperator: Boolean): BasicBlock {
+    fun collectBasicBlocks(startNode: Node): BasicBlock {
         val firstBB = BasicBlock()
         val worklist =
             mutableListOf<Triple<Node, EvaluationOrder?, BasicBlock>>(
@@ -110,27 +103,7 @@ class BasicBlockCollectorPass(ctx: TranslationContext) : EOGStarterPass(ctx) {
 
             basicBlock.nodes.add(currentStartNode)
 
-            // Note: This may not identify all cases correctly, e.g., if a ShortCircuitOperator is
-            // not the direct astParent.
-            val shortCircuit = currentStartNode.astParent as? ShortCircuitOperator
-            val language = shortCircuit?.language
-            val nextRelevantEOGEdges =
-                if (
-                    shortCircuit != null &&
-                        language is HasShortCircuitOperators &&
-                        !splitOnShortCircuitOperator &&
-                        currentStartNode.nextEOGEdges.size > 1
-                ) {
-                    // For ShortCircuitOperators, we select only the branch which is not a shortcut
-                    // because it's not really a CDG-relevant node, and we want to save the branches
-                    // it introduces.
-                    currentStartNode.nextEOGEdges.filter {
-                        shortCircuit.operatorCode in language.conjunctiveOperators == it.branch ||
-                            it.branch == null
-                    }
-                } else {
-                    currentStartNode.nextEOGEdges
-                }
+            val nextRelevantEOGEdges = currentStartNode.nextEOGEdges
 
             if (nextRelevantEOGEdges.size > 1) {
                 // If the currentStartNode splits up into multiple paths, the next nodes start a new
