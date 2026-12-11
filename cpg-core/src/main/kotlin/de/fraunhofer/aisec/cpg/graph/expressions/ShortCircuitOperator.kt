@@ -33,6 +33,11 @@ import de.fraunhofer.aisec.cpg.graph.BranchingNode
  * condition. For the operators in [HasShortCircuitOperators.conjunctiveOperators], the rhs has to
  * evaluate to "true" or so to continue on the lhs, whereas for the operators in
  * [HasShortCircuitOperators.disjunctiveOperators], the lhs has to evaluate to "false" (or similar).
+ *
+ * The [lhs] is the branch origin: in the EOG it has two outgoing edges (one to the rhs, one
+ * short-circuiting to this operator), so the rhs is control-dependent on the lhs. This mirrors
+ * [IfElse] and [Conditional], where the `condition` is the branch origin and the node itself is the
+ * merge point. Accordingly, [branchedBy] is the [lhs], the analog of an `IfElse`'s `condition`.
  */
 class ShortCircuitOperator : BinaryOperator(), BranchingNode {
     override val branchedBy

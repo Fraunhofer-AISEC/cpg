@@ -268,6 +268,8 @@ We differentiate between two cases based on the `operatorCode`.
 
 The operations `&&` and `||` have a short-circuit evaluation. This means that the expression can terminate early if the `lhs` is false (for `&&`) or `true` (for `||`). This affects the EOG by adding an EOG edge from `lhs` to the BinaryOperator.
 
+The `lhs` is the branch origin: it has two outgoing EOG edges (one to the `rhs`, evaluated when the lhs allows it, and one short-circuiting directly to the operator). The operator itself is the merge point of these two paths. This is the same structural pattern as an `IfElse` or `Conditional` (ternary), where the `condition` is the branch origin and the node itself is the merge point. Accordingly, a `ShortCircuitOperator`'s `branchedBy` is its `lhs`, the analog of an `IfElse`'s `condition`, and the `rhs` is control-dependent on the `lhs` just as a then-statement is control-dependent on its `condition`.
+
 Scheme:
 ```mermaid
 flowchart LR
