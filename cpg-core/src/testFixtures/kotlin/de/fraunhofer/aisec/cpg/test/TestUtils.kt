@@ -41,6 +41,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Literal
 import de.fraunhofer.aisec.cpg.graph.expressions.MemberAccess
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.get
+import de.fraunhofer.aisec.cpg.graph.types.SecondOrderType
 import de.fraunhofer.aisec.cpg.graph.types.Type
 import de.fraunhofer.aisec.cpg.test.TestUtils.ENFORCE_MEMBER_EXPRESSION
 import de.fraunhofer.aisec.cpg.test.TestUtils.ENFORCE_REFERENCES
@@ -335,4 +336,20 @@ fun ContextProvider.assertResolvedType(fqn: String): Type {
     val type =
         ctx.typeManager.lookupResolvedType(fqn, language = (this as? LanguageProvider)?.language)
     return assertNotNull(type)
+}
+
+/**
+ * Returns the depth of the pointer/reference chain of the given [type], i.e. the number of
+ * [SecondOrderType] layers above the first-order type.
+ *
+ * The walk is bounded by [maxDepth], so it terminates even on a pathological cyclic chain.
+ */
+fun pointerChainDepth(type: Type, maxDepth: Int = 100): Int {
+    var current: Type = type
+    var depth = 0
+    while (current is SecondOrderType && depth < maxDepth) {
+        depth++
+        current = current.elementType
+    }
+    return depth
 }
