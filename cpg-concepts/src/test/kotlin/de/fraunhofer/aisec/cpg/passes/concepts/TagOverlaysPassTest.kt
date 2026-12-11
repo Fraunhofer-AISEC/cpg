@@ -42,7 +42,10 @@ import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.helpers.functional.PowersetLattice
+import de.fraunhofer.aisec.cpg.passes.EvaluationOrderGraphPass
 import de.fraunhofer.aisec.cpg.passes.PointsToPass
+import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
+import de.fraunhofer.aisec.cpg.passes.markDirty
 import java.util.Objects
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -51,6 +54,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 class TagOverlaysPassTest {
 
@@ -114,34 +118,70 @@ class TagOverlaysPassTest {
             }
         }
         val result =
-            with(
-                TestLanguageFrontend(
-                    ctx =
-                        TranslationContext(
-                            config =
-                                TranslationConfiguration.builder()
-                                    .registerPass<TagOverlaysPass>()
-                                    .configurePass<TagOverlaysPass>(
-                                        TagOverlaysPass.Configuration(tagging, iterateToFixpoint)
-                                    )
-                                    .build()
-                        )
+            buildFunctions(listOf("early" to "release", "later" to "acquire")) {
+                registerPass<TagOverlaysPass>()
+                configurePass<TagOverlaysPass>(
+                    TagOverlaysPass.Configuration(tagging, iterateToFixpoint)
                 )
-            ) {
-                build {
-                    singleTranslationUnit { tu ->
-                        for ((name, callee) in listOf("early" to "release", "later" to "acquire")) {
-                            newFunction(name, holder = tu, enterScope = true) { function ->
-                                function.body =
-                                    newBlock(enterScope = true) { block ->
-                                        block.statements += newCall(newReference(callee))
-                                    }
-                            }
+            }
+        return Pair(result, acquireVisits.get())
+    }
+
+    /**
+     * Builds a translation unit with one function per entry of [functions] (name to the callee it
+     * calls) and runs the passes that [configure] registers.
+     */
+    private fun buildFunctions(
+        functions: List<Pair<String, String>>,
+        configure: TranslationConfiguration.Builder.() -> Unit,
+    ): TranslationResult {
+        val config = TranslationConfiguration.builder().apply(configure).build()
+        return with(TestLanguageFrontend(ctx = TranslationContext(config = config))) {
+            build {
+                singleTranslationUnit { tu ->
+                    for ((name, callee) in functions) {
+                        newFunction(name, holder = tu, enterScope = true) { function ->
+                            function.body =
+                                newBlock(enterScope = true) { block ->
+                                    block.statements += newCall(newReference(callee))
+                                }
                         }
                     }
                 }
             }
-        return Pair(result, acquireVisits.get())
+        }
+    }
+
+    /**
+     * Attaches a [Resource] to `acquire()` without [NodeToOverlayState.addOverlays], so that every
+     * execution attaches a new, equal one.
+     */
+    @DependsOn(EvaluationOrderGraphPass::class)
+    class BypassingInterningPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
+        override val iterateToFixpoint: Boolean
+            get() = true
+
+        override fun handleCall(
+            lattice: NodeToOverlayState,
+            state: NodeToOverlayStateElement,
+            node: Call,
+        ): Collection<OverlayNode> {
+            if (node.name.localName == "acquire") {
+                executions.incrementAndGet()
+                runBlocking {
+                    lattice.lub(
+                        state,
+                        NodeToOverlayStateElement(node to PowersetLattice.Element(Resource())),
+                        true,
+                    )
+                }
+            }
+            return emptySet()
+        }
+
+        companion object {
+            val executions = AtomicInteger()
+        }
     }
 
     @Test
@@ -360,5 +400,43 @@ class TagOverlaysPassTest {
         assertNotNull(result.calls["acquire"]?.conceptNodes?.singleOrNull() as? Resource)
         assertNotNull(result.calls["release"]?.conceptNodes?.singleOrNull() as? Release)
         assertTrue(result.dirtyNodes.values.none { TagOverlaysPass::class in it })
+    }
+
+    @Test
+    fun testIterateToFixpointKeepsMarksSetDuringAnExecution() {
+        val acquireVisits = AtomicInteger()
+        val tagging = tag {
+            each<Call>("acquire").with {
+                // The second execution attaches nothing new, but asks for another one. The
+                // acquire call itself is dirty already, since the first execution tagged it.
+                if (acquireVisits.incrementAndGet() == 2) {
+                    node.translationUnit?.markDirty<TagOverlaysPass>()
+                }
+                Resource()
+            }
+        }
+        val result =
+            buildFunctions(listOf("main" to "acquire")) {
+                registerPass<TagOverlaysPass>()
+                configurePass<TagOverlaysPass>(
+                    TagOverlaysPass.Configuration(tagging, iterateToFixpoint = true)
+                )
+            }
+
+        assertEquals(3, acquireVisits.get())
+        assertNotNull(result.calls["acquire"]?.conceptNodes?.singleOrNull() as? Resource)
+        assertTrue(result.dirtyNodes.values.none { TagOverlaysPass::class in it })
+    }
+
+    @Test
+    fun testIterateToFixpointStopsAtReattachedEqualOverlays() {
+        BypassingInterningPass.executions.set(0)
+        val result =
+            buildFunctions(listOf("main" to "acquire")) { registerPass<BypassingInterningPass>() }
+
+        // The second execution attaches an equal resource again, which is not new
+        assertEquals(2, BypassingInterningPass.executions.get())
+        assertEquals(2, result.calls["acquire"]?.overlays?.filterIsInstance<Resource>()?.size)
+        assertTrue(result.dirtyNodes.values.none { BypassingInterningPass::class in it })
     }
 }
