@@ -151,6 +151,8 @@ open class GoLanguage :
      */
     override fun hasReferenceSemantics(type: Type): Boolean {
         val underlying = type.underlyingType
+        // isInterface, isMap and isChannel check the named type's own record and name, not those
+        // of its underlying type
         if (underlying != null && underlying !== type && hasReferenceSemantics(underlying)) {
             return true
         }
@@ -159,8 +161,8 @@ open class GoLanguage :
             type.isChannel ||
             type is FunctionType ||
             // Anonymous interfaces (see GoLanguageFrontend.typeOf) and the built-in interfaces
-            type.name.localName.startsWith("interface{") ||
-            type.name.toString() in setOf("any", "error")
+            type.name.localName.startsWith(ANONYMOUS_INTERFACE_PREFIX) ||
+            type.name.toString() in builtinInterfaces
     }
 
     override fun tryCast(
@@ -341,6 +343,9 @@ open class GoLanguage :
     }
 
     companion object {
+        /** The built-in interfaces, which are plain [ObjectType]s without an interface record. */
+        private val builtinInterfaces = setOf("any", "error")
+
         /**
          * Maps a Go identifier onto the canonical [Visibility]. Go has no access-control keywords:
          * the visibility of a declaration is derived solely from the casing of its identifier (see
