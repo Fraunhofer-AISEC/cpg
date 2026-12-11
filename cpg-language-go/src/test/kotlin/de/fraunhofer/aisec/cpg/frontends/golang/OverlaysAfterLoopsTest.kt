@@ -144,7 +144,10 @@ class OverlaysAfterLoopsTest {
                             tag {
                                 each<Call>("acquire").with { Resource() }
                                 // Depending on the order of the functions, the resource of main
-                                // is only attached in a later execution of the pass
+                                // is only attached in a later execution of the pass. The
+                                // resources are looked up in the whole translation unit and in
+                                // the state, so that the release in releaseLater, which has no
+                                // resource of its own, refers to the resource of main.
                                 each<Call>("release").withMultiple {
                                     (node.translationUnit.allChildrenWithOverlays<Resource>() +
                                             state.values.flatten().filterIsInstance<Resource>())

@@ -67,6 +67,10 @@ class NodeToOverlayState(innerLattice: Lattice<PowersetLattice.Element<OverlayNo
      * an [Operation] for a [Concept] found via [getOverlaysByPrevDFG]) refer to the instance that
      * is attached in the end. Overlays are compared with `==` and not via hash-based collections,
      * see [OverlayNode.hashCode].
+     *
+     * Overlays are not attached while the pass runs, so concepts of different nodes are equal, and
+     * so are operations on one node that differ only in their concept. Such operations are interned
+     * to one instance: if several concepts reach a node, only one of them gets its operation.
      */
     fun intern(node: Node, overlay: OverlayNode): OverlayNode {
         node.overlays
