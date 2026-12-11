@@ -60,13 +60,13 @@ class NodeToOverlayState(innerLattice: Lattice<PowersetLattice.Element<OverlayNo
      * attached to [node], otherwise an equal one interned for [node] before, otherwise [overlay]
      * itself, which represents it from now on.
      *
-     * The EOG iteration evaluates a node again whenever its state changes (e.g. once per loop
-     * iteration for the code after a loop), and the state of that path may lack the overlays of the
-     * earlier evaluation. The overlays created then are equal, but not identical, to the earlier
-     * ones. With interning, the states hold no such duplicates, and overlays built upon them (e.g.
-     * an [Operation] for a [Concept] found via [getOverlaysByPrevDFG]) refer to the instance that
-     * is attached in the end. Overlays are compared with `==` and not via hash-based collections,
-     * see [OverlayNode.hashCode].
+     * The EOG iteration evaluates a node again whenever the state reaching it changes (e.g. the
+     * code after a loop, once the overlays of the loop body reach it), and the state of that path
+     * may lack the overlays of the earlier evaluation. The overlays created then are equal, but not
+     * identical, to the earlier ones. With interning, the states hold no such duplicates, and
+     * overlays built upon them (e.g. an [Operation] for a [Concept] found via
+     * [getOverlaysByPrevDFG]) refer to the instance that is attached in the end. Overlays are
+     * compared with `==` and not via hash-based collections, see [OverlayNode.hashCode].
      *
      * Overlays are not attached while the pass runs, so concepts of different nodes are equal, and
      * so are operations on one node that differ only in their concept. Such operations are interned

@@ -76,8 +76,8 @@ class OverlaysAfterLoopsTest {
                 )
             }
 
-        // The EOG iteration evaluates the call after a loop once per iteration of the loop, each
-        // time creating an equal overlay
+        // The EOG iteration evaluates the call after a loop again once the overlays of the loop
+        // body reach it, each time creating an equal overlay
         for (name in listOf("rangeLoop", "indexLoop")) {
             val function = result.functions[name]
             assertNotNull(function, name)
@@ -93,8 +93,9 @@ class OverlaysAfterLoopsTest {
 
     @Test
     fun testOperationsAfterLoopsReferToTheAttachedConcept() {
-        // The acquire after the loop is evaluated once per iteration of the loop, each time
-        // creating an equal resource. Which of them a release referred to depended on the
+        // The acquire after the loop is evaluated again once the overlay of the log.Printf in the
+        // loop reaches it, each time creating an equal resource. Which of them a release referred
+        // to depended on the
         // iteration order, which varies between analyses.
         repeat(10) {
             val result =
