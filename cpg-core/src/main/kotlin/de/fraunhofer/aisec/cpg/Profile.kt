@@ -59,8 +59,8 @@ abstract class Profile(
      * They are defined for every file before it is parsed, e.g., for a macro which the standard
      * library headers would define, but which the parser cannot expand without them. A
      * function-like macro includes its parameters in the name, e.g., `va_arg(a,t)`. Symbols set
-     * with [TranslationConfiguration.Builder.symbols] take precedence. The default is an empty map,
-     * i.e., none.
+     * with [TranslationConfiguration.Builder.symbols] are processed afterward. Interpretation and
+     * redefinitions of symbols are delegated to CDT. The default is an empty map, i.e., none.
      */
     open fun symbols(language: Language<*>): Map<String, String> = emptyMap()
 

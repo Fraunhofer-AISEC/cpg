@@ -255,6 +255,10 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
             includePaths.add(it.toPath().toAbsolutePath().toString())
         }
 
+        /*
+         * Using map with insertion-based iteration order. Thus, symbols set with
+         * [TranslationConfiguration.Builder.symbols] are processed afterward.
+         */
         val symbols: MutableMap<String, String> = LinkedHashMap()
         config.profiles.forEach { symbols.putAll(it.symbols(language)) }
         symbols.putAll(config.symbols)
@@ -279,6 +283,10 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
         realFile?.let { f ->
             config.compilationDatabase?.getIncludePaths(f)?.let { includePaths.addAll(it) }
         }
+
+        /*
+         * Symbols from compilation databases are processed after profile and user provided ones.
+         */
         if (config.useUnityBuild) {
             // For a unity build, we cannot access the individual symbols per file, but rather only
             // for the whole component
