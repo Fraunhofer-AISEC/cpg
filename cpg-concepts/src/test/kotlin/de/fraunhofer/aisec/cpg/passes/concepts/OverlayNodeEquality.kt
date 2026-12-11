@@ -53,6 +53,11 @@ class OverlayNodeEquality {
         // Attaching file1 copies the code and location of call1 into it, which does not make it
         // different from the unattached file2.
         file1.underlyingNode = call1
+        assertEquals(call1.code, file1.code)
+        assertEquals(call1.location, file1.location)
+        assertEquals(file1, file2)
+
+        file2.underlyingNode = call1
         assertEquals(file1, file2)
         file2.underlyingNode = call2
         assertNotEquals(file1, file2)
