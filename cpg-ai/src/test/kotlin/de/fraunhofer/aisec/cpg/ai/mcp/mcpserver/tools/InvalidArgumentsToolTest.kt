@@ -167,12 +167,16 @@ class InvalidArgumentsToolTest {
                 )
                 .text()
 
-        assertEquals(
+        // The prefix and suffix are code-controlled; the parser's message in between is
+        // kotlinx.serialization wording, so only its stable parts are asserted.
+        val prefix =
             "Invalid arguments for cpg_add_llm_concept_and_operations: the arguments are not a " +
-                "valid JSON object (received: `{\"concepts\": [], \"projectName\": ogg\"}`; " +
-                "Unexpected JSON token at offset 36: Expected end of the object or comma at " +
-                "path: $). Send the corrected call again.",
-            text,
-        )
+                "valid JSON object (received: `{\"concepts\": [], \"projectName\": ogg\"}`; "
+        val suffix = "). Send the corrected call again."
+        assertTrue(text.startsWith(prefix), text)
+        assertTrue(text.endsWith(suffix), text)
+        val problem = text.removePrefix(prefix).removeSuffix(suffix)
+        assertTrue("offset" in problem, problem)
+        assertTrue("Expected end of the object or comma" in problem, problem)
     }
 }
