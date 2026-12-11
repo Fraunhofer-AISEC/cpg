@@ -27,6 +27,7 @@ package de.fraunhofer.aisec.cpg.frontends.cxx
 
 import de.fraunhofer.aisec.cpg.Profile
 import de.fraunhofer.aisec.cpg.frontends.Language
+import de.fraunhofer.aisec.cpg.frontends.TestLanguage
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
@@ -134,6 +135,52 @@ class StdlibProfileTest : BaseTest() {
         val init = deref.variables["v"]?.initializer
         assertIs<PointerDereference>(init)
         assertIs<Cast>(init.input)
+    }
+
+    @Test
+    fun testOtherMacroIsNoVaArg() {
+        val tu = parse("va_arg_other_macro.c")
+        assertEquals(emptyList(), tu.problems)
+
+        val deref = tu.functions["deref"]
+        assertNotNull(deref)
+        val init = deref.variables["v"]?.initializer
+        assertIs<PointerDereference>(init)
+        assertIs<Cast>(init.input)
+    }
+
+    @Test
+    fun testNamedTypeDereferenceIsNoVaArg() {
+        val tu = parse("va_arg_named_cast.c")
+        assertEquals(emptyList(), tu.problems)
+
+        val deref = tu.functions["deref"]
+        assertNotNull(deref)
+        val init = deref.variables["v"]?.initializer
+        assertIs<PointerDereference>(init)
+        assertIs<Cast>(init.input)
+    }
+
+    @Test
+    fun testSymbolsForOtherLanguage() {
+        assertEquals(emptyMap(), StdlibProfile.symbols(TestLanguage()))
+    }
+
+    @Test
+    fun testProfileWithoutSymbols() {
+        val file = File("src/test/resources/c/symbols.c")
+
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.symbols(mapOf("macro(a,b)" to "((a) + (b))"))
+                it.profile(object : Profile("custom") {})
+            }
+        assertNotNull(tu)
+
+        val init = tu.functions["next"].variables["v"]?.initializer
+        assertIs<BinaryOperator>(init)
+        assertEquals("+", init.operatorCode)
     }
 
     @Test
