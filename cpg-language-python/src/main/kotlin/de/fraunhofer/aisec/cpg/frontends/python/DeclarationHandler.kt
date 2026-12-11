@@ -143,6 +143,11 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
                 newFunction(name = s.name, rawNode = s)
             }
 
+        // Decorators (translated into CPG "annotations") are handled before entering the scope of
+        // `func`: Python evaluates them, including their arguments, in the enclosing scope, and
+        // applyModifiers below needs them (e.g., for @staticmethod).
+        func.annotations += handleAnnotations(s)
+
         // Let the language turn the declaration's "modifiers" into semantics. For Python this
         // projects the PEP 8 naming convention onto the visibility of record members (methods,
         // constructors and operators); free functions keep the default [Visibility.UNKNOWN]. We
@@ -153,9 +158,6 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
         frontend.scopeManager.enterScope(func)
 
         frontend.statementHandler.addAsyncWarning(s, func)
-
-        // Handle decorators (which are translated into CPG "annotations")
-        func.annotations += handleAnnotations(s)
 
         // Handle return type and calculate function type
         if (func is Constructor) {
@@ -203,11 +205,9 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
         // both in positional and keyword style.
         var positionalArguments = args.posonlyargs + args.args
 
-        // Handle receiver if it exists and if it is not a static method
-        if (
-            recordDeclaration != null &&
-                func.annotations.none { it.name.localName == "staticmethod" }
-        ) {
+        // Handle receiver if it exists and if it is not a static method (isStatic is set by
+        // applyModifiers from the @staticmethod decorator)
+        if (recordDeclaration != null && !func.isStatic) {
             handleReceiverArgument(positionalArguments, args, func, recordDeclaration)
             // Skip the receiver argument for further processing
             positionalArguments = positionalArguments.drop(1)
