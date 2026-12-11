@@ -165,14 +165,14 @@ class ControlDependenceGraphPassTest {
         assertTrue(
             barCall.prevCDG.contains(fooCall),
             "Expected 'bar()' to be control dependent on 'foo()'",
-        ) // TODO: Once we update the ShortCircuitOperator to a better EOG description, this should
-        // test against the operator instead of foo().
+        ) // The lhs is the ShortCircuitOperator's branchedBy (the branch origin), the analog of
+        // an IfElse's condition — so the rhs being control-dependent on the lhs is the intended,
+        // IfElse-consistent behavior (not the operator).
 
         assertTrue(
             quuxCall.prevCDG.contains(bazCall),
             "Expected 'quux()' to be control dependent on 'baz()'",
-        ) // TODO: Once we update the ShortCircuitOperator to a better EOG description, this should
-        // test against the operator instead of baz().
+        ) // See above: the lhs is the branch origin, so dependence on the lhs is correct.
     }
 
     @Test
