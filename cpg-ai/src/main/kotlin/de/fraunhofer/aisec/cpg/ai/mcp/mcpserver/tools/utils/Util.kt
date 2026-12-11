@@ -135,15 +135,13 @@ internal fun describeUnparsableArguments(tool: String, received: String?): Strin
 }
 
 /**
- * The parser's one-line reason [text] did not parse (first line of its message). Called only for
- * strings ending in `}` (see [describeUnparsableArguments]); `StreamDiagnostics.isJsonObject` (same
- * `Json`) accepts any such string that parses as a JSON object, so the success branch is
- * unreachable — it exists only so the `try` compiles.
+ * Why [text] is not a JSON object: the first line of the parser's complaint, or that it is JSON of
+ * another kind.
  */
 private fun jsonObjectProblem(text: String): String =
     try {
         Json.parseToJsonElement(text)
-        "it is valid JSON"
+        "it is JSON, but not an object"
     } catch (e: SerializationException) {
         e.message?.lineSequence()?.firstOrNull() ?: "it does not parse"
     }
