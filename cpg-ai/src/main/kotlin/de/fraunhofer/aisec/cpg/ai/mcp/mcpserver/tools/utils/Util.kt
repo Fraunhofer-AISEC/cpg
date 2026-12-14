@@ -56,6 +56,8 @@ import kotlin.reflect.full.memberProperties
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -119,32 +121,32 @@ internal inline fun <reified T> decodeArguments(
 /**
  * The answer to a call whose argument string was not a JSON object ([UNPARSABLE_ARGUMENTS_KEY]).
  *
- * Arguments that end like an object were not cut off but are malformed, e.g. a string value with
- * its opening quote lost. The parser's complaint then shows the model where.
+ * Reports either the actual JSON type if the string parsed to something other than an object, or
+ * the parser's first-line error (which distinguishes unexpected EOF / cut-off input from syntax
+ * errors).
  */
 @PublishedApi
 internal fun describeUnparsableArguments(tool: String, received: String?): String {
-    val shown = received?.take(200)?.let { "`$it`" } ?: "nothing"
-    return if (received != null && received.trimEnd().endsWith("}")) {
-        "Invalid arguments for $tool: the arguments are not a valid JSON object (received: " +
-            "$shown; ${jsonObjectProblem(received)}). Send the corrected call again."
-    } else {
-        "Invalid arguments for $tool: the arguments did not arrive as complete JSON (received: " +
-            "$shown; probably cut off). Send the complete call again."
+    if (received.isNullOrBlank()) {
+        return "Invalid arguments for $tool: no JSON arguments were received. Send the call again."
     }
+    val shown = "`${received.take(200)}`"
+    val reason =
+        try {
+            when (val element = Json.parseToJsonElement(received)) {
+                is JsonObject -> "unexpectedly valid JSON object"
+                is JsonArray -> "expected a JSON object, got a JSON array"
+                is JsonNull -> "expected a JSON object, got null"
+                is JsonPrimitive ->
+                    if (element.isString) "expected a JSON object, got a JSON string"
+                    else "expected a JSON object, got a JSON primitive"
+            }
+        } catch (e: SerializationException) {
+            e.message?.lineSequence()?.firstOrNull() ?: "it does not parse as JSON"
+        }
+    return "Invalid arguments for $tool: the arguments are not a valid JSON object " +
+        "(received: $shown; $reason). Send the corrected call again."
 }
-
-/**
- * Why [text] is not a JSON object: the first line of the parser's complaint, or that it is JSON of
- * another kind.
- */
-private fun jsonObjectProblem(text: String): String =
-    try {
-        Json.parseToJsonElement(text)
-        "it is JSON, but not an object"
-    } catch (e: SerializationException) {
-        e.message?.lineSequence()?.firstOrNull() ?: "it does not parse"
-    }
 
 /** [description] followed by one line per parameter in [schema], if it has any. */
 @PublishedApi
