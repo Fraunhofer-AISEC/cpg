@@ -44,6 +44,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.stream.Collectors
 import kotlin.test.*
+import org.junit.jupiter.api.io.TempDir
 
 internal class JavaLanguageFrontendTest : BaseTest() {
     @Test
@@ -603,6 +604,78 @@ internal class JavaLanguageFrontendTest : BaseTest() {
         val path = Path.of(location.artifactLocation.uri)
         assertEquals("FieldAccess.java", path.fileName.toString())
         assertEquals(Region(7, 3, 10, 4), location.region)
+    }
+
+    @Test
+    fun testExplicitConstructorInvocationLocations(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Square.java"),
+                """
+                class Shape {
+                    Shape(int width, int height) {}
+                }
+                class Square extends Shape {
+                    Square(int size) {
+                        super(size, size);
+                    }
+                    Square() {
+                        this(1);
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val calls = tu.allChildren<Construction>()
+        assertEquals(2, calls.size)
+        assertEquals(
+            mapOf("super(size, size);" to Region(6, 9, 6, 27), "this(1);" to Region(9, 9, 9, 17)),
+            calls.associate { assertNotNull(it.code) to assertNotNull(it.location).region },
+        )
+        assertTrue(calls.all { it.location?.artifactLocation?.uri == file.toUri() })
+    }
+
+    @Test
+    fun testEnumConstantConstructorLocations(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Enums.java"),
+                """
+                import java.util.function.IntUnaryOperator;
+                enum Direction {
+                    UP(0, -1), DOWN(0, /* down */ (1));
+                    Direction(int dx, int dy) {}
+                }
+                enum Operation {
+                    NEGATE(value -> {
+                        return -value;
+                    });
+                    Operation(IntUnaryOperator function) {}
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val calls = tu.allChildren<EnumConstant>().map { assertIs<Construction>(it.initializer) }
+        assertEquals(3, calls.size)
+        assertEquals(
+            mapOf(
+                "(0, -1)" to Region(3, 7, 3, 14),
+                "(0, /* down */ (1))" to Region(3, 20, 3, 39),
+                "(value -> {\n        return -value;\n    })" to Region(7, 11, 9, 7),
+            ),
+            calls.associate { assertNotNull(it.code) to assertNotNull(it.location).region },
+        )
+        assertTrue(calls.all { it.location?.artifactLocation?.uri == file.toUri() })
     }
 
     @Test

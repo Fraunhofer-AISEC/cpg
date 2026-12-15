@@ -49,6 +49,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Method
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.expressions.ArrayConstruction
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
+import de.fraunhofer.aisec.cpg.graph.expressions.Construction
 import de.fraunhofer.aisec.cpg.graph.scopes.RecordScope
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType.Companion.computeType
 import de.fraunhofer.aisec.cpg.graph.types.ParameterizedType
@@ -527,12 +528,36 @@ open class DeclarationHandler(lang: JavaLanguageFrontend) :
                     }
 
                 result.initializer =
-                    newConstruction(matchingConstructor?.name ?: currentEnum?.name) { constructExpr
-                        ->
+                    newConstruction(
+                        matchingConstructor?.name ?: currentEnum?.name,
+                        rawNode = enumConstDecl,
+                    ) { constructExpr ->
+                        setEnumConstructorLocation(constructExpr, enumConstDecl)
                         arguments.forEach { constructExpr.addArgument(it) }
                         matchingConstructor?.let { constructExpr.constructor = matchingConstructor }
                     }
             }
+        }
+    }
+
+    private fun setEnumConstructorLocation(
+        construction: Construction,
+        enumConstant: EnumConstantDeclaration,
+    ) {
+        // JavaParser does not expose a node for the parenthesized argument list.
+        val nameEnd = enumConstant.name.tokenRange.orElse(null)?.end ?: return
+        val lastArgumentEnd = enumConstant.arguments.lastOrNull()?.tokenRange?.orElse(null)?.end
+        val afterLastArgument = lastArgumentEnd?.nextToken?.orElse(null) ?: return
+        val statementHandler = frontend.statementHandler
+        val opening = statementHandler.getNextTokenWith("(", nameEnd)
+        val closing = statementHandler.getNextTokenWith(")", afterLastArgument)
+        if (opening.text != "(" || closing.text != ")") return
+
+        val location =
+            statementHandler.getLocationsFromTokens(construction.location, opening, closing)
+        construction.location = location ?: construction.location
+        if (ctx.config.codeInNodes) {
+            construction.code = statementHandler.getCodeBetweenTokens(opening, closing)
         }
     }
 
