@@ -420,7 +420,7 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
         }
 
         val name = containingClass
-        val node = this.newConstruction(name, rawNode = null)
+        val node = this.newConstruction(name, rawNode = stmt)
         node.type = unknownType()
 
         // Create a reference either to "this"
