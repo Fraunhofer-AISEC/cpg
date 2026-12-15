@@ -437,6 +437,72 @@ internal class JavaLanguageFrontendTest : BaseTest() {
     }
 
     @Test
+    fun testSwitchExpressions() {
+        val file = File("src/test/resources/cfg/SwitchExpressions.java")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+        assertSwitchExpression(assertNotNull(tu.methods["decode"]))
+        assertArrowSwitchStatement(assertNotNull(tu.methods["run"]))
+        assertSwitchExpressionWithExplicitYield(assertNotNull(tu.methods["decodeWithYield"]))
+    }
+
+    private fun assertSwitchExpression(method: Method) {
+        val switch = assertIs<Switch>(method.allChildren<Return>().single().returnValue)
+        assertTrue(switch.usedAsExpression)
+        assertEquals(method.primitiveType("int"), switch.type)
+        assertLocalName("operation", assertIs<Reference>(switch.selector))
+        assertEquals(Region(28, 16, 33, 10), switch.location?.region)
+        assertEquals(
+            listOf(1, 2, 3),
+            switch.allChildren<Case>().map { assertIs<Literal<*>>(it.caseExpression).value },
+        )
+        assertEquals(Region(29, 13, 29, 22), switch.allChildren<Case>().first().location?.region)
+        assertEquals(
+            Region(32, 13, 32, 23),
+            switch.allChildren<Default>().single().location?.region,
+        )
+        val yields = switch.allChildren<Break>()
+        assertEquals(4, yields.size)
+        assertTrue(yields.all { it.isYield && it.isImplicit })
+        assertEquals(
+            setOf("rotateLeft", "reverse", "bitCount"),
+            yields.mapNotNull { it.expr as? Call }.map { it.name.localName }.toSet(),
+        )
+        assertLocalName("value", assertIs<Reference>(yields.last().expr))
+    }
+
+    private fun assertArrowSwitchStatement(method: Method) {
+        val switch = method.switches.single()
+        assertFalse(switch.usedAsExpression)
+        val statements = assertIs<Block>(switch.statement).statements
+        val call = statements.filterIsInstance<Call>().single()
+        val block = statements.filterIsInstance<Block>().single()
+        for (arm in listOf(call, block)) {
+            val exit = assertIs<Break>(statements.getOrNull(statements.indexOf(arm) + 1))
+            assertTrue(exit.isImplicit)
+            assertFalse(exit.isYield)
+            assertNull(exit.expr)
+        }
+        assertEquals(3, statements.filterIsInstance<Case>().size)
+        assertEquals(1, statements.filterIsInstance<Default>().size)
+        val throwingArm = statements.filterIsInstance<Throw>().single()
+        assertFalse(statements.getOrNull(statements.indexOf(throwingArm) + 1) is Break)
+    }
+
+    private fun assertSwitchExpressionWithExplicitYield(method: Method) {
+        val switch = assertIs<Switch>(method.allChildren<Return>().single().returnValue)
+        assertEquals(2, switch.allChildren<Case>().size)
+        val yield = switch.allChildren<While>().single().allChildren<Break>().single()
+        assertTrue(yield.isYield)
+        assertFalse(yield.isImplicit)
+        assertEquals("yield Integer.reverse(value);", yield.code)
+        assertLocalName("reverse", assertIs<Call>(yield.expr))
+        assertEquals(1, switch.allChildren<Throw>().size)
+    }
+
+    @Test
     fun testCast() {
         val file = File("src/test/resources/components/CastExpr.java")
         val declaration =

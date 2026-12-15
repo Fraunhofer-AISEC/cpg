@@ -25,15 +25,63 @@
  */
 package de.fraunhofer.aisec.cpg.passes
 
+import de.fraunhofer.aisec.cpg.frontends.TestLanguage
+import de.fraunhofer.aisec.cpg.frontends.singleTranslationUnit
+import de.fraunhofer.aisec.cpg.frontends.testFrontend
 import de.fraunhofer.aisec.cpg.graph.*
+import de.fraunhofer.aisec.cpg.graph.expressions.Case
 import de.fraunhofer.aisec.cpg.graph.expressions.CollectionComprehension
 import de.fraunhofer.aisec.cpg.helpers.Util
 import de.fraunhofer.aisec.cpg.test.GraphExamples
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class EvaluationOrderGraphPassTest {
+
+    @Test
+    fun testSwitchExpressionWithoutDefault() {
+        val result =
+            testFrontend {
+                    it.registerLanguage<TestLanguage>()
+                    it.defaultPasses()
+                }
+                .build {
+                    singleTranslationUnit("switchExpression") { tu ->
+                        newFunction("run", holder = tu, enterScope = true) { function ->
+                            val switch = newSwitch {
+                                it.usedAsExpression = true
+                                it.selector = newLiteral(1, primitiveType("int"))
+                                it.statement = newBlock { body ->
+                                    body.statements += newCase { case ->
+                                        case.caseExpression = newLiteral(1, primitiveType("int"))
+                                    }
+                                    body.statements += newBreak { exit ->
+                                        exit.isYield = true
+                                        exit.usedAsExpression = true
+                                        exit.expr = newLiteral(7, primitiveType("int"))
+                                    }
+                                }
+                            }
+                            function.body = newBlock {
+                                it.statements += newReturn { ret -> ret.returnValue = switch }
+                            }
+                        }
+                    }
+                }
+        val switch = result.switches.single()
+        val selector = assertNotNull(switch.selector)
+        val case = switch.allChildren<Case>().single()
+        assertSame(assertNotNull(case.caseExpression), selector.nextEOG.single())
+    }
+
+    @Test
+    fun testYieldReachesSwitchFromInsideLoop() {
+        val switch = GraphExamples.getSwitchWithNestedYield().switches.single()
+        assertContains(switch.breaks.single().nextEOG, switch)
+    }
 
     @Test
     fun testWhile() {
