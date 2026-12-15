@@ -377,12 +377,14 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
     }
 
     /**
-     * Adds the DFG edge from [Switch.selector] or [Switch.selectorDeclaration] to the [Switch] to
-     * show the dependence between data and the branching node. Usage of one or the other in the
-     * statement is mutually exclusive.
+     * Adds the DFG edge from [Switch.statement] to the [Switch] when used as an expression, unless
+     * its value is provided by yields targeting this switch.
      */
     protected open fun handleSwitch(node: Switch) {
-        if (node.usedAsExpression) {
+        if (
+            node.usedAsExpression &&
+                node.breaks.none { it.isYield && it.findYieldTarget() === node }
+        ) {
             node.statement?.let {
                 node.prevDFGEdges += it
                 it.usedAsExpression = true
@@ -773,6 +775,7 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
 
             breaksOfNode +=
                 breaks.filter {
+                    if (it.isYield) return@filter it.findYieldTarget() === node
                     it.label == null &&
                         it.firstParentOrNull { p: Node -> p is Loop || p is Try || p is Switch } ==
                             node
