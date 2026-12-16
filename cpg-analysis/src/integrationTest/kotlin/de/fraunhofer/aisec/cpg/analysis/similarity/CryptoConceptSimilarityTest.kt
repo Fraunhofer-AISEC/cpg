@@ -31,6 +31,7 @@ import de.fraunhofer.aisec.cpg.graph.functions
 import kotlin.io.path.Path
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 /**
  * A real, cross-language comparison: one C file implementing several different encryption-related
@@ -63,11 +64,13 @@ class CryptoConceptSimilarityTest {
         // collectConceptSequences: without it, spurious non-exclusive-fork dead ends (e.g. from
         // PointsToPass bookkeeping on C's pointer-typed locals) skew compareSequenceSets' `min`
         // aggregation below and break the expected similarity ordering.
-        return collectMaximalConceptSequences(
-                starts,
-                maxDepth = 20,
-                predicate = ::conceptOrOperationOf,
-            )
+        return runBlocking {
+                collectMaximalConceptSequences(
+                    starts,
+                    maxDepth = 20,
+                    predicate = ::conceptOrOperationOf,
+                )
+            }
             .mapElements(::conceptLabel)
     }
 
@@ -179,14 +182,22 @@ class CryptoConceptSimilarityTest {
             result.functions.filter(::isEntryPoint).mapNotNull { it.calls.firstOrNull() }.toSet()
 
         val raw =
-            collectConceptSequences(starts, maxDepth = 20, predicate = ::conceptOrOperationOf)
+            runBlocking {
+                    collectConceptSequences(
+                        starts,
+                        maxDepth = 20,
+                        predicate = ::conceptOrOperationOf,
+                    )
+                }
                 .mapElements(::conceptLabel)
         val kept =
-            collectMaximalConceptSequences(
-                    starts,
-                    maxDepth = 20,
-                    predicate = ::conceptOrOperationOf,
-                )
+            runBlocking {
+                    collectMaximalConceptSequences(
+                        starts,
+                        maxDepth = 20,
+                        predicate = ::conceptOrOperationOf,
+                    )
+                }
                 .mapElements(::conceptLabel)
         val dropped = raw - kept
 

@@ -37,6 +37,7 @@ import de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 /**
  * Tests [collectConceptSequences] directly on small, hand-built CPGs (via the synthetic
@@ -58,86 +59,96 @@ class ConceptSequencesTest {
 
     // maxDepth of 0 only looks at the start node itself
     @Test
-    fun maxDepthZeroOnlyLooksAtStart() {
-        val result = buildSequentialFunction()
-        val getSecret = requireNotNull(result.functions["main"]?.calls?.get("get_secret"))
+    fun maxDepthZeroOnlyLooksAtStart() =
+        runBlocking<Unit> {
+            val result = buildSequentialFunction()
+            val getSecret = requireNotNull(result.functions["main"]?.calls?.get("get_secret"))
 
-        val sequences =
-            collectConceptSequences(setOf(getSecret), maxDepth = 0, predicate = callName)
+            val sequences =
+                collectConceptSequences(setOf(getSecret), maxDepth = 0, predicate = callName)
 
-        // depth 0 means: evaluate the predicate on the start node, but never look at its
-        // neighbors -- so there is exactly one branch, containing only the start node's own hit.
-        assertEquals(setOf(listOf("get_secret")), sequences)
-    }
+            // depth 0 means: evaluate the predicate on the start node, but never look at its
+            // neighbors -- so there is exactly one branch, containing only the start node's own
+            // hit.
+            assertEquals(setOf(listOf("get_secret")), sequences)
+        }
 
     // straight-line dataflow reaches the downstream calls within depth
     @Test
-    fun straightLineReachesDownstreamCalls() {
-        val result = buildSequentialFunction()
-        val getSecret = requireNotNull(result.functions["main"]?.calls?.get("get_secret"))
+    fun straightLineReachesDownstreamCalls() =
+        runBlocking<Unit> {
+            val result = buildSequentialFunction()
+            val getSecret = requireNotNull(result.functions["main"]?.calls?.get("get_secret"))
 
-        val sequences =
-            collectConceptSequences(setOf(getSecret), maxDepth = 10, predicate = callName)
+            val sequences =
+                collectConceptSequences(setOf(getSecret), maxDepth = 10, predicate = callName)
 
-        assertTrue(sequences.isNotEmpty())
-        assertTrue(
-            sequences.any { "encrypt" in it },
-            "expected some branch to reach encrypt(): $sequences",
-        )
-        assertTrue(sequences.any { "log" in it }, "expected some branch to reach log(): $sequences")
-    }
+            assertTrue(sequences.isNotEmpty())
+            assertTrue(
+                sequences.any { "encrypt" in it },
+                "expected some branch to reach encrypt(): $sequences",
+            )
+            assertTrue(
+                sequences.any { "log" in it },
+                "expected some branch to reach log(): $sequences",
+            )
+        }
 
     // branching produces multiple distinct sequences
     @Test
-    fun branchingProducesMultipleSequences() {
-        val result = buildIfElseFunction()
-        val getSecret = requireNotNull(result.functions["main"]?.calls?.get("get_secret"))
+    fun branchingProducesMultipleSequences() =
+        runBlocking<Unit> {
+            val result = buildIfElseFunction()
+            val getSecret = requireNotNull(result.functions["main"]?.calls?.get("get_secret"))
 
-        val sequences =
-            collectConceptSequences(setOf(getSecret), maxDepth = 10, predicate = callName)
+            val sequences =
+                collectConceptSequences(setOf(getSecret), maxDepth = 10, predicate = callName)
 
-        assertTrue(
-            sequences.size >= 2,
-            "Expected at least two distinct branches (then/else), got $sequences",
-        )
-        assertTrue(sequences.any { "encrypt" in it })
-        assertTrue(sequences.any { "log" in it })
-    }
+            assertTrue(
+                sequences.size >= 2,
+                "Expected at least two distinct branches (then/else), got $sequences",
+            )
+            assertTrue(sequences.any { "encrypt" in it })
+            assertTrue(sequences.any { "log" in it })
+        }
 
     // loops terminate instead of recursing forever
     @Test
-    fun loopsTerminate() {
-        val result = buildWhileLoopFunction()
-        val getSecret = requireNotNull(result.functions["main"]?.calls?.get("get_secret"))
+    fun loopsTerminate() =
+        runBlocking<Unit> {
+            val result = buildWhileLoopFunction()
+            val getSecret = requireNotNull(result.functions["main"]?.calls?.get("get_secret"))
 
-        // A large maxDepth on a cyclic PDG (the loop body depends on the loop condition, which
-        // depends on the loop body) must still terminate -- this is the point of the test.
-        val sequences =
-            collectConceptSequences(setOf(getSecret), maxDepth = 50, predicate = callName)
+            // A large maxDepth on a cyclic PDG (the loop body depends on the loop condition, which
+            // depends on the loop body) must still terminate -- this is the point of the test.
+            val sequences =
+                collectConceptSequences(setOf(getSecret), maxDepth = 50, predicate = callName)
 
-        assertTrue(sequences.isNotEmpty())
-    }
+            assertTrue(sequences.isNotEmpty())
+        }
 
     // multiple start nodes are unioned
     @Test
-    fun multipleStartNodesAreUnioned() {
-        val result = buildIfElseFunction()
-        val main = requireNotNull(result.functions["main"])
-        val encryptCall = requireNotNull(main.calls["encrypt"])
-        val logCall = requireNotNull(main.calls["log"])
+    fun multipleStartNodesAreUnioned() =
+        runBlocking<Unit> {
+            val result = buildIfElseFunction()
+            val main = requireNotNull(result.functions["main"])
+            val encryptCall = requireNotNull(main.calls["encrypt"])
+            val logCall = requireNotNull(main.calls["log"])
 
-        val fromEncrypt =
-            collectConceptSequences(setOf(encryptCall), maxDepth = 10, predicate = callName)
-        val fromLog = collectConceptSequences(setOf(logCall), maxDepth = 10, predicate = callName)
-        val union =
-            collectConceptSequences(
-                setOf(encryptCall, logCall),
-                maxDepth = 10,
-                predicate = callName,
-            )
+            val fromEncrypt =
+                collectConceptSequences(setOf(encryptCall), maxDepth = 10, predicate = callName)
+            val fromLog =
+                collectConceptSequences(setOf(logCall), maxDepth = 10, predicate = callName)
+            val union =
+                collectConceptSequences(
+                    setOf(encryptCall, logCall),
+                    maxDepth = 10,
+                    predicate = callName,
+                )
 
-        assertEquals(fromEncrypt + fromLog, union)
-    }
+            assertEquals(fromEncrypt + fromLog, union)
+        }
 
     companion object {
         /** `main() { i = get_secret(); e = encrypt(i); log(e); return e; }` */

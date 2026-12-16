@@ -34,7 +34,7 @@ import java.util.IdentityHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.coroutineScope
 import org.slf4j.LoggerFactory
 
 private val log =
@@ -66,13 +66,17 @@ private val log =
  * non-trivial graphs.
  *
  * Implementation notes (performance): each element of [starts] is explored on its own coroutine,
- * since the branches below different starts never interact. [maxExplorationSteps] bounds the
- * exhaustive exploration of a single start: once it has consumed that many DFS calls, every branch
- * still open at that point is cut short exactly as if it had just run out of [maxDepth], and a
- * warning is logged. The already-completed parts of the result are returned as-is; nothing throws
- * and the other elements of [starts] are unaffected. The result for the truncated start is a
- * best-effort, possibly-incomplete subset of the true complete set -- treat a truncation warning as
- * a signal to lower [maxDepth], not as a transient error to retry.
+ * since the branches below different starts never interact. Those coroutines run on
+ * [Dispatchers.Default], so [predicate] may be invoked concurrently from several threads. This is a
+ * suspending function: it waits for them without blocking the caller's thread, so it can be called
+ * from a coroutine that itself runs on [Dispatchers.Default]; callers outside a coroutine wrap it
+ * in [kotlinx.coroutines.runBlocking]. [maxExplorationSteps] bounds the exhaustive exploration of a
+ * single start: once it has consumed that many DFS calls, every branch still open at that point is
+ * cut short exactly as if it had just run out of [maxDepth], and a warning is logged. The
+ * already-completed parts of the result are returned as-is; nothing throws and the other elements
+ * of [starts] are unaffected. The result for the truncated start is a best-effort,
+ * possibly-incomplete subset of the true complete set -- treat a truncation warning as a signal to
+ * lower [maxDepth], not as a transient error to retry.
  *
  * [maxWallClockMillis] is an optional *additional* safety net on top of [maxExplorationSteps], for
  * callers that care about a hard wall-clock deadline (e.g. a CI time budget) more than exact
@@ -88,13 +92,13 @@ private val log =
  * disable it and rely solely on the deterministic [maxDepth]/[maxExplorationSteps] budgets when
  * exact reproducibility matters more than a hard deadline.
  */
-fun <T> collectConceptSequences(
+suspend fun <T> collectConceptSequences(
     starts: Set<Node>,
     maxDepth: Int,
     predicate: (Node) -> T?,
     maxExplorationSteps: Long = 500_000L,
     maxWallClockMillis: Long? = 600_000L,
-): Set<List<T>> = runBlocking {
+): Set<List<T>> = coroutineScope {
     // Computed once, before any coroutine is dispatched, so the deadline is a single point in
     // time shared by every element of [starts] -- see [collectMaximalConceptSequences] for the
     // full rationale.
@@ -225,14 +229,18 @@ private fun <T> collectConceptSequencesFrom(
  * actually differs from its sibling branches.
  *
  * Implementation notes (performance): each element of [starts] is explored on its own coroutine,
- * since the branches below different starts never interact. Within a single start's exploration,
- * [predicate] is cached per node (it is invoked at most once per distinct node), and the set of
- * continuations ("suffixes") of a node is memoized whenever that node cannot be its own descendant
- * -- i.e. it is not part of any cycle in the [maxDepth]-bounded reachable subgraph, detected once
- * up front via Tarjan's algorithm. This collapses the repeated re-exploration that would otherwise
- * happen every time two branches reconverge on the same downstream node (a very common "diamond"
- * shape wherever a value has more than one reader), without affecting nodes that sit on an actual
- * PDG cycle (loops): those keep the original, ancestor-sensitive, branch-by-branch recursion.
+ * since the branches below different starts never interact. Those coroutines run on
+ * [Dispatchers.Default], so [predicate] may be invoked concurrently from several threads. This is a
+ * suspending function: it waits for them without blocking the caller's thread, so it can be called
+ * from a coroutine that itself runs on [Dispatchers.Default]; callers outside a coroutine wrap it
+ * in [kotlinx.coroutines.runBlocking]. Within a single start's exploration, [predicate] is cached
+ * per node (it is invoked at most once per distinct node), and the set of continuations
+ * ("suffixes") of a node is memoized whenever that node cannot be its own descendant -- i.e. it is
+ * not part of any cycle in the [maxDepth]-bounded reachable subgraph, detected once up front via
+ * Tarjan's algorithm. This collapses the repeated re-exploration that would otherwise happen every
+ * time two branches reconverge on the same downstream node (a very common "diamond" shape wherever
+ * a value has more than one reader), without affecting nodes that sit on an actual PDG cycle
+ * (loops): those keep the original, ancestor-sensitive, branch-by-branch recursion.
  *
  * That ancestor-sensitive fallback is unmemoized, so a loop body that also contains a "real fork"
  * (a node with more than one live, non-exclusive outgoing edge, e.g. several readers of the same
@@ -268,13 +276,13 @@ private fun <T> collectConceptSequencesFrom(
  * [maxDepth]/[maxExplorationSteps] budgets when exact reproducibility matters more than a hard
  * deadline.
  */
-fun <T> collectMaximalConceptSequences(
+suspend fun <T> collectMaximalConceptSequences(
     starts: Set<Node>,
     maxDepth: Int,
     predicate: (Node) -> T?,
     maxExplorationSteps: Long = 500_000L,
     maxWallClockMillis: Long? = 600_000L,
-): Set<List<T>> = runBlocking {
+): Set<List<T>> = coroutineScope {
     // Computed once, before any coroutine is dispatched, so the deadline is a single point in
     // time shared by every element of [starts] -- not a fresh "maxWallClockMillis from now"
     // granted to each one individually. Dispatchers.Default only has as many worker threads as
