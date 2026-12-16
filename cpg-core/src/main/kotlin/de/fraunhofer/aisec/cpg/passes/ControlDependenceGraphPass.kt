@@ -500,12 +500,14 @@ private fun EvaluationOrder.isConditionalBranch(): Boolean {
                 startNode == (startNode.astParent as Comprehension).iterable) ||
             startNode is Conditional) && branch == false ||
             /*
-             * Code like `foo() && bar()` requires us to look-ahead for a [ShortCircuitOperator].
-             * The execution of the rhs of the [ShortCircuitOperator] always depends on the lhs:
-             * `foo() && bar()` -> `bar()` will only be called if `foo()` evaluates to `true`
-             * `foo() || bar()` -> `bar()` will only be called if `foo() evaluates to `false`
+             * Code like `foo() && bar()`: the execution of the rhs of a [ShortCircuitOperator]
+             * always depends on the lhs (the branch origin), so the lhs's outgoing edges are
+             * conditional — `foo() && bar()` -> `bar()` runs only if `foo()` is true;
+             * `foo() || bar()` -> `bar()` runs only if `foo()` is false. This mirrors the
+             * IfElse/DoWhile astParent checks above: the lhs is the ShortCircuitOperator's
+             * `branchedBy`, the analog of an IfElse's `condition`.
              */
-            startNode.nextEOG.filterIsInstance<ShortCircuitOperator>().isNotEmpty() ||
+            startNode.astParent is ShortCircuitOperator ||
             (startNode is IfElse &&
                 !startNode.allBranchesFromMyThenBranchGoThrough(startNode.nextUnconditionalNode))
 }
