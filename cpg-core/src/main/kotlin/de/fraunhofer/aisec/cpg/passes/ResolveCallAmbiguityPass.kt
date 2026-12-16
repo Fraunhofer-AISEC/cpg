@@ -117,6 +117,20 @@ class ResolveCallAmbiguityPass(ctx: TranslationContext) : TranslationUnitPass(ct
             val type = ref.nameIsType()
             if (type is ObjectType && !type.isPrimitive) {
                 walker.replaceCallWithConstruct(type, parent, call)
+                return
+            }
+
+            // A class-bound receiver callee (e.g. Python @classmethod's `cls`): `cls()`
+            // constructs an instance of the class the receiver denotes. `refersTo` is null
+            // here (SymbolResolver runs after this pass), so resolve by name via the scope
+            // manager and ask the language whether the declaration is a class-bound receiver.
+            val classRecord =
+                ctx.scopeManager.lookupSymbolByNodeName(ref).firstNotNullOfOrNull {
+                    language.classObjectOf(it)
+                }
+            if (classRecord != null) {
+                walker.replaceCallWithConstruct(classRecord.toType(), parent, call)
+                return
             }
         }
 

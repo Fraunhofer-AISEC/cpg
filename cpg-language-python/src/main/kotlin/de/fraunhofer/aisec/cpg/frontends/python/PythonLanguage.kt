@@ -35,6 +35,8 @@ import de.fraunhofer.aisec.cpg.graph.Visibility
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.Parameter
+import de.fraunhofer.aisec.cpg.graph.declarations.Record
+import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
 import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
@@ -362,6 +364,26 @@ open class PythonLanguage :
     }
 
     /**
+     * A `@classmethod` receiver (tagged with [MODIFIER_CLASS_RECEIVER]) denotes the defining
+     * [Record] — at runtime `cls` is the class object. We return the record from the receiver's
+     * type so that `cls()` can be recognized as a construction.
+     *
+     * Approximation: this returns the *defining* class, not the most-derived subclass through which
+     * a classmethod is accessed at runtime (e.g. `Sub.from_value()` still constructs `Base`), which
+     * depends on the access site.
+     *
+     * Known limitation: if `cls` is reassigned in the body (e.g. `cls = Other; cls()`), the name
+     * still resolves to the tagged receiver variable, so the call still constructs the defining
+     * class rather than `Other`.
+     */
+    override fun classObjectOf(decl: Declaration): Record? {
+        if (decl is Variable && MODIFIER_CLASS_RECEIVER in decl.modifiers) {
+            return decl.type.root.recordDeclaration
+        }
+        return null
+    }
+
+    /**
      * Python has **no enforced access control**; the visibility of a member is purely a PEP 8
      * naming convention (see https://peps.python.org/pep-0008/#descriptive-naming-styles and
      * https://docs.python.org/3/tutorial/classes.html#private-variables). We therefore map the
@@ -425,6 +447,14 @@ open class PythonLanguage :
          * call resolving.
          */
         const val MODIFIER_KEYWORD_ONLY_ARGUMENT = "kwonlyarg"
+
+        /**
+         * A "modifier" marking a method receiver as the class itself (Python `@classmethod`). At
+         * runtime `cls` is the class object; we model it as the defining [Record] (see
+         * [PythonLanguage.classObjectOf]). Stored in the receiver [Variable]'s
+         * [HasModifiers.modifiers].
+         */
+        const val MODIFIER_CLASS_RECEIVER = "classreceiver"
 
         /**
          * The initialization identifier of python, used for constructors and as name for module

@@ -28,6 +28,7 @@ package de.fraunhofer.aisec.cpg.frontends.python
 import de.fraunhofer.aisec.cpg.frontends.HasOperatorOverloading
 import de.fraunhofer.aisec.cpg.frontends.isKnownOperatorName
 import de.fraunhofer.aisec.cpg.frontends.python.PythonLanguage.Companion.IDENTIFIER_INIT
+import de.fraunhofer.aisec.cpg.frontends.python.PythonLanguage.Companion.MODIFIER_CLASS_RECEIVER
 import de.fraunhofer.aisec.cpg.frontends.python.PythonLanguage.Companion.MODIFIER_KEYWORD_ONLY_ARGUMENT
 import de.fraunhofer.aisec.cpg.frontends.python.PythonLanguage.Companion.MODIFIER_POSITIONAL_ONLY_ARGUMENT
 import de.fraunhofer.aisec.cpg.graph.*
@@ -297,7 +298,14 @@ class DeclarationHandler(frontend: PythonLanguageFrontend) :
 
             when (result) {
                 is Constructor,
-                is Method -> result.receiver = recvNode
+                is Method -> {
+                    result.receiver = recvNode
+                    // @classmethod binds the class itself as the receiver (Python descriptor
+                    // protocol); tag it so the resolver can recognize `cls()` as a construction.
+                    if (result.hasDecorator("classmethod")) {
+                        recvNode.modifiers += MODIFIER_CLASS_RECEIVER
+                    }
+                }
                 else ->
                     result.additionalProblems +=
                         newProblemExpression(
