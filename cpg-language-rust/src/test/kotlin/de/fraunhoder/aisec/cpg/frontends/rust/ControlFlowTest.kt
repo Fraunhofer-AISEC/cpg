@@ -26,6 +26,7 @@
 package de.fraunhoder.aisec.cpg.frontends.rust
 
 import de.fraunhofer.aisec.cpg.frontends.rust.RustLanguage
+import de.fraunhofer.aisec.cpg.graph.allChildren
 import de.fraunhofer.aisec.cpg.graph.collectAllPrevDFGPaths
 import de.fraunhofer.aisec.cpg.graph.declarations.Parameter
 import de.fraunhofer.aisec.cpg.graph.expressions.Assign
@@ -40,6 +41,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
 import de.fraunhofer.aisec.cpg.graph.expressions.Literal
 import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
 import de.fraunhofer.aisec.cpg.graph.expressions.ObjectDeconstruction
+import de.fraunhofer.aisec.cpg.graph.expressions.ProblemExpression
 import de.fraunhofer.aisec.cpg.graph.expressions.Range
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.forEachLoops
@@ -58,8 +60,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.junit.jupiter.api.assertNull
 
 class ControlFlowTest {
 
@@ -515,4 +517,57 @@ class ControlFlowTest {
 
         assertIs<Call>(for3.statement?.astChildren?.first())
     }
+
+    /**
+     * `gen` is a reserved keyword in edition 2024, but a valid identifier in earlier editions.
+     * librustast parses files as edition 2024, so a `for` loop with a `gen` binding partially
+     * parses and has no iterable; the loop must degrade to a [ProblemExpression] instead of
+     * crashing the analysis (#3133).
+     */
+    @Test
+    fun testForLoopWithGenBinding() {
+        val tu = analyzeGenIdentifier()
+
+        val forLoop = tu.functions["for_gen"].forEachLoops.single()
+
+        assertIs<ProblemExpression>(forLoop.iterable)
+        assertNull(forLoop.statement)
+    }
+
+    /**
+     * An `if` whose condition could not be parsed must degrade its condition to a
+     * [ProblemExpression] instead of crashing the analysis (#3133).
+     */
+    @Test
+    fun testIfWithGenCondition() {
+        val tu = analyzeGenIdentifier()
+
+        val ifElse = tu.functions["if_gen"].allChildren<IfElse>().single()
+
+        assertIs<ProblemExpression>(ifElse.condition)
+        assertNull(ifElse.thenStatement)
+    }
+
+    /**
+     * A `while` whose condition could not be parsed must degrade its condition to a
+     * [ProblemExpression] instead of crashing the analysis (#3133).
+     */
+    @Test
+    fun testWhileWithGenCondition() {
+        val tu = analyzeGenIdentifier()
+
+        val whileLoop = tu.functions["while_gen"].whileLoops.single()
+
+        assertIs<ProblemExpression>(whileLoop.condition)
+        assertNull(whileLoop.statement)
+    }
+
+    private fun analyzeGenIdentifier() =
+        analyzeAndGetFirstTU(
+            listOf(Path.of("src", "test", "resources", "gen_identifier.rs").toFile()),
+            Path.of("src", "test", "resources"),
+            true,
+        ) {
+            it.registerLanguage<RustLanguage>()
+        }
 }
