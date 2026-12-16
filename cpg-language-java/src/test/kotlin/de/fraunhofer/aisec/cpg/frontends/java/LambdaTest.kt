@@ -27,6 +27,7 @@ package de.fraunhofer.aisec.cpg.frontends.java
 
 import de.fraunhofer.aisec.cpg.TranslationConfiguration
 import de.fraunhofer.aisec.cpg.TranslationManager
+import de.fraunhofer.aisec.cpg.graph.allChildren
 import de.fraunhofer.aisec.cpg.graph.calls
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
@@ -34,19 +35,103 @@ import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Construction
 import de.fraunhofer.aisec.cpg.graph.expressions.Lambda
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberAccess
 import de.fraunhofer.aisec.cpg.graph.expressions.New
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Return
 import de.fraunhofer.aisec.cpg.graph.get
 import de.fraunhofer.aisec.cpg.graph.invoke
 import de.fraunhofer.aisec.cpg.graph.variables
+import de.fraunhofer.aisec.cpg.test.analyzeAndGetFirstTU
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.io.TempDir
 
 class JavaLambdaTest {
+    @Test
+    fun testFieldAccessInDiamondConstructorLambda(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Min.java"),
+                """
+                import java.util.TreeSet;
+
+                class TempEdge {
+                    double distance;
+                }
+
+                class Min {
+                    void run() {
+                        TreeSet<TempEdge> queue = new TreeSet<>((a, b) -> (int) (a.distance - b.distance));
+                        System.out.println(queue.size());
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val construction = assertIs<New>(tu.variables["queue"]?.initializer).initializer
+        val lambda = assertIs<Lambda>(assertIs<Construction>(construction).arguments.single())
+        val accesses = lambda.allChildren<MemberAccess>()
+        assertEquals(
+            setOf("a.distance", "b.distance"),
+            accesses.map { assertNotNull(it.code) }.toSet(),
+        )
+        assertEquals(
+            setOf("a", "b"),
+            accesses.map { assertIs<Reference>(it.base).name.localName }.toSet(),
+        )
+    }
+
+    @Test
+    fun testFieldAccessInForEachLambda(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Min.java"),
+                """
+                import java.util.LinkedList;
+
+                class Connection {
+                    int start;
+                    int length;
+                }
+
+                class Min {
+                    static LinkedList<Connection> all = new LinkedList<>();
+                    static LinkedList<Connection> mst = new LinkedList<>();
+
+                    static void run() {
+                        all.forEach(conn -> {
+                            System.out.println(conn.start);
+                        });
+                        double total = mst.stream().mapToDouble(conn -> conn.length).sum();
+                        System.out.println(total);
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val lambda = assertIs<Lambda>(tu.calls["forEach"]?.arguments?.single())
+        val access = lambda.allChildren<MemberAccess>().single { it.name.localName == "start" }
+        assertEquals("conn.start", access.code)
+        assertEquals("conn", assertIs<Reference>(access.base).name.localName)
+    }
+
     @Test
     fun testLambda() {
         val config =

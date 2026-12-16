@@ -39,6 +39,7 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type as JPType
 import com.github.javaparser.ast.type.UnknownType as JPUnknownType
+import com.github.javaparser.resolution.MethodAmbiguityException
 import com.github.javaparser.resolution.UnsolvedSymbolException
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration
@@ -482,7 +483,20 @@ class ExpressionHandler(lang: JavaLanguageFrontend) :
                     }
                 }
             }
-        } catch (_: UnsolvedSymbolException) {}
+        } catch (_: UnsolvedSymbolException) {} catch (ex: UnsupportedOperationException) {
+            // JavaParser can fail to infer lambda parameter types in constructor arguments.
+            log.debug(
+                "Could not resolve types for field access {}: {}",
+                fieldAccessExpr,
+                ex.message,
+            )
+        } catch (ex: MethodAmbiguityException) {
+            log.debug(
+                "Could not resolve types for field access {}: {}",
+                fieldAccessExpr,
+                ex.message,
+            )
+        }
 
         var base = handle(fieldAccessExpr.scope) as Expression
         base.type = baseType
