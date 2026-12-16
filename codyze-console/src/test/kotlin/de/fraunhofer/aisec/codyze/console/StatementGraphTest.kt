@@ -355,9 +355,9 @@ class StatementGraphTest {
         val graph = slice.toStatementGraph(hops = 1)
         val byId = graph.nodes.associateBy { it.node.id }
 
-        assertEquals(1, byId.getValue(mid1.id).more)
-        assertEquals(1, byId.getValue(mid2.id).more)
-        assertEquals(1, graph.more, "Shared hidden statement should be counted once")
+        assertEquals(1, byId.getValue(mid1.id).hiddenStatements)
+        assertEquals(1, byId.getValue(mid2.id).hiddenStatements)
+        assertEquals(1, graph.hiddenStatements, "Shared hidden statement should be counted once")
     }
 
     @Test

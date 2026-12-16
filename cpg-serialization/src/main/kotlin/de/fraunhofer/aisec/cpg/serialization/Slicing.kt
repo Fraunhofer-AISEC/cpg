@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Fraunhofer AISEC. All rights reserved.
+ * Copyright (c) 2026, Fraunhofer AISEC. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -43,6 +43,22 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized
 import de.fraunhofer.aisec.cpg.helpers.IdentitySet
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
 
+/*
+ * Program slicing on the program dependence graph (PDG) of the CPG.
+ *
+ * A slice answers "what does this node depend on?" (backward) or "what depends on this node?"
+ * (forward). The entry point is [Node.slice]: it starts at a node, follows the data and control
+ * dependences of the PDG within the node's function (and into the functions it calls), and returns
+ * a [Slice] with the nodes it reached and the [SliceDependence]s between them. [Slice.toJSON]
+ * converts it for the web console.
+ *
+ * The PDG only exists if the ControlDependenceGraphPass and ProgramDependenceGraphPass have run;
+ * without them, a slice contains only its criterion.
+ *
+ * The file is ordered as: the limits of the traversal, the result types ([SliceDependence],
+ * [Slice]), helpers, the traversal itself ([SliceCollector]) and the public functions.
+ */
+
 /** Upper bound for the nodes of a slice, a backstop for very large functions. */
 private const val MAX_SLICE_NODES = 5_000
 
@@ -59,9 +75,14 @@ private const val MAX_VISITED_STATES = 100_000
  * A dependence between two nodes of a [Slice], from the node that is depended on ([from]) to the
  * node that depends on it ([to]).
  *
- * @property variable For a data dependence, the name of the variable whose value flows, if any.
- * @property branch For a control dependence, the branch of the condition the dependent node is
- *   executed in, if it is a single one.
+ * @property from The node that is depended on.
+ * @property to The node that depends on [from].
+ * @property type Whether it is a data or a control dependence.
+ * @property variable For a data dependence, the name of the variable whose value flows. `null` for
+ *   a control dependence, or if neither node is a reference or a declaration of a variable.
+ * @property branch For a control dependence, the branch of the condition ([from]) that [to] is
+ *   executed in: `true` or `false`. `null` for a data dependence, or if the control dependence is
+ *   not tied to exactly one branch.
  * @property through For a summary of a dependence through a called function: the call it goes
  *   through, e.g. from an argument through the parameter and the return value of the function to
  *   the call. The dependences inside of the called function are part of the slice as well, with
@@ -82,14 +103,22 @@ class SliceDependence(
  * between them. It contains the nodes of the [function] and of the functions it calls, as far as
  * dependences of the slice lead through them.
  *
- * @property root The node the slice was computed for.
- * @property criterion The nodes the slice starts from: [root] and its parts, e.g. the arguments of
- *   a call.
+ * A slice is always limited to one [function], the one that contains [root]. If [root] is not
+ * inside of a function, e.g. a global variable, [function] is `null` and the slice is empty:
+ * [nodes], [calleeNodes], [boundary] and [dependences] contain nothing.
+ *
+ * @property root The node the slice was computed for, e.g. the node selected in the console.
+ * @property criterion The nodes the slice starts from: [root] together with its AST children, so
+ *   that the dependences of all parts of a statement are included, e.g. of each argument of a call.
+ *   Nested blocks and bodies are left out, e.g. for an if: its condition, but not its branches.
+ * @property direction Whether the slice follows what [root] depends on or what depends on it.
+ * @property function The function the slice is limited to, or `null` if [root] is not in one.
  * @property nodes The nodes of the [function] in the slice, including the [criterion].
  * @property calleeNodes The nodes in the functions called from the [function] that dependences of
  *   the slice lead through, e.g. the parameters and return values of a called function.
  * @property boundary The nodes outside of the [function] that dependences of the slice lead to,
  *   e.g. the arguments of the callers of a parameter. Their dependences are not followed.
+ * @property dependences The dependences between the nodes of the slice (see [SliceDependence]).
  * @property truncated Whether the slice is incomplete because it reached an upper bound.
  */
 class Slice(
@@ -175,8 +204,9 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
     private val scope = Interprocedural(maxCallDepth = MAX_CALL_DEPTH)
 
     /**
-     * [root] with its parts, without nested blocks and the bodies of control flow statements. The
-     * name of a call stands for the call, not for the function it refers to.
+     * [root] with its AST children, without nested blocks and the bodies of control flow
+     * statements. If [root] is the callee of a call (e.g. `foo` in `foo(x)`), the criterion starts
+     * at the whole call instead, i.e. selecting the name of a call slices the call.
      */
     val criterion: IdentitySet<Node> =
         identitySetOf<Node>().apply {

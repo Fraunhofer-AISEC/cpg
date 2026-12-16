@@ -40,8 +40,8 @@ export class GraphPanel {
   }
 
   /** The number of distinct statements outside of the slice, to offer showing more of them. */
-  get more(): number {
-    return this.slice?.more ?? 0;
+  get hiddenStatements(): number {
+    return this.slice?.hiddenStatements ?? 0;
   }
 
   /** Shows the slice around a node. A slice shown before can be returned to with [back]. */

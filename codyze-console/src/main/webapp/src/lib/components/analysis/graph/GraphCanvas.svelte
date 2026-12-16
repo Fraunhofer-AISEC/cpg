@@ -222,15 +222,15 @@
     </div>
   {/if}
 
-  {#if panel.slice && panel.more > 0 && panel.hops < MAX_HOPS}
+  {#if panel.slice && panel.hiddenStatements > 0 && panel.hops < MAX_HOPS}
     <!-- More of the slice, one hop further -->
     <button
       type="button"
       class="absolute top-3 right-3 z-10 rounded-full border border-blue-200 bg-white px-3 py-1 text-[11.5px] text-blue-700 shadow-sm hover:bg-blue-50"
       onclick={() => panel.setHops(panel.hops + 1)}
     >
-      + {panel.more}
-      {panel.more === 1 ? 'statement' : 'statements'}
+      + {panel.hiddenStatements}
+      {panel.hiddenStatements === 1 ? 'statement' : 'statements'}
       {panel.direction === 'BACKWARD' ? 'upstream' : 'downstream'}
     </button>
   {/if}

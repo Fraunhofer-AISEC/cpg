@@ -55,7 +55,8 @@ dependencies {
     integrationTestImplementation(libs.ktor.server.test.host)
     integrationTestImplementation(libs.ktor.client.content.negotiation)
     integrationTestImplementation(libs.ktor.serialization.kotlinx.json)
-    // The paths format the MCP tools return, which the tests send to the console
+    // The JSON models the console responds with (e.g. NodeJSON) are defined in cpg-serialization,
+    // which is only an implementation dependency of the console
     integrationTestImplementation(projects.cpgSerialization)
     // We depend on the Python frontend for the integration tests, but the frontend is only
     // available if enabled.

@@ -590,10 +590,9 @@ class ApplicationTest {
         val client = createClient { install(ContentNegotiation) { json() } }
 
         // Invalid direction -> 400
-        assertEquals(
-            HttpStatusCode.BadRequest,
-            client.get("/api/nodes/${open.id}/pdg?direction=sideways").status,
-        )
+        val sideways = client.get("/api/nodes/${open.id}/pdg?direction=sideways")
+        assertEquals(HttpStatusCode.BadRequest, sideways.status)
+        assertContains(sideways.bodyAsText(), "'backward' or 'forward'")
 
         // Unknown node ID -> 404 for both /pdg and /slice-counts
         val missingId = "00000000-0000-0000-0000-000000000000"

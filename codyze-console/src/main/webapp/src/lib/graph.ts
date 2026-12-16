@@ -89,9 +89,13 @@ export function mergeSlice(
   const revealedStatements = addedNodes.filter((n) => n.kind !== 'STUB').length;
   return {
     ...slice,
-    nodes: [...slice.nodes.map((n) => (n.node.id === at ? { ...n, more: 0 } : n)), ...addedNodes],
+    nodes: [
+      ...slice.nodes.map((n) => (n.node.id === at ? { ...n, hiddenStatements: 0 } : n)),
+      ...addedNodes
+    ],
     edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(edgeKey(e)))],
-    more: Math.max(0, slice.more - revealedStatements) + extra.more
+    hiddenStatements:
+      Math.max(0, slice.hiddenStatements - revealedStatements) + extra.hiddenStatements
   };
 }
 

@@ -746,8 +746,8 @@ enum class StatementKind {
  * @property endLine The last line of the statement. For an if, a loop, a switch or a catch clause:
  *   the last line of its header, without its body.
  * @property depth The number of hops from the statement of the root of the slice.
- * @property more The number of statements further away that are not shown because of the hop limit,
- *   so that the UI can offer to expand it.
+ * @property hiddenStatements The number of statements further away that are not shown because of
+ *   the hop limit, so that the UI can offer to expand it.
  * @property concept Whether a concept or operation is attached to the statement.
  * @property unresolved Whether the statement has a call whose target is unknown.
  * @property external Whether the statement has a call to code that is not analysed. For a stub: the
@@ -760,7 +760,7 @@ data class StatementJSON(
     val node: NodeJSON,
     val endLine: Int,
     val depth: Int,
-    val more: Int,
+    val hiddenStatements: Int,
     val concept: Boolean,
     val unresolved: Boolean,
     val external: Boolean,
@@ -793,7 +793,8 @@ data class StatementDependenceJSON(
  *
  * @property root The ID of the node of the statement the slice starts from.
  * @property function The function the slice is limited to.
- * @property more The number of distinct statements one hop further away that are not shown.
+ * @property hiddenStatements The number of distinct statements one hop further away that are not
+ *   shown.
  * @property truncated Whether statements are missing because of an upper bound.
  */
 @Serializable
@@ -804,7 +805,7 @@ data class StatementGraphJSON(
     val function: NodeJSON?,
     val nodes: List<StatementJSON>,
     val edges: List<StatementDependenceJSON>,
-    val more: Int = 0,
+    val hiddenStatements: Int = 0,
     val truncated: Boolean,
 )
 

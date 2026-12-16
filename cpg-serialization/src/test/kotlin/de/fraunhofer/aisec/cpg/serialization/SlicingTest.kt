@@ -61,6 +61,19 @@ class SlicingTest {
         from.nextPDGEdges += ControlDependence(from, to, branches.toSet())
     }
 
+    /**
+     * A backward slice follows data and control dependences to what a node depends on, a forward
+     * slice to what depends on it. The PDG edges are added by hand:
+     * ```
+     * fun f() {
+     *   var x            // source
+     *   if (flag) {      // controls target (then branch)
+     *     x              // target: data from source
+     *   }
+     *   y                // downstream: data from target
+     * }
+     * ```
+     */
     @Test
     fun testBackwardAndForwardSliceWithDataAndControlDependences() {
         val cond = ref("flag")
@@ -115,6 +128,19 @@ class SlicingTest {
         assertEquals("y", fwdDep.variable)
     }
 
+    /**
+     * The criterion is the node with its AST children: the name of a call stands for the whole
+     * call, and the bodies of statements are left out.
+     *
+     * ```
+     * fun f() {
+     *   foo(x)                     // slice from `foo`
+     *   if (c) { inner }           // slice from the if
+     *   synchronized (lock) { syncInner }
+     *   done: labeledInner
+     * }
+     * ```
+     */
     @Test
     fun testCriterionExpandsCalleeToCallAndStopsAtBodies() {
         val calleeRef = ref("foo")
@@ -178,6 +204,19 @@ class SlicingTest {
         assertFalse(labeledInner in labelSlice.criterion)
     }
 
+    /**
+     * A call is followed into the called function and back; the nodes in the callee become callee
+     * nodes, and the argument is connected to the call by a summary dependence.
+     *
+     * ```
+     * fun helper(p) { return p }
+     * fun main() {
+     *   var x
+     *   helper(x)        // x flows into p, the return value back to the call
+     *   y                // data from the call; slice backward from here
+     * }
+     * ```
+     */
     @Test
     fun testFollowsCallIntoCalleeAndCreatesSummaryDependence() {
         val param = Parameter().apply { name = Name("p") }
@@ -244,6 +283,15 @@ class SlicingTest {
         assertEquals(DependenceType.DATA, summary.type)
     }
 
+    /**
+     * Dependences that leave the function without going through a call end in the boundary and are
+     * not followed further.
+     *
+     * ```
+     * fun caller() { orig; arg }   // orig -> arg -> p
+     * fun callee(p) { p }          // slice backward from the use of p
+     * ```
+     */
     @Test
     fun testStopsAtBoundaryNodesOutsideFunction() {
         val outerSrc = ref("orig")
@@ -281,6 +329,17 @@ class SlicingTest {
         assertFalse(outerSrc in backward.boundary)
     }
 
+    /**
+     * The function is the entry of the control dependences; the slice includes it, but does not
+     * follow what the function itself depends on, e.g. its return values.
+     *
+     * ```
+     * fun f() {          // controls s; res flows into f
+     *   s                // slice backward from here
+     *   res
+     * }
+     * ```
+     */
     @Test
     fun testFunctionEntryNodeIsNotExpandedBackward() {
         val retVal = ref("res")
@@ -308,6 +367,13 @@ class SlicingTest {
         )
     }
 
+    /**
+     * [Slice.toJSON] keeps the IDs, the direction, the function and the dependences.
+     *
+     * ```
+     * fun f() { a; b }   // a -> b, slice backward from b
+     * ```
+     */
     @Test
     fun testSliceToJsonSerializesFields() {
         val src = ref("a")

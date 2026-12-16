@@ -494,7 +494,7 @@ export interface StatementJSON {
   /** The hops from the root of the slice */
   depth: number;
   /** The statements further away that are not part of the slice, to offer expanding it */
-  more: number;
+  hiddenStatements: number;
   concept: boolean;
   unresolved: boolean;
   /** A call to code that is not analysed; for a stub: the code is not part of the analysis */
@@ -525,7 +525,7 @@ export interface StatementGraphJSON {
   nodes: StatementJSON[];
   edges: StatementDependenceJSON[];
   /** The number of distinct statements one hop further away that are not shown */
-  more: number;
+  hiddenStatements: number;
   truncated: boolean;
 }
 

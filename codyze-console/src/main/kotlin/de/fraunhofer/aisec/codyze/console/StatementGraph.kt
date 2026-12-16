@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Fraunhofer AISEC. All rights reserved.
+ * Copyright (c) 2026, Fraunhofer AISEC. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -113,7 +113,11 @@ private fun Node.statementNodes(): List<Node> =
 private val Node.isBranching: Boolean
     get() = this is IfElse || this is Loop || this is Switch || this is CatchClause
 
-private fun Node.toStatementJSON(kind: StatementKind, depth: Int, more: Int): StatementJSON {
+private fun Node.toStatementJSON(
+    kind: StatementKind,
+    depth: Int,
+    hiddenStatements: Int,
+): StatementJSON {
     // Stubs are shown as they are, without everything they contain
     val nodes = if (kind == StatementKind.STUB) listOf(this) else statementNodes()
     val statuses = nodes.filterIsInstance<Call>().filter { it !is OperatorCall }.map { it.status }
@@ -133,7 +137,7 @@ private fun Node.toStatementJSON(kind: StatementKind, depth: Int, more: Int): St
         node = node,
         endLine = maxOf(endLine ?: node.startLine, node.startLine),
         depth = depth,
-        more = more,
+        hiddenStatements = hiddenStatements,
         concept = nodes.any { n -> n.overlays.any { it is Concept || it is Operation } },
         unresolved = statuses.any { it == CallStatus.UNRESOLVED },
         external =
@@ -294,7 +298,7 @@ fun Slice.toStatementGraph(hops: Int): StatementGraphJSON {
             depths.map { (id, depth) ->
                 val statement = statements.getValue(id)
                 // The statements further away that are not shown, so that the UI can offer them
-                val more =
+                val hidden =
                     next[id]
                         .orEmpty()
                         .distinctBy { it.id }
@@ -302,7 +306,7 @@ fun Slice.toStatementGraph(hops: Int): StatementGraphJSON {
                 statement.toStatementJSON(
                     if (statement.isBranching) StatementKind.BRANCH else StatementKind.STATEMENT,
                     depth,
-                    more,
+                    hidden,
                 )
             } + stubs.values.map { it.toStatementJSON(StatementKind.STUB, hops + 1, 0) },
         edges =
@@ -318,7 +322,7 @@ fun Slice.toStatementGraph(hops: Int): StatementGraphJSON {
                         toPart = it.toPart.asPartOf(it.to),
                     )
                 },
-        more = hiddenStatements,
+        hiddenStatements = hiddenStatements,
         truncated = truncated,
     )
 }

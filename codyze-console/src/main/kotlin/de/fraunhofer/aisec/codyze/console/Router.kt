@@ -300,7 +300,11 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
                     null,
                     "backward" -> SliceDirection.BACKWARD
                     "forward" -> SliceDirection.FORWARD
-                    else -> return@get call.respond(HttpStatusCode.BadRequest)
+                    else ->
+                        return@get call.respond(
+                            HttpStatusCode.BadRequest,
+                            mapOf("error" to "direction must be 'backward' or 'forward'"),
+                        )
                 }
             val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
             val slice = service.getSlice(id, direction, hops)
