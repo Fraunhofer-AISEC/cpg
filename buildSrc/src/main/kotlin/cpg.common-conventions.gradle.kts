@@ -59,7 +59,6 @@ tasks.withType<KotlinCompile> {
             "-opt-in=kotlin.RequiresOptIn",
             "-opt-in=kotlin.uuid.ExperimentalUuidApi",
             "-opt-in=kotlin.experimental.ExperimentalTypeInference",
-            "-Xcontext-parameters",
         )
     }
 }
@@ -69,7 +68,7 @@ tasks.withType<KotlinCompile> {
 testing {
     suites {
         // The default unit-test suite
-        val test by getting(JvmTestSuite::class) {
+        named<JvmTestSuite>("test") {
             useJUnitJupiter()
             targets {
                 all {
@@ -95,7 +94,7 @@ testing {
         }
 
         // Our integration tests
-        val integrationTest by registering(JvmTestSuite::class) {
+        register<JvmTestSuite>("integrationTest") {
             description = "Runs the integration tests"
             dependencies {
                 implementation(project())
@@ -128,7 +127,7 @@ testing {
         }
 
         // Our performance tests
-        val performanceTest by registering(JvmTestSuite::class) {
+        register<JvmTestSuite>("performanceTest") {
             description = "Runs the performance tests"
             dependencies {
                 implementation(project())

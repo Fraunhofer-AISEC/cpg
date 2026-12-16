@@ -53,7 +53,6 @@ import java.io.File
 import kotlin.reflect.KClass
 
 /** The C++ language. */
-@Suppress("CONTEXT_RECEIVERS_DEPRECATED")
 open class CPPLanguage :
     CLanguage(),
     HasDefaultArguments,
