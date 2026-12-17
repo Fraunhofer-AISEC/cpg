@@ -4008,7 +4008,11 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                                 ?.addAll(fieldAddresses.map { Pair(it, false) })
                         }
                     }
-                } else {
+                } else if (ini !is ArrayConstruction || ini.initializer != null) {
+                    // A dimension-only array construction (e.g. `int n[5];`, with no element
+                    // initializer) carries no element values; storing it as the declaration's value
+                    // would displace global/function-summary edges. We skip it here, so the
+                    // declaration behaves like one without a value.
                     values.addAll(
                         doubleState.getValues(ini, ini).mapTo(PowersetLattice.Element()) {
                             NodeWithPropertiesKey(it.first, equalLinkedHashSetOf())
