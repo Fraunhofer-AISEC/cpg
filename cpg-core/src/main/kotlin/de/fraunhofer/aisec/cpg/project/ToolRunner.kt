@@ -58,8 +58,8 @@ fun ToolRunner.run(command: List<String>, directory: Path? = null): List<String>
 
 /**
  * A [ToolRunner] that starts a process on the host and gives up after [timeout]. On a timeout, it
- * stops the started process and every process it started in turn, so that no part of the tool keeps
- * running.
+ * stops the started process and all processes that it and its descendants have started up to that
+ * moment. A process started while the tool is being stopped can be missed.
  */
 class ProcessToolRunner(private val timeout: Duration = Duration.ofMinutes(10)) : ToolRunner {
     override fun run(
