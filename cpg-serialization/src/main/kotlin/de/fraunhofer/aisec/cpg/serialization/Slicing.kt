@@ -27,6 +27,7 @@ package de.fraunhofer.aisec.cpg.serialization
 
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
+import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ControlDependence
 import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
@@ -204,9 +205,20 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
     private val scope = Interprocedural(maxCallDepth = MAX_CALL_DEPTH)
 
     /**
-     * [root] with its AST children, without nested blocks and the bodies of control flow
-     * statements. If [root] is the callee of a call (e.g. `foo` in `foo(x)`), the criterion starts
-     * at the whole call instead, i.e. selecting the name of a call slices the call.
+     * The functions defined within the criterion, e.g. of a lambda or of a nested named function.
+     * They are part of the criterion as a value, see [isFollowed].
+     */
+    private val nestedFunctions = identitySetOf<Node>()
+
+    /**
+     * [root] with its AST children, without nested blocks, the bodies of control flow statements
+     * and the contents of nested functions and records. If [root] is the callee of a call (e.g.
+     * `foo` in `foo(x)`), the criterion starts at the whole call instead, i.e. selecting the name
+     * of a call slices the call.
+     *
+     * A nested function has its own program dependence graph: its parameters only get values when
+     * it is called, not where it is defined. The criterion therefore contains the nested function
+     * itself, which stands for its value, but not its parameters ([nestedFunctions]).
      */
     val criterion: IdentitySet<Node> =
         identitySetOf<Node>().apply {
@@ -215,10 +227,16 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
             addAll(
                 (start as? AstNode)?.allChildren<Node>(
                     stopAtNode = {
-                        it !== start && (it is Block || it.astParent?.let(it::isBodyOf) == true)
+                        if (it !== start && it is Function) nestedFunctions += it
+                        it !== start &&
+                            (it is Block ||
+                                it is Function ||
+                                it is Record ||
+                                it.astParent?.let(it::isBodyOf) == true)
                     }
                 ) ?: listOf(start)
             )
+            addAll(nestedFunctions)
         }
 
     init {
@@ -236,6 +254,16 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
             node === function -> false
             else -> true
         }
+
+    /**
+     * Whether a dependence of [type] from [node] of the function of the slice is followed. A nested
+     * function of the criterion is a value defined there: only its uses are followed (its outgoing
+     * data dependences). Its return values flow into it and its body is control dependent on it,
+     * but neither is part of defining it.
+     */
+    private fun isFollowed(node: Node, type: DependenceType): Boolean =
+        node !in nestedFunctions ||
+            (direction == SliceDirection.FORWARD && type == DependenceType.DATA)
 
     /** Adds the dependence between [current] and [next], oriented in the direction of the slice. */
     private fun addDependence(
@@ -285,10 +313,12 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
                     ContextSensitive,
                 )
             for ((next, edge, context) in steps) {
+                val type = (edge as? ProgramDependence)?.dependence ?: DependenceType.DATA
+                if (state.origin == null && !isFollowed(state.node, type)) continue
                 addDependence(
                     state.node,
                     next,
-                    (edge as? ProgramDependence)?.dependence ?: DependenceType.DATA,
+                    type,
                     (edge as? ControlDependence)?.branches?.singleOrNull(),
                     null,
                 )
@@ -304,8 +334,9 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
                     addDependence(current, next, DependenceType.DATA, null, state.through)
                 }
                 when {
-                    !isInFunction(next) -> boundary += next
+                    // Includes the nested functions of the criterion, which are not in the function
                     next in nodes -> enqueue(SliceState(next, context, null, null))
+                    !isInFunction(next) -> boundary += next
                     nodes.size >= MAX_SLICE_NODES -> truncated = true
                     else -> {
                         nodes += next

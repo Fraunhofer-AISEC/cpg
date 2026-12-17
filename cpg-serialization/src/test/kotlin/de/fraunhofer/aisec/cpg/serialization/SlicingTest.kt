@@ -39,8 +39,10 @@ import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
+import de.fraunhofer.aisec.cpg.graph.expressions.DeclarationStatement
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
 import de.fraunhofer.aisec.cpg.graph.expressions.Label
+import de.fraunhofer.aisec.cpg.graph.expressions.Lambda
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Return
 import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized
@@ -202,6 +204,124 @@ class SlicingTest {
         val labelSlice = labelStmt.slice(SliceDirection.BACKWARD)
         assertTrue(labelStmt in labelSlice.criterion)
         assertFalse(labeledInner in labelSlice.criterion)
+    }
+
+    /**
+     * The function of a lambda is part of the criterion as a value, without its parameters. A
+     * backward slice does not follow what flows into it (its return values), a forward slice
+     * follows its uses but not into its body. A slice from inside of it is limited to it.
+     *
+     * ```
+     * fun f() {
+     *   run(lambda (p) {   // slice from the call
+     *     return p         // slice backward from p
+     *   })
+     * }
+     * ```
+     */
+    @Test
+    fun testLambdaIsPartOfTheCriterionWithoutItsParameters() {
+        val param = Parameter().apply { name = Name("p") }
+        val paramUse = ref("p")
+        val ret = Return().apply { returnValue = paramUse }
+        val inner =
+            Function().apply {
+                name = Name("lambda")
+                parameters += param
+                body = Block().apply { statements += ret }
+            }
+        val lambda = Lambda().apply { function = inner }
+        val callee = ref("run")
+        val call =
+            Call().apply {
+                name = Name("run")
+                this.callee = callee
+                arguments += lambda
+            }
+        val outer =
+            Function().apply {
+                name = Name("f")
+                body = Block().apply { statements += call }
+            }
+        TranslationUnit().apply { declarations += outer }
+
+        dataFlow(inner, lambda)
+        dataFlow(lambda, call)
+        dataFlow(param, paramUse)
+        dataFlow(paramUse, ret)
+        dataFlow(ret, inner)
+        controlFlow(inner, ret)
+
+        val backward = call.slice(SliceDirection.BACKWARD)
+        assertSame(outer, backward.function)
+        assertEquals(setOf(call, callee, lambda, inner), backward.criterion)
+        assertEquals(setOf(call, callee, lambda, inner), backward.nodes)
+        assertTrue(backward.boundary.isEmpty(), "The return values of the lambda are not followed")
+
+        val forward = call.slice(SliceDirection.FORWARD)
+        assertTrue(forward.boundary.isEmpty(), "The body of the lambda is not followed")
+        assertTrue(ret !in forward.nodes)
+
+        val innerSlice = paramUse.slice(SliceDirection.BACKWARD)
+        assertSame(inner, innerSlice.function)
+        assertEquals(setOf(paramUse, param), innerSlice.nodes)
+    }
+
+    /**
+     * A named nested function is defined by a declaration statement, e.g. a `def` in a `def` in
+     * Python. Slicing that statement forward finds the uses of the function; backward, the
+     * definition depends on nothing.
+     *
+     * ```
+     * def f():
+     *   def inner(p):      // slice from the definition
+     *     return p
+     *   inner              // a use of inner
+     * ```
+     */
+    @Test
+    fun testNamedNestedFunctionIsSlicedAsAValue() {
+        val param = Parameter().apply { name = Name("p") }
+        val paramUse = ref("p")
+        val ret = Return().apply { returnValue = paramUse }
+        val inner =
+            Function().apply {
+                name = Name("inner")
+                parameters += param
+                body = Block().apply { statements += ret }
+            }
+        val definition = DeclarationStatement().apply { addDeclaration(inner) }
+        val use = ref("inner")
+        val outer =
+            Function().apply {
+                name = Name("f")
+                body =
+                    Block().apply {
+                        statements += definition
+                        statements += use
+                    }
+            }
+        TranslationUnit().apply { declarations += outer }
+
+        dataFlow(inner, use)
+        dataFlow(param, paramUse)
+        dataFlow(paramUse, ret)
+        dataFlow(ret, inner)
+        controlFlow(inner, ret)
+
+        val forward = definition.slice(SliceDirection.FORWARD)
+        assertSame(outer, forward.function)
+        assertEquals(setOf(definition, inner), forward.criterion)
+        assertEquals(setOf(definition, inner, use), forward.nodes)
+        assertTrue(forward.boundary.isEmpty(), "The body of inner is not followed")
+        val dependence = forward.dependences.single()
+        assertSame(inner, dependence.from)
+        assertSame(use, dependence.to)
+
+        val backward = definition.slice(SliceDirection.BACKWARD)
+        assertEquals(setOf(definition, inner), backward.nodes)
+        assertTrue(backward.boundary.isEmpty(), "The return values of inner are not followed")
+        assertTrue(backward.dependences.isEmpty())
     }
 
     /**
