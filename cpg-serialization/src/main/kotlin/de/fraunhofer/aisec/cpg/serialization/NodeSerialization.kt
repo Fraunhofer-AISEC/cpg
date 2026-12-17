@@ -201,7 +201,7 @@ enum class SliceDirection {
  * @property from The ID of the node that is depended on.
  * @property to The ID of the node that depends on [from].
  * @property type Whether it is a data or a control dependence.
- * @property variable See [SliceDependence.variable].
+ * @property variable The local name of [SliceDependence.variable].
  * @property branch See [SliceDependence.branch].
  * @property through For a summary of a dependence through a called function, the ID of the call
  *   (see [SliceDependence.through]).

@@ -179,10 +179,10 @@ class StatementGraphTest {
                 boundary = emptySet(),
                 dependences =
                     listOf(
-                        SliceDependence(param, ifCond, DependenceType.DATA, "p", null, null),
-                        SliceDependence(param, doCond, DependenceType.DATA, "p", null, null),
-                        SliceDependence(param, tryStmt, DependenceType.DATA, "p", null, null),
-                        SliceDependence(param, syncLock, DependenceType.DATA, "p", null, null),
+                        SliceDependence(param, ifCond, DependenceType.DATA, Name("p"), null, null),
+                        SliceDependence(param, doCond, DependenceType.DATA, Name("p"), null, null),
+                        SliceDependence(param, tryStmt, DependenceType.DATA, Name("p"), null, null),
+                        SliceDependence(param, syncLock, DependenceType.DATA, Name("p"), null, null),
                     ),
                 truncated = false,
             )
@@ -298,8 +298,22 @@ class StatementGraphTest {
                 boundary = emptySet(),
                 dependences =
                     listOf(
-                        SliceDependence(innerVal, exprBlock, DependenceType.DATA, "a", null, null),
-                        SliceDependence(exprBlock, target, DependenceType.DATA, "x", null, null),
+                        SliceDependence(
+                            innerVal,
+                            exprBlock,
+                            DependenceType.DATA,
+                            Name("a"),
+                            null,
+                            null,
+                        ),
+                        SliceDependence(
+                            exprBlock,
+                            target,
+                            DependenceType.DATA,
+                            Name("x"),
+                            null,
+                            null,
+                        ),
                     ),
                 truncated = false,
             )
@@ -344,10 +358,10 @@ class StatementGraphTest {
                 boundary = emptySet(),
                 dependences =
                     listOf(
-                        SliceDependence(hidden, mid1, DependenceType.DATA, "h", null, null),
-                        SliceDependence(hidden, mid2, DependenceType.DATA, "h", null, null),
-                        SliceDependence(mid1, root, DependenceType.DATA, "m1", null, null),
-                        SliceDependence(mid2, root, DependenceType.DATA, "m2", null, null),
+                        SliceDependence(hidden, mid1, DependenceType.DATA, Name("h"), null, null),
+                        SliceDependence(hidden, mid2, DependenceType.DATA, Name("h"), null, null),
+                        SliceDependence(mid1, root, DependenceType.DATA, Name("m1"), null, null),
+                        SliceDependence(mid2, root, DependenceType.DATA, Name("m2"), null, null),
                     ),
                 truncated = false,
             )

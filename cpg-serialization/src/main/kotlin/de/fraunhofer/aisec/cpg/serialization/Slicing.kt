@@ -81,7 +81,7 @@ class SliceDependence(
     val from: Node,
     val to: Node,
     val type: DependenceType,
-    val variable: String?,
+    val variable: Name?,
     val branch: Boolean?,
     val through: Call?,
 )
@@ -143,10 +143,10 @@ private val Node.sliceFunction: Function?
     get() = this as? Function ?: firstParentOrNull<Function>()
 
 /** The name a value has at [node], e.g. of the variable it is read from or written to. */
-private fun valueName(node: Node): String? =
+private fun valueName(node: Node): Name? =
     when (node) {
         is Reference,
-        is ValueDeclaration -> node.name.localName.ifEmpty { null }
+        is ValueDeclaration -> node.name.takeIf { it.localName.isNotEmpty() }
         else -> null
     }
 
@@ -385,7 +385,7 @@ fun Slice.toJSON(): SliceJSON =
                     from = it.from.id,
                     to = it.to.id,
                     type = it.type,
-                    variable = it.variable,
+                    variable = it.variable?.localName,
                     branch = it.branch,
                     through = it.through?.id,
                 )

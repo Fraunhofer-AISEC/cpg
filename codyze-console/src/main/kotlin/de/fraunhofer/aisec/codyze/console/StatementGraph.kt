@@ -154,7 +154,7 @@ private fun Node.asPartOf(statement: Node): NodeJSON? =
 private fun SliceDependence.edgeLabel(): String? =
     when (type) {
         DependenceType.CONTROL -> branch?.toString()
-        DependenceType.DATA -> variable
+        DependenceType.DATA -> variable?.localName
     }
 
 /**

@@ -112,7 +112,7 @@ class SlicingTest {
         val dataDep = backward.dependences.single { it.type == DependenceType.DATA }
         assertSame(source, dataDep.from)
         assertSame(target, dataDep.to)
-        assertEquals("x", dataDep.variable)
+        assertEquals("x", dataDep.variable?.localName)
         assertNull(dataDep.branch)
         assertNull(dataDep.through)
 
@@ -127,7 +127,7 @@ class SlicingTest {
         val fwdDep = forward.dependences.single()
         assertSame(target, fwdDep.from)
         assertSame(downstream, fwdDep.to)
-        assertEquals("y", fwdDep.variable)
+        assertEquals("y", fwdDep.variable?.localName)
     }
 
     /**
@@ -540,9 +540,13 @@ class SlicingTest {
                     }
             }
         TranslationUnit().apply { declarations += fn }
+        dst.name = Name("b", Name("ns"))
         dataFlow(src, dst)
 
-        val json = dst.slice(SliceDirection.BACKWARD).toJSON()
+        val slice = dst.slice(SliceDirection.BACKWARD)
+        // The slice keeps the full name of the variable, the JSON only its local name
+        assertEquals(dst.name, slice.dependences.single().variable)
+        val json = slice.toJSON()
         assertEquals(dst.id, json.root)
         assertEquals(listOf(dst.id), json.criterion)
         assertEquals(SliceDirection.BACKWARD, json.direction)
