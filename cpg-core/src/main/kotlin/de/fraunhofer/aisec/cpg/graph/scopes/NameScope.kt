@@ -64,7 +64,6 @@ sealed class NameScope(node: AstNode) : Scope(node) {
     val importedBy: MutableSet<Scope> by unwrappingIncoming(NameScope::importedByEdges)
 
     context(provider: ContextProvider)
-    @Suppress("CONTEXT_RECEIVERS_DEPRECATED")
     override fun addSymbol(symbol: Symbol, declaration: Declaration): Declaration {
         val canonical = super.addSymbol(symbol, declaration)
 
