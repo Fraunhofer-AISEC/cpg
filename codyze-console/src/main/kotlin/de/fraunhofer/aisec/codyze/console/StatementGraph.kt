@@ -110,6 +110,10 @@ private fun Node.statementNodes(): List<Node> =
         stopAtNode = { it !== this && it.astParent?.let(it::isStatementIn) == true }
     ) ?: listOf(this)
 
+/**
+ * Whether this statement is shown as a branch. Not the same as [BranchingNode]: [DoWhile] is not a
+ * [BranchingNode], and [BranchingNode] also includes branching expressions such as `a ? b : c`.
+ */
 private val Node.isBranching: Boolean
     get() = this is IfElse || this is Loop || this is Switch || this is CatchClause
 
