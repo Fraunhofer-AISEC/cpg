@@ -56,21 +56,9 @@ import de.fraunhofer.aisec.cpg.helpers.identitySetOf
  * The PDG only exists if the ControlDependenceGraphPass and ProgramDependenceGraphPass have run;
  * without them, a slice contains only its criterion.
  *
- * The file is ordered as: the limits of the traversal, the result types ([SliceDependence],
- * [Slice]), helpers, the traversal itself ([SliceCollector]) and the public functions.
+ * The file is ordered as: the result types ([SliceDependence], [Slice]), helpers, the traversal
+ * itself ([SliceCollector]) and the public functions.
  */
-
-/** Upper bound for the nodes of a slice, a backstop for very large functions. */
-private const val MAX_SLICE_NODES = 5_000
-
-/**
- * How deep the slice follows calls into the functions they call. Deeper calls are summarized by the
- * function summaries of the CPG, where they exist.
- */
-private const val MAX_CALL_DEPTH = 3
-
-/** Upper bound for the states the traversal visits, a backstop for large call graphs. */
-private const val MAX_VISITED_STATES = 100_000
 
 /**
  * A dependence between two nodes of a [Slice], from the node that is depended on ([from]) to the
@@ -120,7 +108,8 @@ class SliceDependence(
  * @property boundary The nodes outside of the [function] that dependences of the slice lead to,
  *   e.g. the arguments of the callers of a parameter. Their dependences are not followed.
  * @property dependences The dependences between the nodes of the slice (see [SliceDependence]).
- * @property truncated Whether the slice is incomplete because it reached an upper bound.
+ * @property truncated Whether the slice is incomplete because the traversal used up its budget (see
+ *   the `maxStates` parameter of [slice]).
  */
 class Slice(
     val root: Node,
@@ -189,7 +178,12 @@ private class SliceState(
  * summary dependence, see [SliceDependence.through]. Dependences that leave the function otherwise
  * end in the boundary.
  */
-private class SliceCollector(val root: Node, val direction: SliceDirection) {
+private class SliceCollector(
+    val root: Node,
+    val direction: SliceDirection,
+    maxCallDepth: Int,
+    val maxStates: Int,
+) {
     val function = root.sliceFunction
     val nodes = identitySetOf<Node>()
     val calleeNodes = identitySetOf<Node>()
@@ -202,7 +196,7 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
             SliceDirection.BACKWARD -> Backward(GraphToFollow.DFG)
             SliceDirection.FORWARD -> Forward(GraphToFollow.DFG)
         }
-    private val scope = Interprocedural(maxCallDepth = MAX_CALL_DEPTH)
+    private val scope = Interprocedural(maxCallDepth = maxCallDepth)
 
     /**
      * The functions defined within the criterion, e.g. of a lambda or of a nested named function.
@@ -288,7 +282,7 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
         val visited = HashSet<List<Any?>>()
         val queue = ArrayDeque<SliceState>()
         fun enqueue(state: SliceState) {
-            if (visited.size >= MAX_VISITED_STATES) {
+            if (visited.size >= maxStates) {
                 truncated = true
                 return
             }
@@ -337,7 +331,6 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
                     // Includes the nested functions of the criterion, which are not in the function
                     next in nodes -> enqueue(SliceState(next, context, null, null))
                     !isInFunction(next) -> boundary += next
-                    nodes.size >= MAX_SLICE_NODES -> truncated = true
                     else -> {
                         nodes += next
                         enqueue(SliceState(next, context, null, null))
@@ -353,9 +346,16 @@ private class SliceCollector(val root: Node, val direction: SliceDirection) {
  * it ([SliceDirection.BACKWARD]) or are affected by it ([SliceDirection.FORWARD]). Calls are
  * followed into the functions they call and back (see [Slice.calleeNodes] and
  * [SliceDependence.through]); other dependences that leave the function end in [Slice.boundary].
+ *
+ * @param maxCallDepth How many calls deep the slice follows a call into the called function, and
+ *   the functions that one calls. This sets the precision, not only the cost: deeper calls are not
+ *   analyzed, their dependences come from the function summaries of the CPG, where they exist.
+ * @param maxStates The budget of the traversal: the number of states (a node in a calling context)
+ *   it visits. If it is used up, the slice stops and is [Slice.truncated]. A higher [maxCallDepth]
+ *   needs more states for the same slice.
  */
-fun Node.slice(direction: SliceDirection): Slice {
-    val collector = SliceCollector(this, direction)
+fun Node.slice(direction: SliceDirection, maxCallDepth: Int = 3, maxStates: Int = 100_000): Slice {
+    val collector = SliceCollector(this, direction, maxCallDepth, maxStates)
     return Slice(
         root = this,
         criterion = collector.criterion,

@@ -401,6 +401,11 @@ class SlicingTest {
         assertSame(call, summary.to)
         assertSame(call, summary.through)
         assertEquals(DependenceType.DATA, summary.type)
+
+        // With a call depth of 0, the call is not followed into helper
+        val shallow = dst.slice(SliceDirection.BACKWARD, maxCallDepth = 0)
+        assertTrue(shallow.calleeNodes.isEmpty())
+        assertTrue(param !in shallow.nodes)
     }
 
     /**
@@ -485,6 +490,33 @@ class SlicingTest {
             retVal in backward.nodes,
             "Dependences of the function entry should not be followed",
         )
+    }
+
+    /**
+     * The slice stops and is truncated when the traversal has used up its budget of states.
+     *
+     * ```
+     * fun f() { a; b; c; d }   // a -> b -> c -> d, slice backward from d
+     * ```
+     */
+    @Test
+    fun testSliceIsTruncatedWhenTheBudgetIsUsedUp() {
+        val chain = listOf(ref("a"), ref("b"), ref("c"), ref("d"))
+        val fn =
+            Function().apply {
+                name = Name("f")
+                body = Block().apply { chain.forEach { statements += it } }
+            }
+        TranslationUnit().apply { declarations += fn }
+        chain.zipWithNext().forEach { (from, to) -> dataFlow(from, to) }
+
+        val full = chain.last().slice(SliceDirection.BACKWARD)
+        assertFalse(full.truncated)
+        assertEquals(chain.toSet(), full.nodes)
+
+        val limited = chain.last().slice(SliceDirection.BACKWARD, maxStates = 2)
+        assertTrue(limited.truncated)
+        assertTrue(chain.first() !in limited.nodes)
     }
 
     /**

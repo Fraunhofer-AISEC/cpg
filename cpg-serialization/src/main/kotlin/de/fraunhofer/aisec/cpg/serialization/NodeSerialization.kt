@@ -229,7 +229,7 @@ data class SliceDependenceJSON(
  * @property calleeNodes See [Slice.calleeNodes].
  * @property boundary See [Slice.boundary].
  * @property dependences The dependences between the nodes of the slice.
- * @property truncated Whether the slice is incomplete because it reached an upper bound.
+ * @property truncated See [Slice.truncated].
  */
 @Serializable
 data class SliceJSON(
