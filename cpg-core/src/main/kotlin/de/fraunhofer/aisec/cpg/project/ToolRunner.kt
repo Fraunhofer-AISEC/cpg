@@ -56,7 +56,11 @@ fun interface ToolRunner {
 fun ToolRunner.run(command: List<String>, directory: Path? = null): List<String>? =
     run(command, directory, mapOf())
 
-/** A [ToolRunner] that starts a process on the host and gives up after [timeout]. */
+/**
+ * A [ToolRunner] that starts a process on the host and gives up after [timeout]. On a timeout, it
+ * stops the started process and every process it started in turn, so that no part of the tool keeps
+ * running.
+ */
 class ProcessToolRunner(private val timeout: Duration = Duration.ofMinutes(10)) : ToolRunner {
     override fun run(
         command: List<String>,
@@ -78,10 +82,13 @@ class ProcessToolRunner(private val timeout: Duration = Duration.ofMinutes(10)) 
 
             val process = pb.start()
             if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                // The tool may have started processes of its own, which must be collected before
-                // their parent is gone
-                process.descendants().toList().forEach { it.destroyForcibly() }
+                // The descendants must be collected while their parent is alive, because they are
+                // no longer its descendants once it is gone. The parent is stopped first: if a
+                // child was stopped first, a parent that waits for it (such as a shell running a
+                // script) would continue with its next command.
+                val descendants = process.descendants().toList()
                 process.destroyForcibly()
+                descendants.forEach { it.destroyForcibly() }
                 log.warn("'{}' timed out after {}", command.joinToString(" "), timeout)
                 return null
             }
