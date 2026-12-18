@@ -592,68 +592,81 @@ class PointsToPassTest {
 
     @Test
     fun testArrays() {
-        val file = File("src/test/resources/pointsToPass/arrays.c")
-        val tu =
-            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CLanguage>()
-                it.registerPass<PointsToPass>()
-                it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
-            }
-        assertNotNull(tu)
+        // Uses arrays.c/.cpp, which contain only the arrays() function (extracted from
+        // pointsto.cpp). Exercises the same array-subscription PointsTo behavior as the
+        // array_init tests above.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/arrays.c"),
+                File("src/test/resources/pointsToPass/arrays.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                }
+            assertNotNull(tu)
 
-        // References
-        val n0Line66 = tu.allChildren<Subscription> { it.location?.region?.startLine == 7 }.first()
-        val n0Line67 = tu.allChildren<Subscription> { it.location?.region?.startLine == 8 }.first()
-        val n0Line68 = tu.allChildren<Subscription> { it.location?.region?.startLine == 9 }.first()
-        val niLine71 = tu.allChildren<Subscription> { it.location?.region?.startLine == 12 }.first()
-        val njLine75 = tu.allChildren<Subscription> { it.location?.region?.startLine == 16 }.first()
+            // References
+            val n0Line7 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 7 }.first()
+            val n0Line8 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 8 }.first()
+            val n0Line9 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 9 }.first()
+            val niLine12 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 12 }.first()
+            val njLine15 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 15 }.first()
 
-        // Literals
-        val literal1 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 8 && it.value == 1 }
-                .first()
+            // Literals
+            val literal1 =
+                tu.allChildren<Literal<*>> { it.location?.region?.startLine == 8 && it.value == 1 }
+                    .first()
 
-        // Expressions
-        val exprLine71 =
-            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 12 }.first()
+            // Expressions
+            val exprLine12 =
+                tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 12 }.first()
 
-        // Line 66
-        assertEquals(1, n0Line66.memoryAddresses.size)
-        assertEquals(1, n0Line66.fullMemoryValues.size)
-        assertTrue(n0Line66.fullMemoryValues.first() is UnknownMemoryValue)
+            // Line 7
+            assertEquals(1, n0Line7.memoryAddresses.size)
+            assertEquals(1, n0Line7.fullMemoryValues.size)
+            assertTrue(n0Line7.fullMemoryValues.first() is UnknownMemoryValue)
 
-        // Line 67
-        assertEquals(1, n0Line67.memoryAddresses.size)
-        assertEquals(1, n0Line67.fullMemoryValues.size)
-        assertEquals(literal1, n0Line67.fullMemoryValues.firstOrNull())
-        assertEquals(literal1, n0Line67.prevDFG.singleOrNull())
+            // Line 8
+            assertEquals(1, n0Line8.memoryAddresses.size)
+            assertEquals(1, n0Line8.fullMemoryValues.size)
+            assertEquals(literal1, n0Line8.fullMemoryValues.firstOrNull())
+            assertEquals(literal1, n0Line8.prevDFG.singleOrNull())
 
-        // Line 68
-        assertEquals(1, n0Line68.memoryAddresses.size)
-        assertEquals(1, n0Line68.fullMemoryValues.size)
-        assertEquals(literal1, n0Line68.fullMemoryValues.firstOrNull())
-        assertEquals(n0Line67, n0Line68.prevFullDFG.singleOrNull())
+            // Line 9
+            assertEquals(1, n0Line9.memoryAddresses.size)
+            assertEquals(1, n0Line9.fullMemoryValues.size)
+            assertEquals(literal1, n0Line9.fullMemoryValues.firstOrNull())
+            assertEquals(n0Line8, n0Line9.prevFullDFG.singleOrNull())
 
-        // Line 71
-        assertEquals(1, niLine71.memoryAddresses.size)
-        assertEquals(1, niLine71.fullMemoryValues.size)
-        assertEquals(exprLine71, niLine71.fullMemoryValues.firstOrNull())
-        assertEquals(exprLine71, niLine71.prevFullDFG.singleOrNull())
+            // Line 12
+            assertEquals(1, niLine12.memoryAddresses.size)
+            assertEquals(1, niLine12.fullMemoryValues.size)
+            assertEquals(exprLine12, niLine12.fullMemoryValues.firstOrNull())
+            assertEquals(exprLine12, niLine12.prevFullDFG.singleOrNull())
 
-        // Line 75
-        assertEquals(1, njLine75.memoryAddresses.size)
-        // We have 2 memory values here:
-        // The unkown one from n[j]. But since we overapproximate, we also have the value of the
-        // base, which is the same as the value of n[0], so the literal
-        assertEquals(2, njLine75.fullMemoryValues.size)
-        assertEquals(
-            1,
-            njLine75.fullMemoryValues
-                .filter { it is UnknownMemoryValue && it.name.localName == "j" }
-                .size,
-        )
-        assertContains(njLine75.fullMemoryValues, literal1)
-        assertEquals(0, njLine75.prevFullDFG.size)
+            // Line 15
+            assertEquals(1, njLine15.memoryAddresses.size)
+            // We have 2 memory values here:
+            // The unkown one from n[j]. But since we overapproximate, we also have the value of the
+            // base, which is the same as the value of n[0], so the literal
+            assertEquals(2, njLine15.fullMemoryValues.size)
+            assertEquals(
+                1,
+                njLine15.fullMemoryValues
+                    .filter { it is UnknownMemoryValue && it.name.localName == "j" }
+                    .size,
+            )
+            assertContains(njLine15.fullMemoryValues, literal1)
+            assertEquals(0, njLine15.prevFullDFG.size)
+        }
     }
 
     @Test
@@ -5560,5 +5573,108 @@ class PointsToPassTest {
         assertTrue(dataFlow(makeDataBCall, predicate = { it === readDataBRef }).value)
         // C
         assertTrue(dataFlow(fillBoxCCall, predicate = { it === readBoxCPointerDeref }).value)
+    }
+
+    @Test
+    fun testSizeOnlyArrayDeclaration() {
+        // A size-only `int n[5];` (no = {...}) is modeled with a dimension-only ArrayConstruction.
+        // PointsToPass must not let that initializer displace the element values: reading n[0]
+        // still resolves to a memory address and an UnknownMemoryValue, in both C and C++.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                }
+            val nDecl = tu.functions["arrays"]?.variables?.get("n")
+            assertNotNull(nDecl, "n declaration in ${file.name}")
+            assertTrue(nDecl.initializer is ArrayConstruction, "initializer in ${file.name}")
+            val n0 = tu.functions["arrays"]?.returns?.firstOrNull()?.returnValue as? Subscription
+            assertNotNull(n0, "n[0] return in ${file.name}")
+            assertEquals(1, n0.memoryAddresses.size, "n[0] addresses in ${file.name}")
+            assertEquals(
+                nDecl.memoryAddresses.single(),
+                n0.memoryAddresses.first(),
+                "n[0] address is n's declaration in ${file.name}",
+            )
+            assertTrue(
+                n0.fullMemoryValues.first() is UnknownMemoryValue,
+                "n[0] reads UnknownMemoryValue in ${file.name}",
+            )
+        }
+    }
+
+    @Test
+    fun testGlobalSizeOnlyArray() {
+        // The same fix must hold for a global `int n_global[5];`: the dimension-only
+        // ArrayConstruction must not displace global/function-summary edges.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                    it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
+                }
+            val nGlobal = tu.allChildren<Variable>().firstOrNull { it.name.localName == "n_global" }
+            assertNotNull(nGlobal, "n_global in ${file.name}")
+            assertTrue(nGlobal.initializer is ArrayConstruction, "initializer in ${file.name}")
+        }
+    }
+
+    @Test
+    fun testArrayWithInitializer() {
+        // `int n[5] = {1, 2};` has a real initializer; the values must be kept.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                }
+            val n0 =
+                tu.functions["arrays_with_init"]?.returns?.firstOrNull()?.returnValue
+                    as? Subscription
+            assertNotNull(n0, "n[0] return in ${file.name}")
+            assertEquals(1, n0.memoryAddresses.size, "n[0] addresses in ${file.name}")
+            assertEquals(1, n0.fullMemoryValues.size, "n[0] values in ${file.name}")
+            assertTrue(
+                n0.fullMemoryValues.first() is Literal<*>,
+                "n[0] reads the literal 1 in ${file.name}",
+            )
+        }
+    }
+
+    @Test
+    fun testHeapArray() {
+        // `int* p = new int[5];` — the ArrayConstruction from `new` is the value of a pointer,
+        // not a dimension-only array declaration. It must NOT be skipped: p keeps the allocation.
+        val file = File("src/test/resources/pointsToPass/array_init.cpp")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+        val pDecl = tu.functions["heap_array"]?.variables?.get("p")
+        assertNotNull(pDecl, "p declaration")
+        assertTrue(pDecl.initializer is ArrayConstruction, "p's initializer is the new expression")
+        assertEquals(1, pDecl.fullMemoryValues.size, "p keeps the allocation as its value")
+        assertTrue(
+            pDecl.fullMemoryValues.first() is ArrayConstruction,
+            "p's value is the ArrayConstruction, not an UnknownMemoryValue",
+        )
     }
 }
