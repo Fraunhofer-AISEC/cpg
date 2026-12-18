@@ -82,7 +82,7 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
         for (call in callsInferredFunctions) {
             for (invoked in call.invokes.filter { it.isInferred }) {
                 val changedParams = invoked.functionSummary
-                for ((param, _) in changedParams) {
+                for ((param, entries) in changedParams) {
                     if (param == (invoked as? Method)?.receiver) {
                         (call as? MemberCall)
                             ?.base
@@ -100,6 +100,19 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
                             callingContexts = listOf(CallingContextOut(mutableListOf(call))),
                         )
                         arg.access = AccessValues.READWRITE
+
+                        // A value-level entry (no deref) also names the source it came from
+                        // (FSEntry.srcNode). If that's one of this call's own other arguments --
+                        // e.g. copy(dst, src)'s "from: param1, to: param0" -- connect them
+                        // directly; mirrored in IncrementalUpdate's attach/tearDown. Deref entries
+                        // (e.g. memcpy's param1.deref -> param0.deref) are PointsToPass's job.
+                        sourceArgumentsFor(call, param, entries).forEach { (srcArg, granularity) ->
+                            arg.prevDFGEdges.addContextSensitive(
+                                srcArg,
+                                granularity = granularity,
+                                callingContexts = listOf(CallingContextOut(mutableListOf(call))),
+                            )
+                        }
                         (arg as? Reference)?.let {
                             // The access value stays on READ. Even if it's a pointer, only the
                             // dereference will be written.
@@ -114,6 +127,33 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
 
     override open fun cleanup() {
         // Nothing to do
+    }
+
+    companion object {
+        /**
+         * The argument(s) of [call] that a value-level (no deref) entry of [entries] names as the
+         * source of [param]'s new value, each paired with the [Granularity] that entry specifies.
+         * An entry whose source is [param] itself is skipped, to avoid a self-loop. Shared with
+         * [de.fraunhofer.aisec.cpg.attachFunctionSummaryDerivedDfgEdges] and
+         * [de.fraunhofer.aisec.cpg.tearDownFunctionSummaryDerivedDfgEdges], which must mirror
+         * exactly what this adds.
+         */
+        internal fun sourceArgumentsFor(
+            call: Call,
+            param: Node,
+            entries: Collection<Function.FSEntry>,
+        ): List<Pair<Node, Granularity>> =
+            entries
+                .filter { it.destValueDepth == 1 && it.srcValueDepth == 1 }
+                .mapNotNull { entry ->
+                    val srcParam = entry.srcNode as? Parameter ?: return@mapNotNull null
+                    if (srcParam === param) return@mapNotNull null
+                    val srcArg =
+                        call.arguments.getOrNull(srcParam.argumentIndex) ?: return@mapNotNull null
+                    srcArg to
+                        (entry.properties.filterIsInstance<Granularity>().firstOrNull()
+                            ?: default())
+                }
     }
 
     protected open fun handle(
