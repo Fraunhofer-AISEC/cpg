@@ -35,14 +35,11 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
-import io.ktor.client.HttpClient
-import io.ktor.client.call.*
+import de.fraunhofer.aisec.cpg.sarif.Region
+import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import io.ktor.client.plugins.contentnegotiation.*
-import io.ktor.client.request.*
-import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.testing.*
-import java.io.File
 import kotlin.io.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,55 +54,43 @@ import kotlinx.serialization.json.Json
  * for it.
  */
 class WorkbenchDemoIntegrationTest {
-    private val demoDir = "src/integrationTest/resources/workbench-demo/components/wifi_demo"
-    private val mainLines = File("$demoDir/main/main.c").readLines()
+    private val demoDir = Path("src/integrationTest/resources/workbench-demo")
+    private val projectScript = demoDir.resolve("project.codyze.kts")
+    private val mainFile = demoDir.resolve("components/wifi_demo/main/main.c").toFile()
 
-    /** The 1-based line and column of the first occurrence of [text] in main.c. */
-    private fun positionOf(text: String): Pair<Int, Int> {
-        val index = mainLines.indexOfFirst { text in it }
-        assertTrue(index >= 0, "main.c has no '$text'")
-        return index + 1 to mainLines[index].indexOf(text) + 1
-    }
-
-    private suspend fun HttpClient.nodeAt(base: String, text: String): NodeDetailsJSON {
-        val (line, column) = positionOf(text)
-        val response = get("$base/node-at?line=$line&column=$column")
-        assertEquals(HttpStatusCode.OK, response.status, "no node at '$text'")
-        return response.body()
-    }
+    /** The region of the first character of [text] in main.c, as if it was clicked. */
+    private fun clickAt(text: String): Region =
+        regionOf(mainFile, text).let {
+            Region(it.startLine, it.startColumn, it.startLine, it.startColumn + 1)
+        }
 
     @Test
     fun testWorkbenchDemo() = testApplication {
-        val project =
-            assertNotNull(
-                AnalysisProject.fromScript(
-                    Path("src/integrationTest/resources/workbench-demo/project.codyze.kts")
-                )
-            )
+        val project = assertNotNull(AnalysisProject.fromScript(projectScript))
         val service = ConsoleService()
         val result = service.analyzeProject(project)
 
         application { configureWebconsole(service) }
-        val client = createClient {
-            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
-        }
+        val api =
+            ConsoleApi(
+                createClient {
+                    install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+                }
+            )
 
         val component = result.components.single()
         val main = component.translationUnits.first { it.name.endsWith("main.c") }
-        val base = "/api/component/${component.name}/translation-unit/${main.id}"
+        suspend fun nodeAt(region: Region) = api.nodeAt(component.name, main.id, region)
 
         // The key figures of app_main: get_key is external, and so is the call through the function
         // pointer
-        val functions = client.get("$base/functions").body<List<FunctionCallStatsJSON>>()
+        val functions = api.functions(component.name, main.id)
         val appMain = functions.first { it.function.name.endsWith("app_main") }
         assertTrue(appMain.externalCalls >= 2, "external calls: ${appMain.externalCalls}")
 
         // What affects the call of encrypt: the key (data) and the condition (control)
-        val encrypt = client.nodeAt(base, "encrypt(key, buf, len)")
-        val backward =
-            client
-                .get("/api/nodes/${encrypt.node.id}/pdg?direction=backward&hops=2")
-                .body<StatementGraphJSON>()
+        val encrypt = nodeAt(clickAt("encrypt(key, buf, len)"))
+        val backward = api.pdg(encrypt.node.id, SliceDirection.BACKWARD, hops = 2)
         val root = backward.nodes.first { it.node.id == backward.root }
         assertTrue("encrypt" in root.node.code, "root: ${root.node.code}")
         val getKey = backward.nodes.firstOrNull { "get_key" in it.node.code }
@@ -129,7 +114,7 @@ class WorkbenchDemoIntegrationTest {
         )
         assertTrue(getKey.external, "get_key should be marked as external")
         // The initializer of a variable is part of its declaration, not a statement of its own
-        val keyLine = positionOf("char *key = get_key(&cfg)").first
+        val keyLine = regionOf(mainFile, "char *key = get_key(&cfg)").startLine
         val atKeyLine =
             backward.nodes.filter { it.kind != StatementKind.STUB && it.node.startLine == keyLine }
         assertEquals(1, atKeyLine.size, "statements at the key: ${atKeyLine.map { it.node.code }}")
@@ -139,48 +124,29 @@ class WorkbenchDemoIntegrationTest {
         )
 
         // What the key affects: the encryption, the plain copy and the log
-        val forward =
-            client
-                .get("/api/nodes/${getKey.node.id}/pdg?direction=forward&hops=3")
-                .body<StatementGraphJSON>()
+        val forward = api.pdg(getKey.node.id, SliceDirection.FORWARD, hops = 3)
         val affected = forward.nodes.map { it.node.code }
         assertTrue(affected.any { "encrypt" in it }, "affected: $affected")
         assertTrue(affected.any { "copy_plain" in it }, "affected: $affected")
         assertTrue(affected.any { "report_key" in it }, "affected: $affected")
 
         // The counts of the context menu
-        val counts =
-            client.get("/api/nodes/${encrypt.node.id}/slice-counts?hops=2").body<SliceCountsJSON>()
+        val counts = api.sliceCounts(encrypt.node.id, hops = 2)
         assertTrue(counts.backward > 0 && counts.forward >= 0, "counts: $counts")
 
         // Evidence that passes through the external call of get_key relies on code that is not
-        // analysed. The call is the node at its opening parenthesis, its name is the callee
-        val (callLine, callColumn) = positionOf("get_key(&cfg)")
-        val getKeyCall =
-            client
-                .get("$base/node-at?line=$callLine&column=${callColumn + "get_key".length}")
-                .body<NodeDetailsJSON>()
+        // analysed. The whole call is selected, its name alone would be the callee
+        val getKeyCall = nodeAt(regionOf(mainFile, "get_key(&cfg)"))
         assertEquals("Call", getKeyCall.node.type, "node: ${getKeyCall.node.code}")
-        val issues =
-            client
-                .post("/api/diagnostics") {
-                    contentType(ContentType.Application.Json)
-                    setBody(listOf(getKeyCall.node.id.toString()))
-                }
-                .body<List<EvidenceDiagnosticJSON>>()
+        val issues = api.diagnostics(listOf(getKeyCall.node.id))
         assertTrue(
             issues.any { it.kind == DiagnosticKind.EXTERNAL_CODE },
             "issues: ${issues.map { "${it.kind} ${it.reason}" }}",
         )
 
         // A selection is resolved to the innermost node that contains all of it
-        val (line, column) = positionOf("encrypt(key, buf, len)")
-        val selection =
-            client
-                .get(
-                    "$base/node-at?line=$line&column=$column&endLine=$line&endColumn=${column + 7}"
-                )
-                .body<NodeDetailsJSON>()
+        val callLine = regionOf(mainFile, "encrypt(key, buf, len)").startLine
+        val selection = nodeAt(regionOf(mainFile, "encrypt", line = callLine))
         assertTrue("encrypt" in selection.node.code, "selection: ${selection.node.code}")
     }
 
@@ -190,10 +156,7 @@ class WorkbenchDemoIntegrationTest {
      */
     @Test
     fun testWorkbenchDemoTagging() {
-        val project =
-            AnalysisProject.fromScript(
-                Path("src/integrationTest/resources/workbench-demo/project.codyze.kts")
-            )
+        val project = AnalysisProject.fromScript(projectScript)
         val result = assertNotNull(project).analyze().translationResult
 
         // The variable the key from get_key is stored in
