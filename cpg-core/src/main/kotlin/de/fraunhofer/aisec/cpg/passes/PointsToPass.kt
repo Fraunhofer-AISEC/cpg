@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Fraunhofer AISEC. All rights reserved.
+ * Copyright (c) 2026, Fraunhofer AISEC. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -3858,6 +3858,11 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                 )
             }
 
+        // Skip a dimension-only array declaration (e.g. int n[5];): it has no element values, and
+        // storing it as the value would displace global/function-summary edges.
+        val isArrayDeclaration =
+            (currentNode as? Variable)?.type?.let { it as? PointerType }?.isArray == true
+
         addresses.forEach { addr ->
             declEntriesMap.computeIfAbsent(addr) {
                 DeclarationStateEntryElement(
@@ -4008,7 +4013,9 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                                 ?.addAll(fieldAddresses.map { Pair(it, false) })
                         }
                     }
-                } else {
+                } else if (
+                    ini !is ArrayConstruction || ini.initializer != null || !isArrayDeclaration
+                ) {
                     values.addAll(
                         doubleState.getValues(ini, ini).mapTo(PowersetLattice.Element()) {
                             NodeWithPropertiesKey(it.first, equalLinkedHashSetOf())
