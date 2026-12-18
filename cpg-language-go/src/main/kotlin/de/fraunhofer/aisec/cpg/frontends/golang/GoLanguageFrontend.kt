@@ -361,7 +361,7 @@ class GoLanguageFrontend(ctx: TranslationContext, language: Language<GoLanguageF
                             desc
                         }
 
-                    objectType(parts.joinToString("; ", "interface{", "}"))
+                    objectType(parts.joinToString("; ", ANONYMOUS_INTERFACE_PREFIX, "}"))
                 }
                 is GoStandardLibrary.Ast.MapType -> {
                     // We cannot properly represent Go's built-in map types, yet so we have
@@ -507,6 +507,12 @@ val Type?.namedType: Boolean
     get() {
         return this is ObjectType && this.recordDeclaration?.kind == "type"
     }
+
+/**
+ * The name prefix of the [ObjectType] that [GoLanguageFrontend.typeOf] creates for an anonymous
+ * interface.
+ */
+internal const val ANONYMOUS_INTERFACE_PREFIX = "interface{"
 
 val Type.isInterface: Boolean
     get() {
