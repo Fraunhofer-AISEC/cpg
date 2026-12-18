@@ -5569,4 +5569,107 @@ class PointsToPassTest {
         // C
         assertTrue(dataFlow(fillBoxCCall, predicate = { it === readBoxCPointerDeref }).value)
     }
+
+    @Test
+    fun testSizeOnlyArrayDeclaration() {
+        // A size-only `int n[5];` (no = {...}) is modeled with a dimension-only ArrayConstruction.
+        // PointsToPass must not let that initializer displace the element values: reading n[0]
+        // still resolves to a memory address and an UnknownMemoryValue, in both C and C++.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                }
+            val nDecl = tu.functions["arrays"]?.variables?.get("n")
+            assertNotNull(nDecl, "n declaration in ${file.name}")
+            assertTrue(nDecl.initializer is ArrayConstruction, "initializer in ${file.name}")
+            val n0 = tu.functions["arrays"]?.returns?.firstOrNull()?.returnValue as? Subscription
+            assertNotNull(n0, "n[0] return in ${file.name}")
+            assertEquals(1, n0.memoryAddresses.size, "n[0] addresses in ${file.name}")
+            assertEquals(
+                nDecl.memoryAddresses.single(),
+                n0.memoryAddresses.first(),
+                "n[0] address is n's declaration in ${file.name}",
+            )
+            assertTrue(
+                n0.fullMemoryValues.first() is UnknownMemoryValue,
+                "n[0] reads UnknownMemoryValue in ${file.name}",
+            )
+        }
+    }
+
+    @Test
+    fun testGlobalSizeOnlyArray() {
+        // The same fix must hold for a global `int n_global[5];`: the dimension-only
+        // ArrayConstruction must not displace global/function-summary edges.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                    it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
+                }
+            val nGlobal = tu.allChildren<Variable>().firstOrNull { it.name.localName == "n_global" }
+            assertNotNull(nGlobal, "n_global in ${file.name}")
+            assertTrue(nGlobal.initializer is ArrayConstruction, "initializer in ${file.name}")
+        }
+    }
+
+    @Test
+    fun testArrayWithInitializer() {
+        // `int n[5] = {1, 2};` has a real initializer; the values must be kept.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                }
+            val n0 =
+                tu.functions["arrays_with_init"]?.returns?.firstOrNull()?.returnValue
+                    as? Subscription
+            assertNotNull(n0, "n[0] return in ${file.name}")
+            assertEquals(1, n0.memoryAddresses.size, "n[0] addresses in ${file.name}")
+            assertEquals(1, n0.fullMemoryValues.size, "n[0] values in ${file.name}")
+            assertTrue(
+                n0.fullMemoryValues.first() is Literal<*>,
+                "n[0] reads the literal 1 in ${file.name}",
+            )
+        }
+    }
+
+    @Test
+    fun testHeapArray() {
+        // `int* p = new int[5];` — the ArrayConstruction from `new` is the value of a pointer,
+        // not a dimension-only array declaration. It must NOT be skipped: p keeps the allocation.
+        val file = File("src/test/resources/pointsToPass/array_init.cpp")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+        val pDecl = tu.functions["heap_array"]?.variables?.get("p")
+        assertNotNull(pDecl, "p declaration")
+        assertTrue(pDecl.initializer is ArrayConstruction, "p's initializer is the new expression")
+        assertEquals(1, pDecl.fullMemoryValues.size, "p keeps the allocation as its value")
+        assertTrue(
+            pDecl.fullMemoryValues.first() is ArrayConstruction,
+            "p's value is the ArrayConstruction, not an UnknownMemoryValue",
+        )
+    }
 }
