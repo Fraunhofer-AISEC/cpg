@@ -50,6 +50,7 @@ dependencies {
     implementation(libs.bundles.jline)
 
     // Testing
+    testImplementation(testFixtures(projects.cpgCore))
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.content.negotiation)
     integrationTestImplementation(libs.ktor.server.test.host)
