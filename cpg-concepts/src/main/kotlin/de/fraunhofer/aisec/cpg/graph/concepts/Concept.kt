@@ -40,7 +40,12 @@ abstract class Concept(underlyingNode: Node? = null) : OverlayNode() {
         this::class.simpleName?.let { name = Name(it) }
     }
 
-    /** All [Operation]s belonging to this concept. */
+    /**
+     * All [Operation]s belonging to this concept.
+     *
+     * An operation is added when it is attached to its underlying node, not when it is created: by
+     * the `EOGConceptPass`, by [newOperation] with `connect = true` or by [operationBuildHelper].
+     */
     val ops: MutableSet<Operation> = mutableSetOf()
 
     /**
