@@ -42,6 +42,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
+import de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
 import io.github.detekt.sarif4k.*
 import io.ktor.client.HttpClient
@@ -175,6 +176,8 @@ class ApplicationTest {
 
         val findings = result.findings
         assertEquals(1, findings.size)
+        // The mock configuration does not register the passes of the dependence graphs
+        assertTrue(ProgramDependenceGraphPass::class.qualifiedName !in result.registeredPasses)
     }
 
     @Test
@@ -324,15 +327,15 @@ class ApplicationTest {
         val client = createClient { install(ContentNegotiation) { json() } }
 
         val open = assertNotNull(mockTu.calls["open"])
-        val response = client.get("/api/node/${open.id}")
+        val response = client.get("/api/nodes/${open.id}")
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals(open.id, response.body<NodeDetailsJSON>().node.id)
 
         assertEquals(
             HttpStatusCode.NotFound,
-            client.get("/api/node/00000000-0000-0000-0000-000000000000").status,
+            client.get("/api/nodes/00000000-0000-0000-0000-000000000000").status,
         )
-        assertEquals(HttpStatusCode.NotFound, client.get("/api/node/not-a-uuid").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/nodes/not-a-uuid").status)
     }
 
     @Test
@@ -388,7 +391,7 @@ class ApplicationTest {
         val open = assertNotNull(mockTu.calls["open"])
         val unknownId = "00000000-0000-0000-0000-000000000000"
         val response =
-            client.post("/api/nodes") {
+            client.post("/api/nodes/batch") {
                 contentType(ContentType.Application.Json)
                 setBody(listOf(open.id.toString(), unknownId))
             }
@@ -455,7 +458,7 @@ class ApplicationTest {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
         val response =
-            client.post("/api/nodes") {
+            client.post("/api/nodes/batch") {
                 contentType(ContentType.Application.Json)
                 setBody(emptyList<String>())
             }
@@ -468,7 +471,7 @@ class ApplicationTest {
         application { configureWebconsole(mockService) }
         val client = createClient { install(ContentNegotiation) { json() } }
         val response =
-            client.post("/api/nodes") {
+            client.post("/api/nodes/batch") {
                 contentType(ContentType.Application.Json)
                 setBody("""{"not": "a list"}""")
             }
@@ -580,5 +583,40 @@ class ApplicationTest {
                 "}",
             body,
         )
+    }
+
+    @Test
+    fun testSliceEndpointsValidationAndClamping() = testApplication {
+        val open = assertNotNull(mockTu.calls["open"])
+
+        application { configureWebconsole(mockService) }
+        val client = createClient { install(ContentNegotiation) { json() } }
+
+        // Invalid direction -> 400
+        val sideways = client.get("/api/nodes/${open.id}/pdg?direction=sideways")
+        assertEquals(HttpStatusCode.BadRequest, sideways.status)
+        assertContains(sideways.bodyAsText(), "'backward' or 'forward'")
+
+        // Unknown node ID -> 404 for both /pdg and /slice-counts
+        val missingId = "00000000-0000-0000-0000-000000000000"
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/nodes/$missingId/pdg").status)
+        assertEquals(
+            HttpStatusCode.NotFound,
+            client.get("/api/nodes/$missingId/slice-counts").status,
+        )
+
+        // Hops are clamped to 1..3
+        val lowHops = client.get("/api/nodes/${open.id}/pdg?direction=backward&hops=0")
+        assertEquals(HttpStatusCode.OK, lowHops.status)
+        assertEquals(1, lowHops.body<StatementGraphJSON>().hops)
+
+        val highHops = client.get("/api/nodes/${open.id}/pdg?direction=forward&hops=99")
+        assertEquals(HttpStatusCode.OK, highHops.status)
+        assertEquals(3, highHops.body<StatementGraphJSON>().hops)
+
+        // Slice counts succeed for a known node
+        val counts = client.get("/api/nodes/${open.id}/slice-counts?hops=2")
+        assertEquals(HttpStatusCode.OK, counts.status)
+        assertEquals(SliceCountsJSON(backward = 0, forward = 0), counts.body<SliceCountsJSON>())
     }
 }
