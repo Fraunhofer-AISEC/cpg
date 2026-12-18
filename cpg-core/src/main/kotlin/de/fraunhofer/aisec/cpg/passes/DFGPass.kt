@@ -101,34 +101,18 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
                         )
                         arg.access = AccessValues.READWRITE
 
-                        // The summary also records which value(s) param was last written from
-                        // (FSEntry.srcNode). If that source is itself one of this call's other
-                        // parameters -- e.g. a `copy(dst, src)`-style summary of "from: param1, to:
-                        // param0" -- connect the corresponding argument directly. Without this, a
-                        // caller that relies on argument-level DFG edges (no PointsToPass) sees
-                        // that the destination argument "was written to" by the call but has no way
-                        // to trace the value back to the source argument that produced it.
-                        //
-                        // Restricted to value-level entries (no deref on either side): a
-                        // deref-based
-                        // entry (e.g. memcpy's "param1.deref to param0.deref") describes a write
-                        // through a pointer argument, not a replacement of the argument's own
-                        // value,
-                        // and connecting the arguments directly would conflate the two. That case
-                        // is
-                        // PointsToPass's job.
-                        entries
-                            .filter { it.destValueDepth == 1 && it.srcValueDepth == 1 }
-                            .mapNotNull { it.srcNode as? Parameter }
-                            .forEach { srcParam ->
-                                call.arguments.getOrNull(srcParam.argumentIndex)?.let { srcArg ->
-                                    arg.prevDFGEdges.addContextSensitive(
-                                        srcArg,
-                                        callingContexts =
-                                            listOf(CallingContextOut(mutableListOf(call))),
-                                    )
-                                }
-                            }
+                        // A value-level entry (no deref) also names the source it came from
+                        // (FSEntry.srcNode). If that's one of this call's own other arguments --
+                        // e.g. copy(dst, src)'s "from: param1, to: param0" -- connect them
+                        // directly; mirrored in IncrementalUpdate's attach/tearDown. Deref entries
+                        // (e.g. memcpy's param1.deref -> param0.deref) are PointsToPass's job.
+                        sourceArgumentsFor(call, param, entries).forEach { (srcArg, granularity) ->
+                            arg.prevDFGEdges.addContextSensitive(
+                                srcArg,
+                                granularity = granularity,
+                                callingContexts = listOf(CallingContextOut(mutableListOf(call))),
+                            )
+                        }
                         (arg as? Reference)?.let {
                             // The access value stays on READ. Even if it's a pointer, only the
                             // dereference will be written.
@@ -143,6 +127,33 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
 
     override open fun cleanup() {
         // Nothing to do
+    }
+
+    companion object {
+        /**
+         * The argument(s) of [call] that a value-level (no deref) entry of [entries] names as the
+         * source of [param]'s new value, each paired with the [Granularity] that entry specifies.
+         * An entry whose source is [param] itself is skipped, to avoid a self-loop. Shared with
+         * [de.fraunhofer.aisec.cpg.attachFunctionSummaryDerivedDfgEdges] and
+         * [de.fraunhofer.aisec.cpg.tearDownFunctionSummaryDerivedDfgEdges], which must mirror
+         * exactly what this adds.
+         */
+        internal fun sourceArgumentsFor(
+            call: Call,
+            param: Node,
+            entries: Collection<Function.FSEntry>,
+        ): List<Pair<Node, Granularity>> =
+            entries
+                .filter { it.destValueDepth == 1 && it.srcValueDepth == 1 }
+                .mapNotNull { entry ->
+                    val srcParam = entry.srcNode as? Parameter ?: return@mapNotNull null
+                    if (srcParam === param) return@mapNotNull null
+                    val srcArg =
+                        call.arguments.getOrNull(srcParam.argumentIndex) ?: return@mapNotNull null
+                    srcArg to
+                        (entry.properties.filterIsInstance<Granularity>().firstOrNull()
+                            ?: default())
+                }
     }
 
     protected open fun handle(
