@@ -620,6 +620,16 @@
     });
   });
 
+  // Slices follow the program dependence graph. Its control dependences come from the control
+  // dependence graph, a dependency of the ProgramDependenceGraphPass that runs along with it
+  const dependenceGraphs = $derived(
+    analysisResult?.registeredPasses.includes(
+      'de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass'
+    ) ?? false
+  );
+  const noDependenceGraphs =
+    'The analysis did not compute dependence graphs. Register the ProgramDependenceGraphPass in the project.codyze.kts';
+
   // How many statements are in the slices of the inspected node, to preview them in the commands
   let sliceCounts = $state.raw<SliceCountsJSON | null>(null);
   $effect(() => {
@@ -627,7 +637,7 @@
     void focus.revision;
     const hops = graph.hops;
     sliceCounts = null;
-    if (!id) return;
+    if (!id || !dependenceGraphs) return;
     getSliceCounts(id, hops)
       .then((counts) => {
         if (id === focus.details?.node.id) sliceCounts = counts;
@@ -644,6 +654,7 @@
   }
 
   function graphDisabledReason(count: number | undefined): string | undefined {
+    if (!dependenceGraphs) return 'No PDG in this analysis';
     return count === 0 ? 'None in this function' : undefined;
   }
 
@@ -723,6 +734,7 @@
 
   function openCodeMenu(target: { details: NodeDetailsJSON; x: number; y: number }) {
     codeMenu = { ...target, counts: null };
+    if (!dependenceGraphs) return;
     getSliceCounts(target.details.node.id, graph.hops)
       .then((counts) => {
         if (codeMenu?.details === target.details) codeMenu = { ...codeMenu, counts };
@@ -1556,12 +1568,14 @@
                 ? 'border-blue-200 bg-blue-50 text-blue-700'
                 : 'border-gray-200 text-gray-500 hover:text-gray-800'}"
               aria-pressed={graph.open}
-              disabled={!graph.open && !details}
+              disabled={!graph.open && (!details || !dependenceGraphs)}
               title={graph.open
                 ? 'Close the dependence graph (Esc)'
-                : details
-                  ? 'Show what affects the selected node in the program dependence graph'
-                  : 'Select a node first'}
+                : !dependenceGraphs
+                  ? noDependenceGraphs
+                  : details
+                    ? 'Show what affects the selected node in the program dependence graph'
+                    : 'Select a node first'}
               onclick={() =>
                 graph.open ? graph.close() : details && graph.show(details.node.id, 'BACKWARD')}
             >

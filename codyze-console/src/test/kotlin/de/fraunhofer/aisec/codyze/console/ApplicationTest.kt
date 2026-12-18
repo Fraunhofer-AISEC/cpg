@@ -42,6 +42,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
+import de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
 import io.github.detekt.sarif4k.*
 import io.ktor.client.HttpClient
@@ -175,6 +176,8 @@ class ApplicationTest {
 
         val findings = result.findings
         assertEquals(1, findings.size)
+        // The mock configuration does not register the passes of the dependence graphs
+        assertTrue(ProgramDependenceGraphPass::class.qualifiedName !in result.registeredPasses)
     }
 
     @Test

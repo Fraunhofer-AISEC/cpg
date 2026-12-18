@@ -7,6 +7,8 @@ export interface AnalysisResultJSON {
   includeDir: string;
   findings: FindingsJSON[];
   requirementCategories: RequirementsCategoryJSON[];
+  /** The fully qualified names of the passes the analysis ran */
+  registeredPasses: string[];
 }
 
 export interface AnalysisProjectJSON {

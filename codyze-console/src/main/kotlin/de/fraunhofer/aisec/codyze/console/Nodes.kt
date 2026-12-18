@@ -88,6 +88,9 @@ data class FindingsJSON(
 /**
  * JSON data class for the [AnalysisResult]. It contains a list of components, the total number of
  * nodes, the source directory, and a list of findings.
+ *
+ * @property registeredPasses The fully qualified names of the passes the analysis ran, in their
+ *   order. They include the dependencies of the passes that the project registered.
  */
 @Serializable
 data class AnalysisResultJSON(
@@ -97,6 +100,7 @@ data class AnalysisResultJSON(
     @Transient val analysisResult: AnalysisResult? = null,
     val findings: List<FindingsJSON>,
     val requirementCategories: List<RequirementsCategoryJSON> = emptyList(),
+    val registeredPasses: List<String> = emptyList(),
 )
 
 /**
@@ -374,6 +378,7 @@ fun AnalysisResult.toJSON(): AnalysisResultJSON =
             findings = sarif.runs.flatMap { it.results?.map { it.toJSON() } ?: emptyList() },
             requirementCategories =
                 project.requirementCategoriesToJSON(this@toJSON.requirementsResults),
+            registeredPasses = config.registeredPasses.flatten().mapNotNull { it.qualifiedName },
         )
     }
 

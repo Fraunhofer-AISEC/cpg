@@ -35,6 +35,8 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
+import de.fraunhofer.aisec.cpg.passes.ControlDependenceGraphPass
+import de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass
 import de.fraunhofer.aisec.cpg.sarif.Region
 import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import io.ktor.client.plugins.contentnegotiation.*
@@ -69,6 +71,9 @@ class WorkbenchDemoIntegrationTest {
         val project = assertNotNull(AnalysisProject.fromScript(projectScript))
         val service = ConsoleService()
         val result = service.analyzeProject(project)
+        // The project registers the passes for the dependence graphs
+        assertTrue(ProgramDependenceGraphPass::class.qualifiedName in result.registeredPasses)
+        assertTrue(ControlDependenceGraphPass::class.qualifiedName in result.registeredPasses)
 
         application { configureWebconsole(service) }
         val api =
