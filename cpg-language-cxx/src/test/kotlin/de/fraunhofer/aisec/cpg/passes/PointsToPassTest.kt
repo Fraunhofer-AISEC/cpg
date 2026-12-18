@@ -46,6 +46,7 @@ import kotlin.collections.singleOrNull
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -654,10 +655,12 @@ class PointsToPassTest {
 
             // Line 15
             assertEquals(1, njLine15.memoryAddresses.size)
-            // We have 2 memory values here:
-            // The unkown one from n[j]. But since we overapproximate, we also have the value of the
-            // base, which is the same as the value of n[0], so the literal
-            assertEquals(2, njLine15.fullMemoryValues.size)
+            // We have 3 memory values here:
+            // The unknown one from n[j]. But since we overapproximate, we also have the value of
+            // the base, which is the same as the value of n[0], so the literal 1. Additionally,
+            // the variable-index write n[i] = i + 100 (line 12) overapproximates to the base, so
+            // its value (the i + 100 expression) is also found here.
+            assertEquals(3, njLine15.fullMemoryValues.size)
             assertEquals(
                 1,
                 njLine15.fullMemoryValues
@@ -665,7 +668,11 @@ class PointsToPassTest {
                     .size,
             )
             assertContains(njLine15.fullMemoryValues, literal1)
-            assertEquals(0, njLine15.prevFullDFG.size)
+            // The variable-index read n[j] overapproximates to the base address, so its
+            // prevFullDFG contains the writes stored there: n[0] = 1 (stored at the base
+            // because data[0] resolves to the base via the special-cased offset 0) and
+            // n[i] = i + 100 (stored at the base because variable-index writes overapproximate).
+            assertEquals(2, njLine15.prevFullDFG.size)
         }
     }
 
@@ -5576,6 +5583,229 @@ class PointsToPassTest {
     }
 
     @Test
+    fun testCWE457GoodG2BParameterMemoryValues() {
+        val file = File("src/test/resources/pointsToPass/cwe457_goodG2B.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+                it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
+            }
+        assertNotNull(tu)
+
+        // The call to ...63b_goodG2BSink(&data) inside goodG2B
+        val innerCall =
+            tu.functions["goodG2B"]?.calls?.firstOrNull {
+                it.name.localName.endsWith("_goodG2BSink")
+            }
+        assertNotNull(innerCall, "goodG2BSink call not found")
+
+        // The parameter of the sink: int * * dataPtr
+        val sinkFunc = innerCall.invokes.singleOrNull()
+        assertNotNull(sinkFunc, "sink function not resolved")
+        val param = sinkFunc.parameters.firstOrNull()
+        assertNotNull(param, "sink function has no parameters")
+
+        // The parameter memory values (the deref value of the pointer-to-pointer parameter)
+        val derefPMV =
+            param.memoryValues.filterIsInstance<ParameterMemoryValue>().singleOrNull {
+                it.name.localName == "derefvalue"
+            }
+        assertNotNull(derefPMV)
+        val derefderefPMV =
+            param.memoryValues.filterIsInstance<ParameterMemoryValue>().singleOrNull {
+                it.name.localName == "derefderefvalue"
+            }
+        assertNotNull(derefderefPMV)
+
+        val arg = innerCall.arguments.firstOrNull()
+
+        // The `data` references on line 7 (data = dataUninitArray) and line 13 (data[i] = i)
+        val goodG2B = tu.functions["goodG2B"]
+        assertNotNull(goodG2B)
+        val dataRefs =
+            goodG2B.refs.filter {
+                it.name.localName == "data" &&
+                    it.location?.region?.startLine?.let { l -> l == 14 || l == 20 } == true
+            }
+
+        val line13Sub =
+            goodG2B.allChildren<Subscription>().firstOrNull { it.location?.region?.startLine == 20 }
+
+        val printLineArg =
+            tu.functions[
+                    "CWE457_Use_of_Uninitialized_Variable__int_array_declare_no_init_63b_goodG2BSink"]
+                .calls[0]
+                .arguments
+                .single()
+
+        // The actual tests
+        assertEquals(arg, param.prevFullDFG.singleOrNull())
+        assertEquals(dataRefs.toSet(), derefPMV.prevFullDFG.toSet())
+
+        // The derefderefvalue (**dataPtr = *data) should resolve to the array element writes.
+        // Since data[i] = i (line 13) writes to a field of *data, the lastDerefDerefWrites must
+        // fetch the field-addressed writes when the address itself has no direct last write.
+        assertNotNull(line13Sub)
+        assertEquals(listOf<Node>(line13Sub), derefderefPMV.prevFullDFG)
+
+        // The variable-index read `data[i]` on line 34 (i is a loop variable) overapproximates:
+        // it resolves the derefderefvalue (**dataPtr == *data) at the base and draws a forward
+        // DFG edge from derefderefPMV to the read. A literal-index read with nothing stored at
+        // that offset would draw no such edge.
+        val line34Sub =
+            sinkFunc.allChildren<Subscription>().firstOrNull {
+                it.location?.region?.startLine == 34
+            }
+        assertNotNull(line34Sub)
+        assertEquals(listOf<Node>(line34Sub), derefderefPMV.nextFullDFG)
+    }
+
+    @Test
+    fun testVariableIndexWriteOverapproximates() {
+        // A variable-indexed array write (data[i] = 42) must overapproximate to the base address,
+        // because the runtime offset is unknown. Any literal-element read (e.g. data[0]) must find
+        // the written value. A literal-indexed write (data[1] = 42) stays precise: it is found by
+        // data[1] but does NOT leak into data[0].
+        val file = File("src/test/resources/pointsToPass/var_index_write.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+
+        // --- var_index_write: data[i] = 42 (variable index), then data[0] read (literal 0) ---
+        val varFunc = tu.functions["var_index_write"]
+        assertNotNull(varFunc)
+        // The write node: data[i] = 42 (subscript is a variable Reference, not a Literal)
+        val varWrite =
+            varFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.WRITE && it.subscriptExpression !is Literal<*>
+                }
+                .first()
+        // The read node: data[0] (subscript is a literal)
+        val data0Read =
+            varFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.READ && it.subscriptExpression is Literal<*>
+                }
+                .first()
+        // Overapproximation: the variable-index write stored 42 at the base, so reading data[0]
+        // (which resolves to the base) finds the literal.
+        assertTrue(
+            data0Read.fullMemoryValues.any { it is Literal<*> && it.value == 42 },
+            "data[0] read should find the value 42 written via data[i] = 42 (overapproximation)",
+        )
+        // The last write of data[0] should be the variable-index write node.
+        assertContains(data0Read.prevFullDFG, varWrite)
+
+        // --- lit_index_write: data[1] = 42 (literal index), then data[1] and data[0] reads ---
+        val litFunc = tu.functions["lit_index_write"]
+        assertNotNull(litFunc)
+        // The write node: data[1] = 42 (subscript is a literal)
+        val litWrite =
+            litFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.WRITE && it.subscriptExpression is Literal<*>
+                }
+                .first()
+        // The read nodes: two reads with literal subscripts — data[1] (offset 1) and data[0]
+        // (offset 0, the base).
+        val litReads =
+            litFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.READ && it.subscriptExpression is Literal<*>
+                }
+                .toList()
+        assertEquals(2, litReads.size)
+        val data1Read = litReads.first { (it.subscriptExpression as Literal<*>).value == 1 }
+        val data0AfterLit = litReads.first { (it.subscriptExpression as Literal<*>).value == 0 }
+        // Precise: reading data[1] finds the literal-index write.
+        assertTrue(
+            data1Read.fullMemoryValues.any { it is Literal<*> && it.value == 42 },
+            "data[1] read should find the value 42 written via data[1] = 42 (precise)",
+        )
+        assertContains(data1Read.prevFullDFG, litWrite)
+        // No leak: reading data[0] must NOT find the literal-index write to data[1].
+        assertFalse(
+            data0AfterLit.fullMemoryValues.any { it is Literal<*> && it.value == 42 },
+            "data[0] read should NOT find the value 42 written via data[1] = 42 (no leak)",
+        )
+        assertFalse(
+            litWrite in data0AfterLit.prevFullDFG,
+            "data[0] prevFullDFG should NOT contain the data[1] write node (no leak)",
+        )
+    }
+
+    @Test
+    fun testVariableIndexReadOverapproximates() {
+        // A variable-indexed read (data[i], i a variable) has an unknown runtime offset, so it
+        // overapproximates to the base address and finds a variable-indexed write (data[j] = 42)
+        // stored there. A literal-indexed read (data[1]) where nothing was written to offset 1
+        // stays precise and does NOT find the variable-indexed write.
+        val file = File("src/test/resources/pointsToPass/var_index_read.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+
+        // --- var_index_read_finds_write: data[j] = 42 (variable write), then data[i] (variable
+        // read) ---
+        val varFunc = tu.functions["var_index_read_finds_write"]
+        assertNotNull(varFunc)
+        val varWrite =
+            varFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.WRITE && it.subscriptExpression !is Literal<*>
+                }
+                .first()
+        val varRead =
+            varFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.READ && it.subscriptExpression !is Literal<*>
+                }
+                .first()
+        // Overapproximation: the variable-index read resolves to the base and finds the write.
+        assertContains(
+            varRead.prevFullDFG,
+            varWrite,
+            "data[i] read should find the data[j] = 42 write via base overapproximation",
+        )
+
+        // --- lit_index_read_no_edge: data[j] = 42 (variable write), then data[1] (literal read,
+        // nothing at offset 1) ---
+        val litFunc = tu.functions["lit_index_read_no_edge"]
+        assertNotNull(litFunc)
+        val litVarWrite =
+            litFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.WRITE && it.subscriptExpression !is Literal<*>
+                }
+                .first()
+        val litRead =
+            litFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.READ && it.subscriptExpression is Literal<*>
+                }
+                .first()
+        // Precise: the literal-index read does NOT overapproximate to the base, so it must not
+        // find the variable-index write stored there.
+        assertFalse(
+            litVarWrite in litRead.prevFullDFG,
+            "data[1] read should NOT find the data[j] = 42 write (literal read is precise)",
+        )
+        // Also confirm no PointsTo Full-DFG edge was drawn (dataFlow may still find a path
+        // through the base reference's syntactic DFG edge, but the semantic PointsTo edge
+        // from the write to this specific literal-offset read must be absent).
+        assertTrue(
+            litRead.prevFullDFG.isEmpty(),
+            "data[1] read with nothing at offset 1 should have no prevFullDFG edges",
+        )
+    }
+
+    @Test
     fun testSizeOnlyArrayDeclaration() {
         // A size-only `int n[5];` (no = {...}) is modeled with a dimension-only ArrayConstruction.
         // PointsToPass must not let that initializer displace the element values: reading n[0]
@@ -5676,73 +5906,5 @@ class PointsToPassTest {
             pDecl.fullMemoryValues.first() is ArrayConstruction,
             "p's value is the ArrayConstruction, not an UnknownMemoryValue",
         )
-    }
-
-    @Test
-    fun testCWE457GoodG2BParameterMemoryValues() {
-        val file = File("src/test/resources/pointsToPass/cwe457_goodG2B.c")
-        val tu =
-            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CLanguage>()
-                it.registerPass<PointsToPass>()
-                it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
-            }
-        assertNotNull(tu)
-
-        // The call to ...63b_goodG2BSink(&data) inside goodG2B
-        val innerCall =
-            tu.functions["goodG2B"]?.calls?.firstOrNull {
-                it.name.localName.endsWith("_goodG2BSink")
-            }
-        assertNotNull(innerCall, "goodG2BSink call not found")
-
-        // The parameter of the sink: int * * dataPtr
-        val sinkFunc = innerCall.invokes.singleOrNull()
-        assertNotNull(sinkFunc, "sink function not resolved")
-        val param = sinkFunc.parameters.firstOrNull()
-        assertNotNull(param, "sink function has no parameters")
-
-        // The parameter memory values (the deref value of the pointer-to-pointer parameter)
-        val derefPMV =
-            param.memoryValues.filterIsInstance<ParameterMemoryValue>().singleOrNull {
-                it.name.localName == "derefvalue"
-            }
-        assertNotNull(derefPMV)
-        val derefderefPMV =
-            param.memoryValues.filterIsInstance<ParameterMemoryValue>().singleOrNull {
-                it.name.localName == "derefderefvalue"
-            }
-        assertNotNull(derefderefPMV)
-
-        val arg = innerCall.arguments.firstOrNull()
-
-        // The `data` references on line 7 (data = dataUninitArray) and line 13 (data[i] = i)
-        val goodG2B = tu.functions["goodG2B"]
-        assertNotNull(goodG2B)
-        val dataRefs =
-            goodG2B.refs.filter {
-                it.name.localName == "data" &&
-                    it.location?.region?.startLine?.let { l -> l == 14 || l == 20 } == true
-            }
-
-        val line13Sub =
-            goodG2B.allChildren<Subscription>().firstOrNull { it.location?.region?.startLine == 20 }
-
-        val printLineArg =
-            tu.functions[
-                    "CWE457_Use_of_Uninitialized_Variable__int_array_declare_no_init_63b_goodG2BSink"]
-                .calls[0]
-                .arguments
-                .single()
-
-        // The actual tests
-        assertEquals(arg, param.prevFullDFG.singleOrNull())
-        assertEquals(dataRefs.toSet(), derefPMV.prevFullDFG.toSet())
-
-        // The derefderefvalue (**dataPtr = *data) should resolve to the array element writes.
-        // Since data[i] = i (line 13) writes to a field of *data, the lastDerefDerefWrites must
-        // fetch the field-addressed writes when the address itself has no direct last write.
-        assertNotNull(line13Sub)
-        assertEquals(listOf<Node>(line13Sub), derefderefPMV.prevFullDFG)
     }
 }
