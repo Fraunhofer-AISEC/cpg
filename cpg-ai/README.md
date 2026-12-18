@@ -166,7 +166,7 @@ mcp.serverUrl = "http://localhost:8081/mcp"
 - Optional per client: `streaming` (default `true`). With `streaming = false`, chat requests to that
   client ask for complete responses instead of streamed ones; tool calls, tool results, the agent
   loop, the final answer and the task status work the same, but each answer's text arrives in one
-  event. 
+  event.
 
 ### Using it
 
