@@ -5677,4 +5677,72 @@ class PointsToPassTest {
             "p's value is the ArrayConstruction, not an UnknownMemoryValue",
         )
     }
+
+    @Test
+    fun testCWE457GoodG2BParameterMemoryValues() {
+        val file = File("src/test/resources/pointsToPass/cwe457_goodG2B.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+                it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
+            }
+        assertNotNull(tu)
+
+        // The call to ...63b_goodG2BSink(&data) inside goodG2B
+        val innerCall =
+            tu.functions["goodG2B"]?.calls?.firstOrNull {
+                it.name.localName.endsWith("_goodG2BSink")
+            }
+        assertNotNull(innerCall, "goodG2BSink call not found")
+
+        // The parameter of the sink: int * * dataPtr
+        val sinkFunc = innerCall.invokes.singleOrNull()
+        assertNotNull(sinkFunc, "sink function not resolved")
+        val param = sinkFunc.parameters.firstOrNull()
+        assertNotNull(param, "sink function has no parameters")
+
+        // The parameter memory values (the deref value of the pointer-to-pointer parameter)
+        val derefPMV =
+            param.memoryValues.filterIsInstance<ParameterMemoryValue>().singleOrNull {
+                it.name.localName == "derefvalue"
+            }
+        assertNotNull(derefPMV)
+        val derefderefPMV =
+            param.memoryValues.filterIsInstance<ParameterMemoryValue>().singleOrNull {
+                it.name.localName == "derefderefvalue"
+            }
+        assertNotNull(derefderefPMV)
+
+        val arg = innerCall.arguments.firstOrNull()
+
+        // The `data` references on line 7 (data = dataUninitArray) and line 13 (data[i] = i)
+        val goodG2B = tu.functions["goodG2B"]
+        assertNotNull(goodG2B)
+        val dataRefs =
+            goodG2B.refs.filter {
+                it.name.localName == "data" &&
+                    it.location?.region?.startLine?.let { l -> l == 14 || l == 20 } == true
+            }
+
+        val line13Sub =
+            goodG2B.allChildren<Subscription>().firstOrNull { it.location?.region?.startLine == 20 }
+
+        val printLineArg =
+            tu.functions[
+                    "CWE457_Use_of_Uninitialized_Variable__int_array_declare_no_init_63b_goodG2BSink"]
+                .calls[0]
+                .arguments
+                .single()
+
+        // The actual tests
+        assertEquals(arg, param.prevFullDFG.singleOrNull())
+        assertEquals(dataRefs.toSet(), derefPMV.prevFullDFG.toSet())
+
+        // The derefderefvalue (**dataPtr = *data) should resolve to the array element writes.
+        // Since data[i] = i (line 13) writes to a field of *data, the lastDerefDerefWrites must
+        // fetch the field-addressed writes when the address itself has no direct last write.
+        assertNotNull(line13Sub)
+        assertEquals(listOf<Node>(line13Sub), derefderefPMV.prevFullDFG)
+    }
 }

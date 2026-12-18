@@ -2263,9 +2263,30 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                 // which we treat as the addresses, so we directly look up the
                 // lastWrites for those addresses in the declarationState
                 argDerefVals.flatMapTo(PowersetLattice.Element()) { argDerefVal ->
-                    retDoubleState.declarationsState[argDerefVal]?.third?.map {
-                        NodeWithPropertiesKey(it.node, createNewProperties(it))
-                    } ?: PowersetLattice.Element()
+                    val directWrites =
+                        retDoubleState.declarationsState[argDerefVal]?.third
+                            ?: PowersetLattice.Element()
+                    if (directWrites.isNotEmpty()) {
+                        directWrites.map { NodeWithPropertiesKey(it.node, createNewProperties(it)) }
+                    } else if (argDerefVal is UnknownMemoryValue) {
+                        // If there is no direct last write at the address itself, the value
+                        // may have been written to a field of it (e.g. an array element written
+                        // via `data[i] = ...`), so we collect the last writes of all field
+                        // addresses stored under it, excluding the address itself to avoid a
+                        // self-referential lookup. This only applies to unknown memory values
+                        // (e.g. arrays), not to regular pointer addresses.
+                        retDoubleState.declarationsState[argDerefVal]
+                            ?.first
+                            ?.filter { it !== argDerefVal }
+                            ?.flatMapTo(PowersetLattice.Element()) { fieldAddr ->
+                                retDoubleState.declarationsState[fieldAddr]?.third
+                                    ?: PowersetLattice.Element()
+                            }
+                            ?.map { NodeWithPropertiesKey(it.node, createNewProperties(it)) }
+                            ?: PowersetLattice.Element()
+                    } else {
+                        PowersetLattice.Element()
+                    }
                 }
             }
         derefPMVs.forEach { derefPMV ->
