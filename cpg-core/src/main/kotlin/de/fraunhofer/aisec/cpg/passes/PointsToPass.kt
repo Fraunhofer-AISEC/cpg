@@ -3858,6 +3858,11 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                 )
             }
 
+        // Skip a dimension-only array declaration (e.g. int n[5];): it has no element values, and
+        // storing it as the value would displace global/function-summary edges.
+        val isArrayDeclaration =
+            (currentNode as? Variable)?.type?.let { it as? PointerType }?.isArray == true
+
         addresses.forEach { addr ->
             declEntriesMap.computeIfAbsent(addr) {
                 DeclarationStateEntryElement(
@@ -4009,18 +4014,8 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                         }
                     }
                 } else if (
-                    ini !is ArrayConstruction ||
-                        ini.initializer != null ||
-                        (currentNode as? Variable)?.type?.let { it as? PointerType }?.isArray !=
-                            true
+                    ini !is ArrayConstruction || ini.initializer != null || !isArrayDeclaration
                 ) {
-                    // A dimension-only array construction (e.g. `int n[5];`, with no element
-                    // initializer) carries no element values; storing it as the declaration's value
-                    // would displace global/function-summary edges. We skip it here, so the
-                    // declaration behaves like one without a value. This only applies to
-                    // array-typed
-                    // declarations; a `new int[5]` assigned to a pointer keeps its allocation
-                    // value.
                     values.addAll(
                         doubleState.getValues(ini, ini).mapTo(PowersetLattice.Element()) {
                             NodeWithPropertiesKey(it.first, equalLinkedHashSetOf())
