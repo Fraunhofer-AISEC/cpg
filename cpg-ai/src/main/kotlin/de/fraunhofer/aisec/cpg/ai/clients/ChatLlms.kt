@@ -67,7 +67,12 @@ internal sealed class OwnedChatLlm(
  * (unlike [OpenAiCompatibleChatLlm]), so [ClientConfig.baseUrl] is not routed through here; it is
  * only used for model discovery.
  */
-internal class GeminiChatLlm(apiKey: String, model: String, contextLength: Long) :
+internal class GeminiChatLlm(
+    apiKey: String,
+    model: String,
+    contextLength: Long,
+    streaming: Boolean = true,
+) :
     OwnedChatLlm(
         ChatLlm(
             executor =
@@ -90,6 +95,7 @@ internal class GeminiChatLlm(apiKey: String, model: String, contextLength: Long)
                         ),
                     contextLength = contextLength,
                 ),
+            streaming = streaming,
         ),
         httpClients = emptyList(),
     )
@@ -116,6 +122,7 @@ private constructor(
                         )
                 ),
             model = llModel(model, contextLength),
+            streaming = config.streaming,
         ),
         httpClients = listOf(httpClient),
     ) {

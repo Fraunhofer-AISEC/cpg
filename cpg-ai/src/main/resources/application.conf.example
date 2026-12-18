@@ -15,6 +15,10 @@ llm {
           # the JVM does not trust) - no chain validation, no hostname check. Intended only for
           # trusted internal networks. Off by default.
           # insecureTls = true
+          # Optional, for any client. Stream LLM responses (default true). Set it to false for a
+          # server that returns tool calls correctly only in plain responses; answers then arrive
+          # in one piece instead of token by token.
+          # streaming = false
         }
 
     mlx {
