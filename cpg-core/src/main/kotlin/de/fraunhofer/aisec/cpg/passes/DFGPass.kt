@@ -82,7 +82,7 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
         for (call in callsInferredFunctions) {
             for (invoked in call.invokes.filter { it.isInferred }) {
                 val changedParams = invoked.functionSummary
-                for ((param, _) in changedParams) {
+                for ((param, entries) in changedParams) {
                     if (param == (invoked as? Method)?.receiver) {
                         (call as? MemberCall)
                             ?.base
@@ -100,6 +100,35 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
                             callingContexts = listOf(CallingContextOut(mutableListOf(call))),
                         )
                         arg.access = AccessValues.READWRITE
+
+                        // The summary also records which value(s) param was last written from
+                        // (FSEntry.srcNode). If that source is itself one of this call's other
+                        // parameters -- e.g. a `copy(dst, src)`-style summary of "from: param1, to:
+                        // param0" -- connect the corresponding argument directly. Without this, a
+                        // caller that relies on argument-level DFG edges (no PointsToPass) sees
+                        // that the destination argument "was written to" by the call but has no way
+                        // to trace the value back to the source argument that produced it.
+                        //
+                        // Restricted to value-level entries (no deref on either side): a
+                        // deref-based
+                        // entry (e.g. memcpy's "param1.deref to param0.deref") describes a write
+                        // through a pointer argument, not a replacement of the argument's own
+                        // value,
+                        // and connecting the arguments directly would conflate the two. That case
+                        // is
+                        // PointsToPass's job.
+                        entries
+                            .filter { it.destValueDepth == 1 && it.srcValueDepth == 1 }
+                            .mapNotNull { it.srcNode as? Parameter }
+                            .forEach { srcParam ->
+                                call.arguments.getOrNull(srcParam.argumentIndex)?.let { srcArg ->
+                                    arg.prevDFGEdges.addContextSensitive(
+                                        srcArg,
+                                        callingContexts =
+                                            listOf(CallingContextOut(mutableListOf(call))),
+                                    )
+                                }
+                            }
                         (arg as? Reference)?.let {
                             // The access value stays on READ. Even if it's a pointer, only the
                             // dereference will be written.
