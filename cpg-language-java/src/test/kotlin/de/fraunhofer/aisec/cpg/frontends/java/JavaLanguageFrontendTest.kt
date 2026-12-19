@@ -995,4 +995,27 @@ internal class JavaLanguageFrontendTest : BaseTest() {
         assertNotNull(mainMethod.bodyOrNull<DeclarationStatement>(0))
         assertNotNull(mainMethod.bodyOrNull<DeclarationStatement>(1))
     }
+
+    @Test
+    fun testDecrementInConditionAccess() {
+        val tempDir =
+            Files.createTempDirectory("cpg-java-unary-access").toFile().apply { deleteOnExit() }
+        val file = File(tempDir, "A.java")
+        file.writeText("class A { void f(int t) { while (t-- > 0) {} } }")
+
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), tempDir.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val method = tu.records["A"]?.methods["f"]
+        assertNotNull(method)
+
+        val whileStmt = method.whileLoops.firstOrNull()
+        assertNotNull(whileStmt)
+
+        val ref = whileStmt.condition?.refs["t"]
+        assertNotNull(ref)
+        assertEquals(AccessValues.READWRITE, ref.access)
+    }
 }
