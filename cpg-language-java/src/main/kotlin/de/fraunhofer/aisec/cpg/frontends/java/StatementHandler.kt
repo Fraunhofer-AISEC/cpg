@@ -26,7 +26,10 @@
 package de.fraunhofer.aisec.cpg.frontends.java
 
 import com.github.javaparser.JavaToken
+import com.github.javaparser.ast.Node as JPNode
 import com.github.javaparser.ast.expr.Expression as JPExpression
+import com.github.javaparser.ast.expr.SwitchExpr
+import com.github.javaparser.ast.nodeTypes.SwitchNode
 import com.github.javaparser.ast.stmt.*
 import com.github.javaparser.ast.stmt.CatchClause as JPCatchClause
 import com.github.javaparser.ast.stmt.Statement
@@ -242,6 +245,25 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
         return breakStatement
     }
 
+    private fun handleYieldStmt(stmt: Statement): Break {
+        val yield = stmt.asYieldStmt()
+        val value =
+            frontend.expressionHandler.handle(yield.expression)
+                ?: newProblemExpression(
+                    "Could not parse yield expression",
+                    rawNode = yield.expression,
+                )
+        return handleYield(value, yield)
+    }
+
+    private fun handleYield(expr: Expression, rawNode: YieldStmt? = null): Break =
+        newBreak(rawNode = rawNode) {
+            it.expr = expr
+            it.usedAsExpression = true
+            it.isYield = true
+            it.isImplicit = rawNode == null
+        }
+
     private fun handleContinue(stmt: Statement): Continue {
         val continueStmt = stmt.asContinueStmt()
         val continueStatement = newContinue(rawNode = stmt)
@@ -266,6 +288,7 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
     fun handleCaseDefault(caseExpression: JPExpression?, sEntry: SwitchEntry): Expression {
         val parentLocation = frontend.locationOf(sEntry)
         val optionalTokenRange = sEntry.tokenRange
+        val delimiter = if (sEntry.type == SwitchEntry.Type.STATEMENT_GROUP) ":" else "->"
         var caseTokens = Pair<JavaToken?, JavaToken?>(null, null)
         if (optionalTokenRange.isEmpty) {
             log.error("Token for Region for Default case not available")
@@ -282,7 +305,7 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
                 caseTokens =
                     Pair(
                         getNextTokenWith("default", optionalTokenRange.get().begin),
-                        getNextTokenWith(":", optionalTokenRange.get().begin),
+                        getNextTokenWith(delimiter, optionalTokenRange.get().begin),
                     )
             }
             val defaultStatement = newDefault()
@@ -296,7 +319,7 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
             caseTokens =
                 Pair(
                     getPreviousTokenWith("case", optionalTokenRange.get().begin),
-                    getNextTokenWith(":", caseExprTokenRange.get().end),
+                    getNextTokenWith(delimiter, caseExprTokenRange.get().end),
                 )
         }
         val caseStatement = this.newCase()
@@ -370,18 +393,21 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
         return newCode.toString()
     }
 
-    fun handleSwitch(stmt: Statement): Switch {
-        val switchStmt = stmt.asSwitchStmt()
-        return newSwitch(rawNode = stmt, enterScope = true) { switchStatement ->
-            switchStatement.selector =
-                frontend.expressionHandler.handle(switchStmt.selector) as Expression
+    fun handleSwitch(stmt: Statement): Switch = handleSwitchNode(stmt.asSwitchStmt())
+
+    /** Translates a Java switch statement or expression, including implicit arm exits. */
+    fun <T> handleSwitchNode(switchNode: T): Switch where T : JPNode, T : SwitchNode {
+        return newSwitch(rawNode = switchNode, enterScope = true) { switchStatement ->
+            val isSwitchExpression = switchNode is SwitchExpr
+            switchStatement.usedAsExpression = isSwitchExpression
+            switchStatement.selector = frontend.expressionHandler.handle(switchNode.selector)
 
             // Compute region and code for self generated compound statement to match the c++
             // versions
             var start: JavaToken? = null
             var end: JavaToken? = null
-            val tokenRange = switchStmt.tokenRange
-            val tokenRangeSelector = switchStmt.selector.tokenRange
+            val tokenRange = switchNode.tokenRange
+            val tokenRangeSelector = switchNode.selector.tokenRange
             if (tokenRange.isPresent && tokenRangeSelector.isPresent) {
                 start = getNextTokenWith("{", tokenRangeSelector.get().end)
                 end = getPreviousTokenWith("}", tokenRange.get().end)
@@ -391,16 +417,26 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
                     compoundStatement.code = getCodeBetweenTokens(start, end)
                     compoundStatement.location =
                         getLocationsFromTokens(switchStatement.location, start, end)
-                    for (sentry in switchStmt.entries) {
-                        if (sentry.labels.isEmpty()) {
-                            compoundStatement.statements += handleCaseDefault(null, sentry)
-                        }
+                    for (sentry in switchNode.entries) {
                         for (caseExp in sentry.labels) {
                             compoundStatement.statements += handleCaseDefault(caseExp, sentry)
                         }
+                        if (sentry.labels.isEmpty() || sentry.isDefault) {
+                            compoundStatement.statements += handleCaseDefault(null, sentry)
+                        }
+                        val isExpressionArm = sentry.type == SwitchEntry.Type.EXPRESSION
                         for (subStmt in sentry.statements) {
-                            compoundStatement.statements +=
+                            val expr =
                                 handle(subStmt) ?: ProblemExpression("Could not parse statement")
+                            compoundStatement.statements +=
+                                if (isSwitchExpression && isExpressionArm) handleYield(expr)
+                                else expr
+                        }
+                        if (
+                            !isSwitchExpression &&
+                                (isExpressionArm || sentry.type == SwitchEntry.Type.BLOCK)
+                        ) {
+                            compoundStatement.statements += newBreak().implicit()
                         }
                     }
                 }
@@ -514,6 +550,7 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
         map[BreakStmt::class.java] = HandlerInterface { stmt: Statement -> handleBreak(stmt) }
         map[ContinueStmt::class.java] = HandlerInterface { stmt: Statement -> handleContinue(stmt) }
         map[ReturnStmt::class.java] = HandlerInterface { stmt: Statement -> handleReturn(stmt) }
+        map[YieldStmt::class.java] = HandlerInterface { stmt: Statement -> handleYieldStmt(stmt) }
         map[BlockStmt::class.java] = HandlerInterface { stmt: Statement -> handleBlock(stmt) }
         map[LabeledStmt::class.java] = HandlerInterface { stmt: Statement -> handleLabel(stmt) }
         map[ExplicitConstructorInvocationStmt::class.java] = HandlerInterface { stmt: Statement ->

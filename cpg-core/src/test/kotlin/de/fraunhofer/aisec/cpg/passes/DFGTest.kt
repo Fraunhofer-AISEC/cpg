@@ -597,6 +597,15 @@ class DFGTest {
     }
 
     @Test
+    fun testYieldReachesSwitchFromInsideLoop() {
+        val result = GraphExamples.getSwitchWithNestedYield()
+        val switch = result.switches.single()
+        val yield = switch.breaks.single()
+        assertContains(yield.prevDFG, assertNotNull(yield.expr))
+        assertSame(yield, switch.prevDFG.single())
+    }
+
+    @Test
     fun testDFGDeclareAsExpression() {
         val result = GraphExamples.getStatementsAsExpressions()
         val func = result.functions["func"]

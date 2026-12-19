@@ -365,6 +365,45 @@ class GraphExamples {
                 }
             }
 
+        /** A switch expression with a yield inside a loop and a throwing default arm. */
+        fun getSwitchWithNestedYield() =
+            testFrontend {
+                    it.registerLanguage<TestLanguage>()
+                    it.defaultPasses()
+                }
+                .build {
+                    singleTranslationUnit("yield") { tu ->
+                        newFunction("run", holder = tu, enterScope = true) { function ->
+                            val yield = newBreak {
+                                it.isYield = true
+                                it.usedAsExpression = true
+                                it.expr = newLiteral(7, primitiveType("int"))
+                            }
+                            val loop = newWhile {
+                                it.condition = newLiteral(true, primitiveType("boolean"))
+                                it.statement = newBlock { body -> body.statements += yield }
+                            }
+                            val switch = newSwitch {
+                                it.usedAsExpression = true
+                                it.selector = newLiteral(1, primitiveType("int"))
+                                it.statement = newBlock { body ->
+                                    body.statements += newCase {
+                                        it.caseExpression = newLiteral(1, primitiveType("int"))
+                                    }
+                                    body.statements += loop
+                                    body.statements += newDefault()
+                                    body.statements += newThrow {
+                                        it.exception = newConstruction("IllegalArgumentException")
+                                    }
+                                }
+                            }
+                            function.body = newBlock {
+                                it.statements += newReturn { ret -> ret.returnValue = switch }
+                            }
+                        }
+                    }
+                }
+
         fun getStatementsAsExpressions(
             config: TranslationConfiguration =
                 TranslationConfiguration.builder()
