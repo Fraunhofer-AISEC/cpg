@@ -128,6 +128,23 @@ class ImportResolverTest {
         assertEquals(setOf(a.key, c.key), b.value)
     }
 
+    @Test
+    fun testImportDependenciesKeepOriginalOrder() {
+        with(TestLanguageFrontend()) {
+            val modules = List(20) { newTranslationUnit("file.$it") }
+
+            val independent = ImportDependencies(modules.toMutableList())
+            assertEquals(modules, independent.sorted)
+
+            // Each module imports the next one, and the last one imports the first one
+            val cyclic = ImportDependencies(modules.toMutableList())
+            modules.zip(modules.drop(1) + modules.first()).forEach {
+                cyclic.add(it.first, it.second)
+            }
+            assertEquals(listOf(modules.first()) + modules.drop(1).reversed(), cyclic.sorted)
+        }
+    }
+
     /**
      * Builds two files: `file.a` declares a record `a.C` with a static and a non-static method and
      * `file.b` imports from it, both a single symbol and all symbols (like Java's static imports).

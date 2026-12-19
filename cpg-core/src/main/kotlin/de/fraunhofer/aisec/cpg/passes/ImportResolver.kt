@@ -68,6 +68,10 @@ import java.util.IdentityHashMap
 )
 class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T, IdentitySet<T>>() {
 
+    /** The original position of each module, since the order of the map differs between runs. */
+    private val positions =
+        modules.withIndex().associateTo(IdentityHashMap()) { it.value to it.index }
+
     init {
         // Populate the map with all modules so that we have an entry in our list
         // for all
@@ -119,6 +123,8 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
                 }
         }
 
+        private val modulesInOrder = keys.sortedBy { start.positions[it] }
+
         /**
          * Resolves the import dependencies and returns the list in which modules should be
          * processed. The algorithm is as follows:
@@ -152,7 +158,11 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
                             "We still have {} items with import dependency problems. We will just pick the one with the least dependencies",
                             remaining.size,
                         )
-                        tu = remaining.sortedBy { this[it]?.size }.firstOrNull()
+                        tu =
+                            modulesInOrder
+                                .filter { it in remaining }
+                                .sortedBy { this[it]?.size }
+                                .firstOrNull()
                         if (tu == null) {
                             break
                         }
@@ -174,9 +184,9 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
          */
         fun nextWithoutDependencies(): T? {
             // Loop through all entries to find one without a dependency
-            for (entry in entries) {
-                if (entry.value.isEmpty()) {
-                    return entry.key
+            for (module in modulesInOrder) {
+                if (this[module]?.isEmpty() == true) {
+                    return module
                 }
             }
 
