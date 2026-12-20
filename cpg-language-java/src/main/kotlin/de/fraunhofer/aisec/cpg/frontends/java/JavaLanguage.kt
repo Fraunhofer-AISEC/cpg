@@ -26,6 +26,7 @@
 package de.fraunhofer.aisec.cpg.frontends.java
 
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JarTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
@@ -109,14 +110,21 @@ open class JavaLanguage :
     internal fun typeSolverFor(
         ctx: TranslationContext,
         component: Component? = ctx.currentComponent,
+        unit: CompilationUnit? = null,
     ): CombinedTypeSolver {
         val config = ctx.config
         var root = component?.let { config.topLevels[it.name.localName] }
         if (root == null && config.softwareComponents.size == 1) {
-            root =
-                config.softwareComponents[config.softwareComponents.keys.first()]?.let {
-                    CommonPath.commonPath(it)
+            val commonPath = CommonPath.commonPath(config.softwareComponents.values.single())
+            // The common path can include part or all of the package directory.
+            val sourceRoot =
+                try {
+                    unit?.storage?.orElse(null)?.sourceRoot?.toFile()
+                } catch (_: RuntimeException) {
+                    // JavaParser throws when the directory does not match the declared package.
+                    null
                 }
+            root = sourceRoot?.takeIf { commonPath?.startsWith(it) == true } ?: commonPath
         }
         if (root == null) {
             log.warn("Could not determine source root for {}", config.softwareComponents)
