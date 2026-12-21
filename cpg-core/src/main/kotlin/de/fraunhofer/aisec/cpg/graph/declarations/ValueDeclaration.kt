@@ -50,7 +50,7 @@ abstract class ValueDeclaration : Declaration(), HasType, HasMemoryAddress, HasM
 
     /** Whether this local variable or parameter is used outside the function that declares it. */
     @PopulatedByPass(NonLocalVariablesIdentificationPass::class)
-    @DoNotPersist 
+    @DoNotPersist
     var isNonLocal: Boolean = false
 
     @DoNotPersist override var observerEnabled: Boolean = true
