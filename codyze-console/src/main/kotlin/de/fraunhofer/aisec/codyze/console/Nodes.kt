@@ -23,8 +23,6 @@
  *                    \______/ \__|       \______/
  *
  */
-@file:Suppress("CONTEXT_RECEIVERS_DEPRECATED")
-
 package de.fraunhofer.aisec.codyze.console
 
 import de.fraunhofer.aisec.codyze.AnalysisProject
