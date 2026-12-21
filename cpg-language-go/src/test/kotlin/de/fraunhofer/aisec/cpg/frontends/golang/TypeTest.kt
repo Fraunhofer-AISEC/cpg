@@ -25,11 +25,15 @@
  */
 package de.fraunhofer.aisec.cpg.frontends.golang
 
+import de.fraunhofer.aisec.cpg.evaluation.SizeEvaluator
+import de.fraunhofer.aisec.cpg.graph.*
+import de.fraunhofer.aisec.cpg.graph.types.PointerType
 import de.fraunhofer.aisec.cpg.test.analyze
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class TypeTest {
     @Test
@@ -47,5 +51,26 @@ class TypeTest {
             listOf("fmt.fmt", "fmt.some", "fmt.some"),
             types.map { it.name.toString() }.sorted(),
         )
+    }
+
+    @Test
+    fun testFixedSizeArrayLength() {
+        val topLevel = Path.of("src", "test", "resources", "golang")
+        val result =
+            analyze(listOf(topLevel.resolve("fixed_size_array.go").toFile()), topLevel, true) {
+                it.registerLanguage<GoLanguage>()
+            }
+        assertNotNull(result)
+
+        val buf = result.variables["buf"]
+        assertNotNull(buf)
+
+        val type = buf.type as? PointerType
+        assertNotNull(type, "expected buf's type to be a PointerType")
+        assertTrue(type.isArray)
+
+        val arrayLength = type.arrayLength
+        assertNotNull(arrayLength, "expected a fixed-size array to populate arrayLength")
+        assertEquals(32, (arrayLength.evaluate(SizeEvaluator()) as? Number)?.toInt())
     }
 }

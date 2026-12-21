@@ -269,7 +269,15 @@ class GoLanguageFrontend(ctx: TranslationContext, language: Language<GoLanguageF
                     return objectType(Name(type.sel.name, baseName))
                 }
                 is GoStandardLibrary.Ast.ArrayType -> {
-                    return typeOf(type.elt).array()
+                    val arrayType = typeOf(type.elt).array()
+                    // A fixed-size array (`[32]byte`, as opposed to a slice `[]byte`) carries its
+                    // length as a constant expression; record it on the resulting PointerType so a
+                    // consumer can recover the declared size later, the same way C/C++'s
+                    // CXXLanguageFrontend already does for `char buf[32]`.
+                    type.len?.let { len ->
+                        (arrayType as? PointerType)?.arrayLength = expressionHandler.handle(len)
+                    }
+                    return arrayType
                 }
                 is GoStandardLibrary.Ast.ChanType -> {
                     // Handle them similar to a map type (see below)
