@@ -49,7 +49,8 @@ import org.apache.commons.lang3.builder.ToStringBuilder
 abstract class ValueDeclaration : Declaration(), HasType, HasMemoryAddress, HasMemoryValue {
 
     /** Whether this local variable or parameter is used outside the function that declares it. */
-    @PopulatedByPass(NonLocalVariablesIdentificationPass::class) var isNonLocal: Boolean = false
+    @PopulatedByPass(NonLocalVariablesIdentificationPass::class)
+    @DoNotPersist var isNonLocal: Boolean = false
 
     @DoNotPersist override var observerEnabled: Boolean = true
 
