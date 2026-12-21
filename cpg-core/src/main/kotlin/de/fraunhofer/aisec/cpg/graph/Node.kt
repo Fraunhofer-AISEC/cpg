@@ -236,7 +236,7 @@ abstract class Node() :
         }
 
     /** The basic block this node belongs to. */
-    var basicBlock by unwrapping(Node::basicBlockEdges)
+    @get:JsonIgnore var basicBlock by unwrapping(Node::basicBlockEdges)
 
     /** Lazy backing field for [nextCDGEdges]. */
     private var _nextCDGEdges: ControlDependences<Node>? = null
@@ -344,6 +344,7 @@ abstract class Node() :
 
     /** Virtual property for accessing [prevDFGEdges] that are [functionSummary]-edges. */
     @DoNotPersist
+    @get:JsonIgnore
     @PopulatedByPass(DFGPass::class, PointsToPass::class)
     val prevFunctionSummaryDFG: List<Node>
         get() {
@@ -380,6 +381,7 @@ abstract class Node() :
 
     /** Virtual property for accessing [nextDFGEdges] that are [functionSummary]-edges. */
     @DoNotPersist
+    @get:JsonIgnore
     @PopulatedByPass(DFGPass::class, PointsToPass::class)
     val nextFunctionSummaryDFG: List<Node>
         get() {

@@ -82,6 +82,11 @@ dependencies {
     // project here, the build system would fail any task since it will not find a non-enabled
     // project.
     findProject(":cpg-language-cxx")?.also { integrationTestImplementation(it) }
+    findProject(":cpg-language-java")?.also { integrationTestImplementation(it) }
+    findProject(":cpg-language-go")?.also { integrationTestImplementation(it) }
+    findProject(":cpg-language-python")?.also { integrationTestImplementation(it) }
+    findProject(":cpg-language-ruby")?.also { integrationTestImplementation(it) }
+    findProject(":cpg-language-typescript")?.also { integrationTestImplementation(it) }
     integrationTestImplementation(project(":cpg-concepts"))
     implementation(project(":cpg-concepts"))
 

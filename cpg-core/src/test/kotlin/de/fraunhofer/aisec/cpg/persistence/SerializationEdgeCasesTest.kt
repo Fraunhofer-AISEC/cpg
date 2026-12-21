@@ -1,0 +1,406 @@
+/*
+ * Copyright (c) 2025, Fraunhofer AISEC. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ *                    $$$$$$\  $$$$$$$\   $$$$$$\
+ *                   $$  __$$\ $$  __$$\ $$  __$$\
+ *                   $$ /  \__|$$ |  $$ |$$ /  \__|
+ *                   $$ |      $$$$$$$  |$$ |$$$$\
+ *                   $$ |      $$  ____/ $$ |\_$$ |
+ *                   $$ |  $$\ $$ |      $$ |  $$ |
+ *                   \$$$$$   |$$ |      \$$$$$   |
+ *                    \______/ \__|       \______/
+ *
+ */
+package de.fraunhofer.aisec.cpg.persistence
+
+import de.fraunhofer.aisec.cpg.TranslationConfiguration
+import de.fraunhofer.aisec.cpg.TranslationResult
+import de.fraunhofer.aisec.cpg.frontends.TestLanguage
+import de.fraunhofer.aisec.cpg.graph.Node
+import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
+import de.fraunhofer.aisec.cpg.graph.declarations.Record
+import de.fraunhofer.aisec.cpg.graph.edges.Edge
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference
+import de.fraunhofer.aisec.cpg.graph.scopes.GlobalScope
+import de.fraunhofer.aisec.cpg.graph.scopes.RecordScope
+import de.fraunhofer.aisec.cpg.graph.scopes.Scope
+import de.fraunhofer.aisec.cpg.passes.DFGPass
+import de.fraunhofer.aisec.cpg.passes.SymbolResolver
+import de.fraunhofer.aisec.cpg.test.GraphExamples
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * Edge-case tests for the JSON (de)serialization round trip, beyond the basic "counts match" tests
+ * in [SerializationGapDemoTest]. These cover the cases most likely to break a graph serializer:
+ * cycles, cross-references (forward refs), parallel edges, edge identity, singletons, idempotency,
+ * and "empty" values.
+ */
+class SerializationEdgeCasesTest {
+
+    /** Two round trips must yield equal graphs (modulo node identity). */
+    private fun roundTripTwice(original: TranslationResult): TranslationResult =
+        deserializeFromJson(serializeToJson(deserializeFromJson(serializeToJson(original))))
+
+    // ---------------------------------------------------------------------------------------------
+    // Cycles / forward references
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * The EOG forms cycles (loop back-edges). A naive serializer/deserializer either
+     * stack-overflows or loses the back-edge. We assert the restored EOG count matches and no edge
+     * has a dangling (null) endpoint.
+     */
+    @Test
+    fun testEogCycleSurvivesRoundTrip() {
+        val original = GraphExamples.getWhileWithElseAndBreak()
+        val restored = deserializeFromJson(serializeToJson(original))
+
+        val originalEog = original.allChildrenWithOverlays<Node>().sumOf { it.nextEOGEdges.size }
+        val restoredEog = restored.allChildrenWithOverlays<Node>().sumOf { it.nextEOGEdges.size }
+        assertEquals(
+            originalEog,
+            restoredEog,
+            "EOG edge count must survive the round trip (cycles)",
+        )
+
+        val dangling =
+            restored
+                .allChildrenWithOverlays<Node>()
+                .flatMap { it.nextEOGEdges }
+                .count { it.start == null || it.end == null }
+        assertEquals(0, dangling, "no EOG edge may have a dangling (null) endpoint after relink")
+    }
+
+    /**
+     * `MemberAccess`/`Call` chains are forward references: a `Call.callee` (a Reference) is
+     * resolved by SymbolResolver *after* the AST is built, so it points "forward" to a declaration
+     * that appears later in the graph. This tests that such forward `refersTo` links survive.
+     */
+    @Test
+    fun testForwardReferenceRefersToSurvives() {
+        val original = GraphExamples.getVariables()
+        val restored = deserializeFromJson(serializeToJson(original))
+
+        val origByName =
+            original
+                .allChildrenWithOverlays<Reference>()
+                .filter { it.refersTo != null }
+                .associateBy { it.name.toString() }
+        val restByName =
+            restored
+                .allChildrenWithOverlays<Reference>()
+                .filter { it.refersTo != null }
+                .associateBy { it.name.toString() }
+
+        for ((name, origRef) in origByName) {
+            val restRef = restByName[name]
+            assertNotNull(
+                restRef,
+                "resolved reference '$name' must still be resolved after round trip",
+            )
+            assertEquals(
+                origRef.refersTo?.name.toString(),
+                restRef.refersTo?.name.toString(),
+                "refersTo target name for '$name' must match",
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Parallel edges & edge identity
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Two distinct edges between the same pair of nodes (parallel edges) must not be collapsed into
+     * one on restore. We assert the total edge count AND the distinct (start,end) pair count both
+     * match: if parallel edges were collapsed, the restored distinct-pair count would be lower than
+     * the original's.
+     */
+    @Test
+    fun testEdgeIdentitiesArePreserved() {
+        val original = GraphExamples.getShortcutClass()
+        val restored = deserializeFromJson(serializeToJson(original))
+
+        val originalEdges =
+            original.allChildrenWithOverlays<Node>().flatMap { it.nextDFGEdges.toList() }
+        val restoredEdges =
+            restored.allChildrenWithOverlays<Node>().flatMap { it.nextDFGEdges.toList() }
+
+        assertEquals(originalEdges.size, restoredEdges.size, "DFG edge count must match")
+
+        fun distinctPairs(edges: List<Edge<*>>) =
+            edges.map { it.start.name.toString() + "->" + it.end.name.toString() }.distinct().size
+        assertEquals(
+            distinctPairs(originalEdges),
+            distinctPairs(restoredEdges),
+            "distinct (start,end) edge pairs must be preserved (no collapse of parallel edges)",
+        )
+    }
+
+    /**
+     * An edge's own scalar properties (e.g. `EvaluationOrder.branch`) must round-trip, including
+     * the `null` branch (fall-through). This is the "three-valued" edge property case.
+     */
+    @Test
+    fun testEdgePropertyNullBranchSurvives() {
+        val original = GraphExamples.getShortcutClass()
+        val restored = deserializeFromJson(serializeToJson(original))
+
+        fun branchSignature(root: Node) =
+            root
+                .allChildrenWithOverlays<Node>()
+                .flatMap { it.nextEOGEdges }
+                .map { it.branch?.toString() ?: "null" }
+                .sorted()
+                .joinToString(",")
+
+        assertEquals(
+            branchSignature(original),
+            branchSignature(restored),
+            "EOG branch property multiset (incl. null) must survive the round trip",
+        )
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Singleton edges (EdgeSingletonList, e.g. astParent)
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * `astParent` is backed by an
+     * [de.fraunhofer.aisec.cpg.graph.edges.collections.EdgeSingletonList] (a singleton edge,
+     * pre-populated with a placeholder). Restoring it must not leave the placeholder behind, and
+     * must not throw by trying to `add` to a singleton. We assert every restored AST node's
+     * `astParent` points at a valid parent that lists the child back.
+     */
+    @Test
+    fun testAstParentSingletonRoundTrips() {
+        val original = GraphExamples.getVariables()
+        val restored = deserializeFromJson(serializeToJson(original))
+
+        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
+        val withParent =
+            restoredNodes
+                .filter { it is Record || it.astParent != null }
+                .filter { it.astParent != null }
+        assertTrue(withParent.isNotEmpty(), "expected some nodes with an astParent")
+
+        for (child in withParent) {
+            val parent = child.astParent!!
+            assertTrue(
+                restoredNodes.any { it === parent },
+                "astParent of '${child.name}' must be a node present in the restored graph",
+            )
+            assertTrue(
+                parent.astChildren?.any { it === child } == true,
+                "astParent of '${child.name}' must list the child among its astChildren",
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Scope object web
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * The scope web is node-keyed-but-not-via-edges: a node's `scope` points to a Scope, scopes
+     * form a parent tree, and `RecordScope.astNode` points back to the Record. This cycle (Record
+     * -> RecordScope -> Record) must survive.
+     */
+    @Test
+    fun testRecordScopeCycleSurvives() {
+        val original = GraphExamples.getVariables()
+        val restored = deserializeFromJson(serializeToJson(original))
+
+        // Scopes are not AST children; reach them via node.scope + the parent chain.
+        fun allScopes(root: Node): Set<Scope> =
+            root
+                .allChildrenWithOverlays<Node>()
+                .mapNotNull { it.scope }
+                .flatMap { generateSequence(it as Scope?) { s -> s.parent } }
+                .toSet()
+
+        val restoredScopes = allScopes(restored)
+        val recordScopes = restoredScopes.filter { it is RecordScope }
+        assertTrue(recordScopes.isNotEmpty(), "expected at least one RecordScope")
+
+        for (scope in recordScopes) {
+            val astNode = scope.astNode
+            assertNotNull(astNode, "RecordScope.astNode must be restored")
+            assertTrue(astNode is Record, "RecordScope.astNode should be a record declaration")
+        }
+
+        // Every node's scope must reach a GlobalScope through parent links (the scope tree is
+        // whole).
+        val globalReachable =
+            restored
+                .allChildrenWithOverlays<Node>()
+                .mapNotNull { it.scope }
+                .all { scope ->
+                    generateSequence(scope as Scope?) { it.parent }.any { it is GlobalScope }
+                }
+        assertTrue(globalReachable, "every scope must reach a GlobalScope via parent links")
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // dirtyNodes (node-keyed IdentityHashMap)
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * `dirtyNodes` is an `IdentityHashMap<Node, MutableList<KClass<out Pass<*>>>>`: node keys
+     * (identity) and KClass values. Round-trip must restore identity-keyed entries, and a node not
+     * in the map must stay absent (no spurious keys from broken `toString()` round-trips).
+     */
+    @Test
+    fun testDirtyNodesIdentityKeysAndNoSpuriousEntries() {
+        // Use a bare graph (no passes) so dirtyNodes starts empty and we control exactly which
+        // nodes are marked dirty.
+        val original =
+            GraphExamples.getShortcutClass(
+                TranslationConfiguration.builder().registerLanguage<TestLanguage>().build()
+            )
+        val nodes = original.allChildrenWithOverlays<Node>().toList()
+        assertTrue(nodes.size >= 2)
+        val dirtyNode = nodes[0]
+        val cleanNode = nodes[nodes.size / 2]
+        original.markDirty(dirtyNode, SymbolResolver::class)
+        original.markDirty(dirtyNode, DFGPass::class)
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
+        val restoredDirty = restoredNodes.first { it.name.toString() == dirtyNode.name.toString() }
+        val restoredClean = restoredNodes.first { it.name.toString() == cleanNode.name.toString() }
+
+        assertEquals(1, original.dirtyNodes.size, "sanity: original has 1 dirty key")
+        assertEquals(
+            1,
+            restored.dirtyNodes.size,
+            "restored dirtyNodes must have exactly the 1 key, no spurious entries",
+        )
+        assertTrue(
+            restored.dirtyNodes.containsKey(restoredDirty),
+            "dirty node must be a key (identity)",
+        )
+        assertFalse(restored.dirtyNodes.containsKey(restoredClean), "clean node must NOT be a key")
+        assertEquals(
+            2,
+            restored.dirtyNodes[restoredDirty]?.size,
+            "dirty node's pass list must round-trip",
+        )
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Idempotency: serialize(deserialize(serialize(x))) == deserialize(serialize(x))
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * A round trip must be idempotent: serializing the restored graph and deserializing again
+     * yields a graph with the same structural signature. This catches state that "leaks" across
+     * round trips (e.g. relinked fields that then serialize differently, or accumulating
+     * duplicates).
+     */
+    @Test
+    fun testRoundTripIsIdempotent() {
+        val original = GraphExamples.getShortcutClass()
+        val once = deserializeFromJson(serializeToJson(original))
+        val twice = roundTripTwice(original)
+
+        fun signature(root: Node): String {
+            val nodes = root.allChildrenWithOverlays<Node>()
+            return listOf(
+                    nodes.size,
+                    nodes.sumOf { it.nextEOGEdges.size },
+                    nodes.sumOf { it.nextDFGEdges.size },
+                    nodes.map { it.name.toString() }.sorted().joinToString("|"),
+                    nodes
+                        .flatMap { it.nextDFGEdges.toList() }
+                        .map { it.start.name.toString() + "->" + it.end.name.toString() }
+                        .distinct()
+                        .size,
+                    nodes.count { it is Reference && it.refersTo != null },
+                )
+                .joinToString(",")
+        }
+
+        assertEquals(signature(once), signature(twice), "round trip must be idempotent")
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // "Empty" values: a graph with no pass-computed edges
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * A graph built *without* the default passes has no EOG/DFG/CDG edges and no symbol resolution.
+     * This must round-trip without error and preserve the bare AST. It guards against the relinker
+     * assuming pass output always exists (e.g. null-checks on empty edge collections).
+     */
+    @Test
+    fun testBareAstWithoutPassesRoundTrips() {
+        val original =
+            GraphExamples.getShortcutClass(
+                TranslationConfiguration.builder().registerLanguage<TestLanguage>().build()
+            )
+        // Sanity: truly no pass output.
+        assertEquals(0, original.allChildrenWithOverlays<Node>().sumOf { it.nextEOGEdges.size })
+
+        val restored = deserializeFromJson(serializeToJson(original))
+
+        assertEquals(
+            original.allChildrenWithOverlays<Node>().map { it.name.toString() }.sorted(),
+            restored.allChildrenWithOverlays<Node>().map { it.name.toString() }.sorted(),
+            "bare AST node names must survive",
+        )
+        assertEquals(
+            original.allChildrenWithOverlays<Node>().size,
+            restored.allChildrenWithOverlays<Node>().size,
+            "bare AST node count must survive",
+        )
+        assertEquals(
+            0,
+            restored.allChildrenWithOverlays<Node>().sumOf { it.nextEOGEdges.size },
+            "restored bare graph must still have no EOG edges",
+        )
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Null / unset scalar references
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * A [Reference] that was *not* resolved (refersTo == null) in the original must stay null after
+     * restore — it must not be silently filled with a wrong target or a placeholder. We use the
+     * shortcut example which has an unresolved reference (`System` / `UNKNOWN.println`).
+     */
+    @Test
+    fun testUnresolvedReferenceStaysNull() {
+        val original = GraphExamples.getShortcutClass()
+        val origUnresolved =
+            original.allChildrenWithOverlays<Reference>().filter { it.refersTo == null }
+        assertTrue(origUnresolved.isNotEmpty(), "expected at least one unresolved reference")
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restUnresolved =
+            restored.allChildrenWithOverlays<Reference>().filter { it.refersTo == null }
+
+        assertEquals(
+            origUnresolved.map { it.name.toString() }.sorted(),
+            restUnresolved.map { it.name.toString() }.sorted(),
+            "unresolved references must stay unresolved (null), matched by name",
+        )
+    }
+}

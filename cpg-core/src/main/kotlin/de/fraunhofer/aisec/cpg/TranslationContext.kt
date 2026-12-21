@@ -28,6 +28,7 @@ package de.fraunhofer.aisec.cpg
 import com.fasterxml.jackson.annotation.JsonIdentityInfo
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonMerge
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import de.fraunhofer.aisec.cpg.TranslationManager.AdditionalSource
 import de.fraunhofer.aisec.cpg.TranslationManager.Companion.log
@@ -148,5 +149,22 @@ open class TranslationContext(
      */
     internal object EmptyTranslationContext : TranslationContext()
 
-    val executedFrontends = mutableSetOf<LanguageFrontend<*, *>>()
+    /**
+     * The set of language frontends that were executed during translation. These hold parsing state
+     * (handlers, dialects, AST caches) that is not graph metadata and cannot be round-tripped
+     * through JSON (some frontends depend on third-party parser libraries such as Eclipse CDT).
+     * Instead, only the frontend's [Language] is persisted (see [executedFrontendLanguages]) and
+     * the frontend is reinstantiated on deserialization via [Language.newFrontend].
+     */
+    @get:JsonIgnore val executedFrontends = mutableSetOf<LanguageFrontend<*, *>>()
+
+    /**
+     * The [Language] nodes of [executedFrontends], serialized as `@id` references so the frontends
+     * can be reinstantiated on deserialization. Each [Language] is already a [Node] in the graph,
+     * so Jackson emits a bare object-id string rather than a full object. The read path resolves
+     * these ids and calls [Language.newFrontend] (see [relinkTranslationContext]).
+     */
+    @get:JsonProperty("executedFrontendLanguages")
+    val executedFrontendLanguages: List<Language<*>>
+        get() = executedFrontends.map { it.language }
 }
