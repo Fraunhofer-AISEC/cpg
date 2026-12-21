@@ -111,7 +111,8 @@ class DFGTest {
 
         assertEquals(1, a6.prevDFG.size)
         assertTrue(a6.prevDFG.contains(bJoin))
-        assertEquals(2, bJoin.prevDFG.size)
+        // b2, b3 and the declaration of b (READ edge)
+        assertEquals(3, bJoin.prevDFG.size)
         // The b which got assigned 2 flows to the b in line 6
         assertTrue(bJoin.prevDFG.contains(b2))
         // The b which got assigned 3 flows to the b in line 6
@@ -179,8 +180,8 @@ class DFGTest {
     }
 
     /**
-     * A write access on a reference to a local (non-global) variable has to get its DFG edge to
-     * the declaration, regardless of which other passes are registered.
+     * A write access on a reference to a local (non-global) variable gets its DFG edge to the
+     * declaration in the default pass configuration.
      */
     @Test
     @Throws(Exception::class)
@@ -197,7 +198,6 @@ class DFGTest {
 
         assertEquals(AccessValues.WRITE, lhsA.access)
 
-        // This configuration registers the PointsToPass, but it does not create this edge.
         assertTrue(lhsA.nextDFG.contains(varA))
         assertTrue(varA.prevDFG.contains(lhsA))
     }
@@ -344,7 +344,8 @@ class DFGTest {
         assertTrue(dfgNodes.contains(l0))
         assertTrue(dfgNodes.contains(l1))
         assertTrue(dfgNodes.contains(l2))
-        assertFalse(dfgNodes.contains(l3))
+        // The declaration of a bridges the write references (including a = 3) into the trace
+        assertTrue(dfgNodes.contains(l3))
     }
 
     @Test
@@ -401,7 +402,8 @@ class DFGTest {
 
         val a4 = ab.prevDFG.first { it is Reference }
         assertTrue(literal4.nextDFG.contains(a4))
-        assertEquals(1, ab.prevDFG.size)
+        // a4 and the declaration of a (READ edge)
+        assertEquals(2, ab.prevDFG.size)
     }
 
     @Test
@@ -419,11 +421,9 @@ class DFGTest {
         val a2 = result.refs[{ it.access == AccessValues.WRITE }]
         assertNotNull(a2)
         assertTrue(literal2.nextDFG.contains(a2))
-        assertEquals(
-            1,
-            a2.nextDFG.size,
-        ) // Outgoing DFG Edges only to the Reference in the assignment to b
-        assertEquals(b.initializer!!, a2.nextDFG.first())
+        // The declaration of a (WRITE edge) and the Reference in the assignment to b
+        assertEquals(2, a2.nextDFG.size)
+        assertTrue(a2.nextDFG.contains(b.initializer!!))
 
         val refersTo = a2.getRefersToAs(Variable::class.java)
         assertNotNull(refersTo)
@@ -483,11 +483,12 @@ class DFGTest {
         assertTrue(literal11.nextDFG.contains(a11))
         assertEquals(1, literal12.nextDFG.size)
         assertTrue(literal12.nextDFG.contains(a12))
-        assertEquals(1, a.prevDFG.size)
+        // The initializer and the three write references (WRITE edges)
+        assertEquals(4, a.prevDFG.size)
         assertTrue(a.prevDFG.contains(literal0))
-        assertFalse(a.prevDFG.contains(a10))
-        assertFalse(a.prevDFG.contains(a11))
-        assertFalse(a.prevDFG.contains(a12))
+        assertTrue(a.prevDFG.contains(a10))
+        assertTrue(a.prevDFG.contains(a11))
+        assertTrue(a.prevDFG.contains(a12))
 
         assertEquals(1, ab.nextDFG.size)
         assertTrue(ab.nextDFG.contains(b))
@@ -519,8 +520,9 @@ class DFGTest {
         val varA = findByUniqueName(result.variables, "a")
         assertNotNull(varA)
         // The variable can flow to lines 19, 23, 24, 26, 31, 34 without modifications.
-        assertEquals(6, varA.nextDFG.size)
-        assertEquals(1, varA.prevDFG.size) // Only the initializer should flow there.
+        assertEquals(7, varA.nextDFG.size)
+        // Initializer and the write references: 5 assignment LHS and the -- operand
+        assertEquals(7, varA.prevDFG.size)
     }
 
     @Test

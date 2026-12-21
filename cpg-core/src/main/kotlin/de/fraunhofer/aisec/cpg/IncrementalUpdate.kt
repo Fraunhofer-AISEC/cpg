@@ -69,7 +69,6 @@ import de.fraunhofer.aisec.cpg.passes.SccPass
 import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.passes.TypeHierarchyResolver
 import de.fraunhofer.aisec.cpg.passes.TypeResolver
-import de.fraunhofer.aisec.cpg.passes.isGlobal
 import de.fraunhofer.aisec.cpg.passes.markDirty
 import kotlin.reflect.KClass
 import org.slf4j.LoggerFactory
@@ -298,25 +297,24 @@ private fun reconcileExistingUsagesWithNewSymbols(
 
     // Mirrors DFGPass's own private `runsPointsToPassOrCfsDFG` field (negated): true iff neither
     // ControlFlowSensitiveDFGPass nor PointsToPass is registered, i.e. DFGPass itself would own
-    // attaching argument/parameter edges, function-summary-derived edges (via
-    // connectInferredCallArguments), and global-reference read/write edges, rather than leaving
-    // that to one of those two passes. Threaded through to [attachStandardDfgEdges]/
-    // [attachReferenceDfgEdges] so the direct-attach graph surgery below gates on the exact same
-    // condition DFGPass itself would.
+    // attaching argument/parameter edges and function-summary-derived edges (via
+    // connectInferredCallArguments), rather than leaving that to one of those two passes. Threaded
+    // through to [attachStandardDfgEdges] so the direct-attach graph surgery below gates on the
+    // exact same condition DFGPass itself would.
     //
     // When this is `false` (the actual default configuration, since
     // TranslationConfiguration.Builder.defaultPasses() always registers PointsToPass unless
-    // explicitly configured for ControlFlowSensitiveDFGPass instead), attachStandardDfgEdges/
-    // attachReferenceDfgEdges deliberately do NOT attach the argument/parameter or
-    // global-reference edges, and this file deliberately does NOT mark the caller dirty for
-    // PointsToPass/ControlFlowSensitiveDFGPass as a fallback either: unlike DFGPass, correctly
+    // explicitly configured for ControlFlowSensitiveDFGPass instead), attachStandardDfgEdges
+    // deliberately does NOT attach the argument/parameter edges, and this file deliberately does
+    // NOT mark the caller dirty for PointsToPass/ControlFlowSensitiveDFGPass as a fallback either:
+    // unlike DFGPass, correctly
     // re-running either of those two passes on an already-processed function would require first
     // deleting the edges it previously computed for that function -- which those passes do not
     // support doing selectively -- so a partial rerun could not be relied on to produce a correct
     // (rather than duplicated/inconsistent) result. This is a known, deliberately accepted gap: a
-    // reconciled call/reference's argument/parameter-level or global-reference DFG edges are
-    // simply never computed by the incremental path in this configuration, not even after
-    // runDirtyPasses. It matches this project's existing, already-documented stance that
+    // reconciled call's argument/parameter-level DFG edges are simply never computed by the
+    // incremental path in this configuration, not even after runDirtyPasses. It matches this
+    // project's existing, already-documented stance that
     // PointsToPass/ControlFlowSensitiveDFGPass do not compose with partial/incremental rerun.
     val dfgHandlesArgumentEdgesItself =
         registeredPasses.none {
@@ -350,12 +348,7 @@ private fun reconcileExistingUsagesWithNewSymbols(
             pointsToPassRegistered,
         )
     val detachedByReferences =
-        reconcileReferences(
-            candidateReferences,
-            byName,
-            result.finalCtx.scopeManager,
-            dfgHandlesArgumentEdgesItself,
-        )
+        reconcileReferences(candidateReferences, byName, result.finalCtx.scopeManager)
 
     return detachedByCalls || detachedByReferences
 }
@@ -802,7 +795,6 @@ private fun reconcileReferences(
     candidateReferences: List<Reference>,
     byName: Map<Symbol, List<Declaration>>,
     scopeManager: ScopeManager,
-    dfgHandlesArgumentEdgesItself: Boolean,
 ): Boolean {
     var detachedAnyStub = false
 
@@ -839,9 +831,8 @@ private fun reconcileReferences(
         ref.refersTo = realCandidate
         // Attach the read/write DFG edge(s) DFGPass.handleReference would attach for this
         // resolution directly, rather than marking DFGPass dirty for the caller -- see
-        // markCallerDirtyForSymbolResolver and attachReferenceDfgEdges's doc for why (and for the
-        // accepted gap when dfgHandlesArgumentEdgesItself is false).
-        attachReferenceDfgEdges(ref, realCandidate, dfgHandlesArgumentEdgesItself)
+        // markCallerDirtyForSymbolResolver and attachReferenceDfgEdges's doc for why.
+        attachReferenceDfgEdges(ref, realCandidate)
         markCallerDirtyForSymbolResolver(ref)
 
         if (inferredTarget != null && inferredTarget.usages.isEmpty()) {
@@ -889,10 +880,9 @@ private fun reconcileReferences(
  * is left exactly as it was.
  *
  * Note this function never marks [PointsToPass]/[ControlFlowSensitiveDFGPass] dirty either, not
- * even as a narrower, function-level fallback for the case [attachStandardDfgEdges]/
- * [attachReferenceDfgEdges] deliberately skip (`dfgHandlesArgumentEdgesItself == false`) -- see
- * those functions' docs for why that gap is intentionally left as-is rather than papered over with
- * a dirty-marking fallback.
+ * even as a narrower, function-level fallback for the case [attachStandardDfgEdges] deliberately
+ * skips (`dfgHandlesArgumentEdgesItself == false`) -- see its doc for why that gap is intentionally
+ * left as-is rather than papered over with a dirty-marking fallback.
  */
 private fun ScopeManager.registerInGlobalScope(declaration: Declaration) {
     val global = globalScope
@@ -1030,28 +1020,8 @@ private fun attachFunctionSummaryDerivedDfgEdges(candidate: Function, call: Call
  * The ADD-direction counterpart of [tearDownReferenceDfgEdges]: attaches exactly the read and/or
  * write DFG edge(s) [de.fraunhofer.aisec.cpg.passes.DFGPass.handleReference] would attach for [ref]
  * now that it resolves to [target], depending on [Reference.access].
- *
- * Gated exactly like DFGPass's own check (`isGlobal(it) || !runsPointsToPassOrCfsDFG`, see
- * [de.fraunhofer.aisec.cpg.passes.DFGPass.handleReference]): if [target] is not global/non-local
- * AND either ControlFlowSensitiveDFGPass or PointsToPass is registered
- * ([dfgHandlesArgumentEdgesItself] is `false`, the actual default configuration), DFGPass itself
- * would not attach these edges either -- that becomes one of those two passes' job instead.
- *
- * **Known, deliberately accepted limitation**: unlike [attachStandardDfgEdges]'s "invoked function
- * flows into the call" edge (attached unconditionally regardless of
- * [dfgHandlesArgumentEdgesItself]), a [ref] whose [target] is not global/non-local gets NO edge at
- * all here when [dfgHandlesArgumentEdgesItself] is `false`, and this function deliberately does NOT
- * fall back to marking the caller dirty for PointsToPass/ControlFlowSensitiveDFGPass either -- see
- * [attachStandardDfgEdges]'s doc for why (the same reasoning applies here: neither pass supports
- * having its previously-computed edges for an already-processed function selectively deleted before
- * a partial rerun, so such a rerun cannot be relied on to produce a correct result).
  */
-private fun attachReferenceDfgEdges(
-    ref: Reference,
-    target: Declaration,
-    dfgHandlesArgumentEdgesItself: Boolean,
-) {
-    if (!isGlobal(target) && !dfgHandlesArgumentEdgesItself) return
+private fun attachReferenceDfgEdges(ref: Reference, target: Declaration) {
     when (ref.access) {
         AccessValues.WRITE -> ref.nextDFGEdges += target
         AccessValues.READ -> ref.prevDFGEdges += Dataflow(start = target, end = ref)
@@ -1066,8 +1036,7 @@ private fun attachReferenceDfgEdges(
  * Removes the DFG edges [de.fraunhofer.aisec.cpg.passes.DFGPass.handleReference] attaches for a
  * [Reference] resolved to [stub] (see there): the read edge (`stub -> ref`) and/or the write edge
  * (`ref -> stub`), depending on [Reference.access]. Safe to call even if neither edge was ever
- * attached (e.g. because DFGPass's own `isGlobal`/`runsPointsToPassOrCfsDFG` gating skipped it) --
- * `removeIf` on an edge list that does not contain a matching edge is simply a no-op.
+ * attached -- `removeIf` on an edge list that does not contain a matching edge is simply a no-op.
  */
 private fun tearDownReferenceDfgEdges(stub: Declaration, ref: Reference) {
     ref.nextDFGEdges.removeIf { it.end === stub }
