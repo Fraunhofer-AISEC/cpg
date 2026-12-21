@@ -483,17 +483,13 @@ open class DFGPass(ctx: TranslationContext) : ComponentPass(ctx) {
      * - For a combined read and write, both edges for data flows are added.
      */
     protected open fun handleReference(node: Reference) {
-        // We only do this for global references, the rest will be done by the PointsToPass (if it
-        // will be run)
         node.refersTo?.let {
-            if (isGlobal(it) || !runsPointsToPassOrCfsDFG) {
-                when (node.access) {
-                    AccessValues.WRITE -> node.nextDFGEdges += it
-                    AccessValues.READ -> node.prevDFGEdges += Dataflow(start = it, end = node)
-                    else -> {
-                        node.nextDFGEdges += it
-                        node.prevDFGEdges += Dataflow(start = it, end = node)
-                    }
+            when (node.access) {
+                AccessValues.WRITE -> node.nextDFGEdges += it
+                AccessValues.READ -> node.prevDFGEdges += Dataflow(start = it, end = node)
+                else -> {
+                    node.nextDFGEdges += it
+                    node.prevDFGEdges += Dataflow(start = it, end = node)
                 }
             }
         }

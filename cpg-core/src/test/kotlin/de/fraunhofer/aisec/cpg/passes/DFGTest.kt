@@ -178,6 +178,30 @@ class DFGTest {
         assertTrue(binaryOperatorAddition.nextDFG.contains(lhsA))
     }
 
+    /**
+     * A write access on a reference to a local (non-global) variable has to get its DFG edge to
+     * the declaration, regardless of which other passes are registered.
+     */
+    @Test
+    @Throws(Exception::class)
+    fun testWriteReferenceToNonGlobalVariable() {
+        val result = GraphExamples.getDelayedAssignmentAfterRHS()
+
+        val assign = findByUniqueName(result.allChildren<Assign>(), "=")
+        assertNotNull(assign)
+        val lhsA = assign.lhs.first() as Reference
+
+        // "a" is declared inside the method body, so it is neither a field nor a parameter.
+        val varA = findByUniqueName(result.variables, "a")
+        assertNotNull(varA)
+
+        assertEquals(AccessValues.WRITE, lhsA.access)
+
+        // This configuration registers the PointsToPass, but it does not create this edge.
+        assertTrue(lhsA.nextDFG.contains(varA))
+        assertTrue(varA.prevDFG.contains(lhsA))
+    }
+
     /** Test DFG when ReadWrite access occurs, such as compound operators or unary operators. */
     @Test
     @Throws(Exception::class)
