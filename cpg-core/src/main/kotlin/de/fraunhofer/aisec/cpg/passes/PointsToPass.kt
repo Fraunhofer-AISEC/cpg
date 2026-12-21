@@ -495,6 +495,7 @@ fun isGlobal(node: Node): Boolean {
         is Variable -> {
             node.isGlobal || node.isNonLocal
         }
+        is Parameter -> node.isNonLocal
         is MemberAccess -> isGlobal(node.base)
         is PointerDereference,
         is PointerReference -> {
@@ -504,11 +505,7 @@ fun isGlobal(node: Node): Boolean {
                 )
             isGlobal(input)
         }
-        is Reference -> {
-            node.refersTo is Function ||
-                (node.refersTo as? Variable)?.isGlobal == true ||
-                (node.refersTo as? Variable)?.isNonLocal == true
-        }
+        is Reference -> node.refersTo?.let(::isGlobal) == true
         is MemoryAddress -> node.isGlobal
         is Function -> true
         else -> false
