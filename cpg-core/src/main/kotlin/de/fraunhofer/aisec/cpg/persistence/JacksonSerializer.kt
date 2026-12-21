@@ -28,6 +28,7 @@ package de.fraunhofer.aisec.cpg.persistence
 import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonIdentityInfo
 import com.fasterxml.jackson.annotation.JsonIdentityReference
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import com.fasterxml.jackson.annotation.PropertyAccessor
@@ -45,6 +46,8 @@ import com.fasterxml.jackson.databind.deser.DeserializationProblemHandler
 import com.fasterxml.jackson.databind.deser.ResolvableDeserializer
 import com.fasterxml.jackson.databind.deser.SettableBeanProperty
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer
+import com.fasterxml.jackson.databind.introspect.AnnotatedMember
+import com.fasterxml.jackson.databind.introspect.NopAnnotationIntrospector
 import com.fasterxml.jackson.databind.jsontype.TypeSerializer
 import com.fasterxml.jackson.databind.module.SimpleKeyDeserializers
 import com.fasterxml.jackson.databind.module.SimpleModule
@@ -87,6 +90,7 @@ import java.util.IdentityHashMap
 import kotlin.reflect.KClass
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.isAccessible
+import kotlin.reflect.jvm.javaField
 import kotlin.uuid.Uuid
 
 /**
@@ -540,6 +544,23 @@ private class IdentitySerializerProvider : DefaultSerializerProvider {
     override fun _createObjectIdMap(): MutableMap<Any?, WritableObjectId> = IdentityHashMap()
 }
 
+/**
+ * A Jackson [AnnotationIntrospector] that treats CPG's [DoNotPersist] annotation as if it were
+ * [JsonIgnore]. This prevents regenerable caches (e.g. [Scope.objectTypeCache], [Scope.symbols])
+ * and other `@DoNotPersist` properties from being serialized. Without this, `explore()` would
+ * follow these properties and pull in nodes from other [TranslationResult] instances via shared
+ * nodes (e.g. [UnknownType], whose companion cache keys on [Language.equals()], which treats two
+ * same-class Language instances as equal).
+ */
+private class DoNotPersistIntrospector : NopAnnotationIntrospector() {
+    override fun hasIgnoreMarker(m: AnnotatedMember?): Boolean {
+        if (m == null) return false
+        // Check for @DoNotPersist on the member or its declaring class.
+        return m.hasAnnotation(DoNotPersist::class.java) ||
+            m.declaringClass?.isAnnotationPresent(DoNotPersist::class.java) == true
+    }
+}
+
 fun serializeToJson(translationResult: TranslationResult): String {
     // The write path uses the Kotlin module and getter-based visibility so that the
     // `@get:`-targeted
@@ -603,6 +624,51 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
     // edges in those collections would be silently skipped.
     val kClass = this::class as KClass<Node>
     kClass.memberProperties.forEach { prop ->
+        // Skip properties annotated with @JsonIdentityReference(alwaysAsId = true): these are
+        // always serialized as bare @id references, so the referenced nodes do not need to be
+        // discovered through this path. Following them would traverse back-references (e.g.
+        // Scope.astNode) that can cross TranslationResult boundaries via shared nodes (e.g.
+        // UnknownType, whose companion cache keys on Language.equals(), which treats two
+        // same-class Language instances as equal).
+        //
+        // We must check the Java getter because Kotlin's KProperty.annotations does not expose
+        // Jackson annotations placed on the getter via @get:...
+        val javaField = prop.javaField
+        // Skip properties annotated with @JsonIgnore or @DoNotPersist: they are not serialized
+        // (the DoNotPersistIntrospector treats @DoNotPersist as @JsonIgnore), so following them
+        // in explore() would pull in nodes through non-serializable paths (e.g. methods,
+        // calledBy, objectTypeCache, symbols) that can cross TranslationResult boundaries via
+        // shared nodes (e.g. UnknownType, whose companion cache keys on Language.equals()).
+        if (javaField?.isAnnotationPresent(JsonIgnore::class.java) == true) {
+            return@forEach
+        }
+        if (javaField?.isAnnotationPresent(DoNotPersist::class.java) == true) {
+            return@forEach
+        }
+        // Skip properties annotated with @JsonIdentityReference(alwaysAsId = true): these are
+        // always serialized as bare @id references, so the referenced nodes do not need to be
+        // discovered through this path. Following them would traverse back-references (e.g.
+        // Scope.astNode) that can cross TranslationResult boundaries via shared nodes (e.g.
+        // UnknownType, whose companion cache keys on Language.equals(), which treats two
+        // same-class Language instances as equal).
+        //
+        // We must check the Java field because Kotlin's KProperty.annotations does not expose
+        // Jackson annotations placed on the property or field.
+        val skipProperty =
+            javaField?.isAnnotationPresent(JsonIdentityReference::class.java) == true &&
+                javaField.getAnnotation(JsonIdentityReference::class.java).alwaysAsId
+        if (skipProperty) {
+            return@forEach
+        }
+        // Skip the 'scope' property on Type nodes: some types (e.g. UnknownType) are cached
+        // globally (via Language.equals(), which treats two same-class Language instances as
+        // equal), so their 'scope' may point into another TranslationResult's scope tree.
+        // Following it would pull in that graph's entire declaration set via
+        // GlobalScope.symbols. Scope nodes are still discovered through non-Type paths (e.g.
+        // Function.scope → FunctionScope → GlobalScope).
+        if (this is de.fraunhofer.aisec.cpg.graph.types.Type && prop.name == "scope") {
+            return@forEach
+        }
         prop.isAccessible = true
         val value =
             try {
@@ -807,6 +873,20 @@ fun deserializeFromJson(json: String): TranslationResult {
             ?: error("Deserialized graph contained no TranslationResult to return.")
     val resultJson = nodesJson.firstOrNull { registry.lookup(it.id) === result }
     if (resultJson != null) {
+        // If finalCtx was not populated during phase 1 (e.g. because the TranslationResult was
+        // created via Unsafe.allocateInstance, bypassing the constructor), try to deserialize
+        // it from the nested JSON now.
+        if (result.finalCtx == null) {
+            val ctxJson = resultJson.get("finalCtx")
+            if (ctxJson != null) {
+                try {
+                    result.finalCtx =
+                        objectMapper.treeToValue(ctxJson, TranslationContext::class.java)
+                } catch (_: Exception) {
+                    // Best-effort: relinkTranslationContext will handle the null case.
+                }
+            }
+        }
         relinkTranslationContext(result, resultJson, registry, objectMapper)
     }
 
@@ -1606,23 +1686,40 @@ private fun relinkTranslationContext(
     val ctx = result.finalCtx
     val ctxJson = resultJson.get("finalCtx") ?: return
 
+    // If finalCtx was not populated during phase 1 (e.g. TranslationResult was created via
+    // Unsafe.allocateInstance), deserialize it now from the nested JSON.
+    val ctxNonNull =
+        if (ctx != null) {
+            ctx
+        } else {
+            try {
+                objectMapper.treeToValue(ctxJson, TranslationContext::class.java)?.also {
+                    result.finalCtx = it
+                }
+            } catch (e: Exception) {
+                log.debug("Could not deserialize finalCtx: {}", e.message)
+                null
+            }
+        }
+    if (ctxNonNull == null) return
+
     // --- TranslationContext fields ---
 
     // availableLanguages: List<Language<*>> (val with immutable backing list)
     val langIds = ctxJson.get("availableLanguages")?.takeIf { it.isArray }
     if (langIds != null) {
         val languages = langIds.mapNotNull { registry.lookup(it.asText()) as? Language<*> }
-        setField(ctx, "availableLanguages", languages)
+        setField(ctxNonNull, "availableLanguages", languages)
     }
 
     // currentComponent: Component? (var)
     val compId = ctxJson.get("currentComponent")?.takeIf { it.isTextual }?.asText()
     if (compId != null) {
-        setField(ctx, "currentComponent", registry.lookup(compId) as? Component)
+        setField(ctxNonNull, "currentComponent", registry.lookup(compId) as? Component)
     }
 
     // --- ScopeManager fields ---
-    val scopeManager = ctx.scopeManager
+    val scopeManager = ctxNonNull.scopeManager
     val smJson = ctxJson.get("scopeManager")
     if (smJson != null) {
         // globalScope: GlobalScope (val — final field, settable via reflection now that Jackson
@@ -1641,8 +1738,8 @@ private fun relinkTranslationContext(
         }
     }
 
-    // Ensure the scope manager's ctx back-reference points to the restored context.
-    setField(scopeManager, "ctx", ctx)
+    // Ensure the scope manager's ctxNonNull back-reference points to the restored context.
+    setField(scopeManager, "ctxNonNull", ctxNonNull)
 
     // Rebuild the scope manager's internal lookup maps from the already-restored scope tree.
     // These maps (scopeMap, nameScopeMap) are private and not serialized, but they can be
@@ -1650,7 +1747,7 @@ private fun relinkTranslationContext(
     rebuildScopeManagerMaps(scopeManager, registry)
 
     // --- TypeManager fields ---
-    val typeManager = ctx.typeManager
+    val typeManager = ctxNonNull.typeManager
     val tmJson = ctxJson.get("typeManager")
     if (tmJson != null) {
         // resolvedTypes: IdentitySet<Type> (val, mutable)
@@ -1669,7 +1766,7 @@ private fun relinkTranslationContext(
         for (langIdNode in frontendLangIds) {
             val language = registry.lookup(langIdNode.asText()) as? Language<*>
             if (language != null) {
-                ctx.executedFrontends.add(language.newFrontend(ctx))
+                ctxNonNull.executedFrontends.add(language.newFrontend(ctxNonNull))
             }
         }
     }

@@ -23,8 +23,6 @@
  *                    \______/ \__|       \______/
  *
  */
-@file:Suppress("CONTEXT_RECEIVERS_DEPRECATED")
-
 package de.fraunhofer.aisec.cpg.helpers
 
 import de.fraunhofer.aisec.cpg.ScopeManager
@@ -87,6 +85,7 @@ object SubgraphWalker {
      * @param classType the class type
      * @return its fields, including the ones from its superclass
      */
+    @Synchronized
     fun getAllEdgeFields(classType: Class<*>): Collection<Field> {
         if (classType.superclass != null) {
             val cacheKey = classType.name
@@ -693,8 +692,12 @@ fun SubgraphWalker.ScopedWalker<Node>.replace(
             eogPass.cleanup()
         }
 
-        // Also move over any type observers
-        old.typeObservers.forEach {
+        // Also move over any type observers. We need to iterate over a snapshot (copy) of the
+        // observers here, since unregisterTypeObserver structurally mutates the very
+        // (IdentityHashMap-backed) typeObservers set we would otherwise be iterating over directly,
+        // which throws a ConcurrentModificationException as soon as there is more than one
+        // observer.
+        old.typeObservers.toList().forEach {
             old.unregisterTypeObserver(it)
             new.registerTypeObserver(it)
         }

@@ -30,6 +30,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Declaration
 import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.FieldDataflowGranularity
 import de.fraunhofer.aisec.cpg.graph.edges.flows.PartialDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.expressions.PointerReference
 import de.fraunhofer.aisec.cpg.test.*
 import java.io.File
 import kotlin.test.Test
@@ -80,5 +81,35 @@ class CDataflowTest {
                 .toSet()
 
         assertEquals(setOf<Declaration>(i, j), fields)
+    }
+
+    /**
+     * Regression test for #3111: a self-referential address-of reassignment in a loop must not grow
+     * the assigned pointer chain without bound. The `&` (PointerReference) wraps every propagated
+     * type in one more pointer layer per lap around the loop's dataflow cycle.
+     */
+    @Test
+    fun testPointerReassignment() {
+        val file = File("src/test/resources/pointer_reassignment.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+            }
+        assertNotNull(tu)
+
+        val f = tu.functions["f"]
+        assertNotNull(f)
+
+        // Each lap around the loop's dataflow cycle wraps the propagated type in one more pointer
+        // layer until the assigned types reach the bound of 16 (MAX_POINTER_CHAIN_DEPTH, internal
+        // to cpg-core and thus not referenceable here). Asserting the exact maximum shows that the
+        // growth path is exercised; the literal is deliberate - if the constant ever changes, this
+        // regression test should fail and be revisited.
+        val addressOf = tu.allChildren<PointerReference>().single()
+        assertEquals(
+            16,
+            addressOf.assignedTypes.maxOf { pointerChainDepth(it) },
+            "unexpected pointer chains: ${addressOf.assignedTypes.map { it.name }}",
+        )
     }
 }

@@ -36,7 +36,6 @@ import de.fraunhofer.aisec.cpg.frontends.HasStructs
 import de.fraunhofer.aisec.cpg.frontends.Language
 import de.fraunhofer.aisec.cpg.graph.Name
 import de.fraunhofer.aisec.cpg.graph.Node
-import de.fraunhofer.aisec.cpg.graph.calls
 import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
@@ -45,6 +44,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.invoke
 import de.fraunhofer.aisec.cpg.graph.methods
+import de.fraunhofer.aisec.cpg.graph.objectType
 import de.fraunhofer.aisec.cpg.graph.scopes.GlobalScope
 import de.fraunhofer.aisec.cpg.graph.scopes.NameScope
 import de.fraunhofer.aisec.cpg.graph.scopes.NamespaceScope
@@ -190,8 +190,19 @@ internal fun Pass<*>.tryVariableInference(ref: Reference): Variable? {
     } else if (ref.name.isQualified()) {
         // For now, we only infer globals at the top-most global level, i.e., no globals in
         // namespaces
-        val extractedScope = scopeManager.extractScope(ref, ref.language)
-        when (val scope = extractedScope?.scope) {
+        var scope = scopeManager.extractScope(ref, ref.language)?.scope
+
+        // A static access (e.g., `java.lang.Integer.MAX_VALUE` in Java) refers to a field of the
+        // record that is named by its parent. If this record is not part of our graph, we infer it
+        val parentName = ref.name.parent
+        if (scope == null && ref.isStaticAccess && parentName != null) {
+            scope =
+                tryRecordInference(ref.objectType(parentName), ref)?.let {
+                    scopeManager.lookupScope(it)
+                }
+        }
+
+        when (scope) {
             is NamespaceScope -> {
                 log.warn(
                     "We should infer a namespace variable ${ref.name} at this point, but this is not yet implemented."
@@ -389,18 +400,15 @@ internal fun Pass<*>.tryMethodInference(
             false
         } else {
             // 3) Lastly, if we are still undecided, we do a quick check on the current
-            // component,
-            // if we have multiple calls to the same function from across different locations.
-            // This is a bit more expensive, so we leave this as a last resort.
-            // If we encounter "others", there is a high chance this is a global function. Of
-            // course, we could run into a scenario where we have multiple calls to `init()` in
-            // several classes and in all occasions the `this` was left out; but this seems
-            // unlikely
-            val others =
-                ctx.currentComponent.calls {
-                    it != call && it.name == call.name && call !is MemberCall
-                }
-            others.isNotEmpty()
+            // component, if we have multiple calls to the same function from across different
+            // locations. If we encounter "others", there is a high chance this is a global
+            // function. Of course, we could run into a scenario where we have multiple calls to
+            // `init()` in several classes and in all occasions the `this` was left out; but this
+            // seems unlikely.
+            //
+            // Note that `call` itself is part of the current component and therefore contributes
+            // one occurrence of its own name, which is why we are looking for more than one.
+            ctx.callNameOccurrences(ctx.currentComponent, call.name) > 1
         }
 
     if (inferGlobalFunction) {

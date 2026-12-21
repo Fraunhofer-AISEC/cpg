@@ -59,7 +59,6 @@ tasks.withType<KotlinCompile> {
             "-opt-in=kotlin.RequiresOptIn",
             "-opt-in=kotlin.uuid.ExperimentalUuidApi",
             "-opt-in=kotlin.experimental.ExperimentalTypeInference",
-            "-Xcontext-parameters",
         )
     }
 }
@@ -69,12 +68,13 @@ tasks.withType<KotlinCompile> {
 testing {
     suites {
         // The default unit-test suite
-        val test by getting(JvmTestSuite::class) {
+        named<JvmTestSuite>("test") {
             useJUnitJupiter()
             targets {
                 all {
                     testTask.configure {
-                        maxHeapSize = "4048m"
+                        maxHeapSize =
+                            (project.findProperty("cpg.test.maxHeapSize") as String?) ?: "4048m"
                         // The test log4j2.xml files default to DEBUG, which is what you want while
                         // working on a test and tens of thousands of lines of noise in a CI log.
                         // -Pcpg.log.level raises it; the forked test JVM only sees it as a system
@@ -94,7 +94,7 @@ testing {
         }
 
         // Our integration tests
-        val integrationTest by registering(JvmTestSuite::class) {
+        register<JvmTestSuite>("integrationTest") {
             description = "Runs the integration tests"
             dependencies {
                 implementation(project())
@@ -127,7 +127,7 @@ testing {
         }
 
         // Our performance tests
-        val performanceTest by registering(JvmTestSuite::class) {
+        register<JvmTestSuite>("performanceTest") {
             description = "Runs the performance tests"
             dependencies {
                 implementation(project())
