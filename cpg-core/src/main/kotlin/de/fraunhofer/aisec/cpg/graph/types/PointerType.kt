@@ -26,6 +26,7 @@
 package de.fraunhofer.aisec.cpg.graph.types
 
 import de.fraunhofer.aisec.cpg.graph.Name
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.persistence.Relationship
 import java.util.*
 
@@ -95,6 +96,22 @@ class PointerType : Type, SecondOrderType {
 
     val isArray: Boolean
         get() = pointerOrigin == PointerOrigin.ARRAY
+
+    /**
+     * For an [isArray] type declared with a fixed length (e.g. `char buf[32]` in C/C++), the
+     * expression for that length (e.g. a
+     * [de.fraunhofer.aisec.cpg.graph.statements.expressions .Literal] `32`, or any other constant
+     * expression a frontend can parse from the declarator) -- `null` for a type with no such length
+     * (a plain pointer, or a slice/incomplete array type like `[]byte` or `char buf[]`).
+     *
+     * This is purely additive metadata populated by a frontend that has it available at parse time;
+     * it does not participate in [equals]/[hashCode]/[refreshNames], so it has no effect on type
+     * identity, comparison, or caching -- two otherwise-identical array types remain equal
+     * regardless of their [arrayLength]. Resolving this to a concrete size (it may be an arbitrary
+     * constant expression, not always a literal) is a consumer's job, e.g. via
+     * `de.fraunhofer.aisec.cpg.evaluation.SizeEvaluator`.
+     */
+    var arrayLength: Expression? = null
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

@@ -817,6 +817,15 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
         if (declarator is IASTArrayDeclarator) {
             for (mod in declarator.arrayModifiers) {
                 type = type.array()
+                // A fixed-size array modifier (`char buf[32]`, as opposed to an incomplete one
+                // like `char buf[]`) carries its length as a constant expression; record it on the
+                // resulting PointerType so a consumer can recover the declared size later (e.g.
+                // for buffer-overflow-style analyses), the same way it already can for a `new
+                // T[N]` allocation's ArrayConstruction.dimensions.
+                mod.constantExpression?.let { constantExpression ->
+                    (type as? PointerType)?.arrayLength =
+                        expressionHandler.handle(constantExpression)
+                }
             }
         } else if (declarator is IASTStandardFunctionDeclarator) {
             // Loop through the parameters

@@ -26,6 +26,7 @@
 package de.fraunhofer.aisec.cpg.enhancements.types
 
 import de.fraunhofer.aisec.cpg.*
+import de.fraunhofer.aisec.cpg.evaluation.SizeEvaluator
 import de.fraunhofer.aisec.cpg.frontends.cxx.CPPLanguage
 import de.fraunhofer.aisec.cpg.frontends.cxx.CXXLanguageFrontend
 import de.fraunhofer.aisec.cpg.graph.*
@@ -340,5 +341,25 @@ internal class TypeTests : BaseTest() {
         for (t in listOf(root, level0, level1, level1b, level2)) {
             assertEquals(null, setOf(unrelated, t).commonType)
         }
+    }
+
+    @Test
+    fun testFixedSizeArrayLength() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val buf = result.variables["buf"]
+        assertNotNull(buf)
+
+        val type = buf.type as? PointerType
+        assertNotNull(type, "expected buf's type to be a PointerType")
+        assertTrue(type.isArray)
+
+        val arrayLength = type.arrayLength
+        assertNotNull(arrayLength, "expected a fixed-size array modifier to populate arrayLength")
+        assertEquals(32, (arrayLength.evaluate(SizeEvaluator()) as? Number)?.toInt())
     }
 }
