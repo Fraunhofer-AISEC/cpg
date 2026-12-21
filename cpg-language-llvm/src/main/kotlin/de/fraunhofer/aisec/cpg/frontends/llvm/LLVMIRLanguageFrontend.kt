@@ -42,7 +42,6 @@ import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.passes.configuration.RegisterExtraPass
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import java.io.File
-import java.nio.ByteBuffer
 import org.bytedeco.javacpp.BytePointer
 import org.bytedeco.javacpp.Pointer
 import org.bytedeco.llvm.LLVM.*
@@ -187,7 +186,8 @@ class LLVMIRLanguageFrontend(ctx: TranslationContext, language: Language<LLVMIRL
         mod: LLVMModuleRef,
     ): String? {
         val buf = LLVMMemoryBufferRef()
-        val errorMessage = ByteBuffer.allocate(10000)
+        // Out-parameter (`char**`): on failure, LLVM points it to a message that it allocated
+        val errorMessage = BytePointer(null as Pointer?)
 
         var result =
             LLVMCreateMemoryBufferWithContentsOfFile(
@@ -196,12 +196,12 @@ class LLVMIRLanguageFrontend(ctx: TranslationContext, language: Language<LLVMIRL
                 errorMessage,
             )
         if (result != 0) {
-            return errorMessage.toErrorString()
+            return errorMessage.takeMessage()
         }
 
         result = LLVMParseIRInContext(context, buf, mod, errorMessage)
         if (result != 0) {
-            return errorMessage.toErrorString()
+            return errorMessage.takeMessage()
         }
 
         return null
@@ -371,12 +371,14 @@ inline val LLVMValueRef.opCode: Int
     }
 
 /**
- * Decodes an LLVM error message buffer as a string, cutting it off at the first NUL byte. LLVM
- * writes a short, NUL-terminated message into a fixed-size buffer; decoding the whole buffer
- * verbatim would include thousands of trailing NUL bytes.
+ * Reads the error message that an LLVM C API function returned through this `char**` out-parameter
+ * and releases it with [LLVMDisposeMessage], since LLVM allocated it.
  */
-private fun ByteBuffer.toErrorString(): String {
-    val message = String(array())
-    val nulIndex = message.indexOf('\u0000')
-    return if (nulIndex >= 0) message.substring(0, nulIndex) else message
+private fun BytePointer.takeMessage(): String {
+    if (isNull) {
+        return "unknown error"
+    }
+    val message = string
+    LLVMDisposeMessage(this)
+    return message
 }

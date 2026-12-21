@@ -69,8 +69,8 @@ node {
     nodeProjectDir.set(file("${project.projectDir.resolve("src/main/webapp")}"))
 }
 
-val pnpmBuild by
-    tasks.registering(PnpmTask::class) {
+val pnpmBuild =
+    tasks.register<PnpmTask>("pnpmBuild") {
         inputs.file("src/main/webapp/package.json").withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.file("src/main/webapp/pnpm-lock.yaml").withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.dir("src/main/webapp/src").withPathSensitivity(PathSensitivity.RELATIVE)
