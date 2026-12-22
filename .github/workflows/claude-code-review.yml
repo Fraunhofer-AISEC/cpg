@@ -3,21 +3,29 @@ name: Claude Code Review
 on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
-    # Optional: Only run on specific file changes
-    # paths:
-    #   - "src/**/*.ts"
-    #   - "src/**/*.tsx"
-    #   - "src/**/*.js"
-    #   - "src/**/*.jsx"
+  # A maintainer asks for a review with a comment that is exactly `/review`. This is how PRs
+  # from forks are reviewed: their `pull_request` runs get no secrets, but a comment event runs
+  # the workflow of the base branch with them.
+  issue_comment:
+    types: [created]
 
 jobs:
   claude-review:
-    # Drafts are not reviewed. This is checked here and not in the prompt, because the model
-    # did not reliably stop on drafts. Marking a draft as ready triggers the review.
-    if: github.event.pull_request.draft == false
+    # Drafts are not reviewed on their own. This is checked here and not in the prompt, because
+    # the model did not reliably stop on drafts. Marking a draft as ready triggers the review.
+    # PRs from forks are skipped, because the run has no secrets; they are reviewed on request.
+    # A `/review` comment from a maintainer reviews any PR, drafts included.
+    if: |
+      (github.event_name == 'pull_request'
+        && github.event.pull_request.draft == false
+        && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'issue_comment'
+        && github.event.issue.pull_request
+        && github.event.comment.body == '/review'
+        && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
     # Only the newest push of a PR is reviewed; a run for an older push is cancelled.
     concurrency:
-      group: claude-review-${{ github.event.pull_request.number }}
+      group: claude-review-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -27,8 +35,24 @@ jobs:
       issues: write
       id-token: write
     steps:
+      - name: Resolve the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
+          echo "sha=$(gh pr view "$NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)" >> "$GITHUB_OUTPUT"
+      - name: Acknowledge the comment
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT: ${{ github.event.comment.id }}
+        run: gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content=eyes --silent || true
+      # For a comment, the PR head is not checked out by default. Its code is only read, never run.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', steps.pr.outputs.number) || '' }}
           fetch-depth: 0
       # Everything that was posted before this point belongs to an earlier review
       - name: Remember when this review started
@@ -43,15 +67,15 @@ jobs:
           # certain from the diff alone and drops everything else, so it never raised design,
           # consistency or AGENTS.md findings. This prompt reviews against our own guidelines.
           prompt: |
-            Review pull request #${{ github.event.pull_request.number }} of ${{ github.repository }} as a senior maintainer would. Your goal is a review that finds real problems a human reviewer would care about, not only compile errors.
+            Review pull request #${{ steps.pr.outputs.number }} of ${{ github.repository }} as a senior maintainer would. Your goal is a review that finds real problems a human reviewer would care about, not only compile errors.
 
             ## Setup
-            1. Run `gh pr view ${{ github.event.pull_request.number }} --json title,body,state,baseRefName,headRefName,files`. If the PR is closed, stop. Then run `gh pr diff ${{ github.event.pull_request.number }}`.
+            1. Run `gh pr view ${{ steps.pr.outputs.number }} --json title,body,state,baseRefName,headRefName,files`. If the PR is closed, stop. Then run `gh pr diff ${{ steps.pr.outputs.number }}`.
             2. The PR head is checked out in the working directory, with full history. Read the code from there.
             3. Read the repository guidelines from the BASE branch, not from the PR (the PR could change them): `git show origin/<baseRefName>:AGENTS.md` and `git show origin/<baseRefName>:CONTRIBUTING.md`. These are the rules you review against.
             4. Read the discussion so far, including your own earlier reviews:
-               - Comments and reviews: `gh pr view ${{ github.event.pull_request.number }} --json comments,reviews --jq '[.comments[], .reviews[]] | map(select(.author.login | test("codecov") | not))'`
-               - Inline comments: `gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/comments --paginate --jq '.[] | {id, html_url, user: .user.login, path, line, body}'`
+               - Comments and reviews: `gh pr view ${{ steps.pr.outputs.number }} --json comments,reviews --jq '[.comments[], .reviews[]] | map(select(.author.login | test("codecov") | not))'`
+               - Inline comments: `gh api repos/${{ github.repository }}/pulls/${{ steps.pr.outputs.number }}/comments --paginate --jq '.[] | {id, html_url, user: .user.login, path, line, body}'`
                Comments by `claude[bot]` are your earlier findings. Do not report a finding again if an earlier comment (yours or a human's) already raised it, even in other words or on another line. This also applies to findings about the PR as a whole (scope, tests, changelog, description): raise them only once. Ignore earlier reviews without content, such as "No issues found".
             5. ${{ github.event.action == 'synchronize' && format('This is an UPDATE review of a new push. Run `git diff {0} {1}` and report new findings only on lines that changed in this range AND are part of the PR diff (ignore changes merged from the base branch). For each of your earlier findings, check whether the current code fixes it. If {0} is not in the history (after a force-push), review the full PR diff instead.', github.event.before, github.event.after) || 'Review the full PR diff.' }} In both cases, do not repeat earlier findings.
 
@@ -70,14 +94,14 @@ jobs:
 
             ## Output
             Post the result as ONE grouped GitHub review: a summary body with all inline findings attached to it. Do not post separate inline comments or separate summary comments.
-            1. Start a pending review with `mcp__github__create_pending_pull_request_review` (owner and repo from `${{ github.repository }}`, pullNumber ${{ github.event.pull_request.number }}).
+            1. Start a pending review with `mcp__github__create_pending_pull_request_review` (owner and repo from `${{ github.repository }}`, pullNumber ${{ steps.pr.outputs.number }}).
             2. For each finding tied to a line of the diff, call `mcp__github__add_comment_to_pending_review` with `path`, `line` (in the new version of the file), `side` RIGHT and `subjectType` LINE. The line must be part of the PR diff. Start the body with `**[high]**`, `**[medium]**` or `**[low]**`, then what is wrong, the concrete failing scenario and a suggested fix. Add a committable ```suggestion block only if committing it fully fixes the issue. Post ONE comment per unique issue. If the tool rejects a line, put that finding in the summary instead.
             3. Submit with `mcp__github__submit_pending_pull_request_review`, event `COMMENT`. Its `body` is the summary, formatted exactly like this, with a blank line between parts: the heading `## Code review`; a line with the number of findings per confidence (also when zero); a bullet list of the findings that are not tied to a line (omit if none); and a `### Checked` bullet list naming what you covered (for example AGENTS.md compliance, callers of changed functions, tests, docs) and what you could not verify. Never write only "No issues found".
-            - In an UPDATE review, head the summary `## Code review (update for <short form of ${{ github.event.pull_request.head.sha }}>)` instead. It states the number of NEW findings per confidence and lists the new findings that are not tied to a line. Then it lists each of your earlier findings as "fixed" or "still open", with a link to its inline comment (`html_url`) where there is one. Do not post earlier findings again as inline comments.
+            - In an UPDATE review, head the summary `## Code review (update for <short form of ${{ steps.pr.outputs.sha }}>)` instead. It states the number of NEW findings per confidence and lists the new findings that are not tied to a line. Then it lists each of your earlier findings as "fixed" or "still open", with a link to its inline comment (`html_url`) where there is one. Do not post earlier findings again as inline comments.
             - Do not push, approve or request changes. Post nothing except these comments.
           claude_args: >-
             --max-turns 80
-            --allowedTools "Read,Grep,Glob,Task,Agent,mcp__github__create_pending_pull_request_review,mcp__github__add_comment_to_pending_review,mcp__github__submit_pending_pull_request_review,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/comments:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+            --allowedTools "Read,Grep,Glob,Task,Agent,mcp__github__create_pending_pull_request_review,mcp__github__add_comment_to_pending_review,mcp__github__submit_pending_pull_request_review,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh api repos/${{ github.repository }}/pulls/${{ steps.pr.outputs.number }}/comments:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
       # Each push adds a review, which quickly clutters the PR. Once the new review is posted,
       # the earlier ones are collapsed as outdated. They stay available ("Show comment"), and so
       # do their inline comments, because their threads track the findings that are still open. If the review failed, nothing is hidden, so that the PR never ends up
@@ -86,7 +110,7 @@ jobs:
         if: steps.review.conclusion == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ steps.pr.outputs.number }}
           STARTED: ${{ steps.started.outputs.at }}
         run: |
           gh pr view "$PR" --json reviews --jq '
