@@ -38,6 +38,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.Method
 import de.fraunhofer.aisec.cpg.graph.expressions.Expression
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.types.*
 import de.fraunhofer.aisec.cpg.helpers.Benchmark
 import de.fraunhofer.aisec.cpg.helpers.CommentMatcher
@@ -1007,9 +1008,9 @@ val Method.isDestructor: Boolean
  * unresolved forever if attached there.
  *
  * Runs on the raw CDT expression rather than a handled CPG [Expression], so that a disqualified
- * expression (a named constant, say) never gets turned into a CPG node at all -- [handle] not only
- * builds the node but also registers it with the scope and `ctx`, so checking only after handling
- * and merely discarding the result would still leave a [Reference] a later pass could see.
+ * expression (a named constant, say) never gets turned into a CPG node at all -- `handle()` not
+ * only builds the node but also registers it with the scope and `ctx`, so checking only after
+ * handling and merely discarding the result would still leave a [Reference] a later pass could see.
  *
  * Deliberately narrow: an [IASTUnaryExpression] (`char buf[-1]`) and a cast (`char buf[(int)4]`)
  * are not recognized either, even though both could in principle be constant-folded, so such a
