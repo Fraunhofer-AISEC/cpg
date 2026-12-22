@@ -94,6 +94,10 @@ private constructor(
 
         // Build a new translation result
         val result = TranslationResult(this, ctx)
+        // Compute the execution plan up front (components + ordered pass steps). The frontend
+        // portion is filled in after runFrontends, once the file→frontend mapping is known. The
+        // plan is storable, so a serialized snapshot carries which passes already ran.
+        result.executionPlan = ExecutionPlan.fromConfig(ctx.config)
 
         val outerBench =
             Benchmark(TranslationManager::class.java, "Translation into full graph", false, result)
@@ -114,6 +118,21 @@ private constructor(
                     }
             }
             ctx.executedFrontends.addAll(executedFrontends)
+            // Record the frontends that ran in the plan. This part of the plan can only be
+            // determined during the file walk (file → language/frontend), not at config time.
+            result.executionPlan?.let { plan ->
+                plan.frontendsExecuted = true
+                plan.frontends =
+                    executedFrontends
+                        .map {
+                            FrontendPlan(
+                                it.language::class.java.name,
+                                it::class.java.name,
+                                emptyList(),
+                            )
+                        }
+                        .toMutableList()
+            }
             bench.addMeasurement()
 
             executePassesSequentially(ctx, result, executedFrontends, callbacks)
