@@ -8,6 +8,9 @@ on:
 permissions:
   issues: write
   pull-requests: write
+  # The action keeps its state in the Actions cache and has to delete the old entry. Without
+  # this, it cannot update its state and skips items it has already seen in an earlier run.
+  actions: write
 
 jobs:
   stale:
@@ -17,6 +20,8 @@ jobs:
         with:
           days-before-stale: 90
           days-before-close: 14
+          # The default of 30 operations is used up before all open issues and PRs are processed.
+          operations-per-run: 200
           exempt-issue-labels: "blocked,epic"
           exempt-pr-labels: "blocked,cla-required"
           exempt-all-milestones: true
