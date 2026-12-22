@@ -38,6 +38,8 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Import
 import de.fraunhofer.aisec.cpg.graph.declarations.Method
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
+import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.expressions.Literal
 import de.fraunhofer.aisec.cpg.graph.newNamespace
 import de.fraunhofer.aisec.cpg.graph.types.*
@@ -274,9 +276,20 @@ class GoLanguageFrontend(ctx: TranslationContext, language: Language<GoLanguageF
                     // length as a constant expression; record it on the resulting PointerType so a
                     // consumer can recover the declared size later, the same way C/C++'s
                     // CXXLanguageFrontend already does for `char buf[32]`.
-                    type.len?.let { len ->
-                        (arrayType as? PointerType)?.arrayLength = expressionHandler.handle(len)
-                    }
+                    //
+                    // `[...]T{...}`'s Len is an *ast.Ellipsis (the element count is inferred from
+                    // the composite literal, not a constant expression at all) -- skip it rather
+                    // than handing it to expressionHandler, which has no case for Ellipsis and
+                    // would otherwise produce a ProblemExpression here.
+                    //
+                    // Only populated when the length is resolvable from the expression alone (see
+                    // PointerType.arrayLength's KDoc): this hangs off a Type, which resolution
+                    // passes never visit, so a named constant's Reference would never resolve.
+                    type.len
+                        ?.takeIf { it !is GoStandardLibrary.Ast.Ellipsis }
+                        ?.let { expressionHandler.handle(it) }
+                        ?.takeIf { it.isStaticallyKnownWithoutSymbolResolution() }
+                        ?.let { (arrayType as? PointerType)?.arrayLength = it }
                     return arrayType
                 }
                 is GoStandardLibrary.Ast.ChanType -> {
@@ -569,4 +582,21 @@ val Record.embeddedStructs: List<Record>
         return this.fields.mapNotNullFiltered({ "embedded" in it.modifiers }) {
             it.type.root.recordDeclaration
         }
+    }
+
+/**
+ * Whether this expression's value is fully determined by the expression itself -- a [Literal], or
+ * arithmetic over such literals -- without needing any symbol resolution. Used to decide whether an
+ * expression is safe to attach as [PointerType.arrayLength]: that property hangs off a [Type],
+ * which resolution passes never visit, so an expression containing an unresolved
+ * [de.fraunhofer.aisec.cpg.graph.expressions.Reference] (e.g. to a named constant) would be stuck
+ * unresolved forever if attached there.
+ */
+private fun Expression.isStaticallyKnownWithoutSymbolResolution(): Boolean =
+    when (this) {
+        is Literal<*> -> true
+        is BinaryOperator ->
+            lhs.isStaticallyKnownWithoutSymbolResolution() &&
+                rhs.isStaticallyKnownWithoutSymbolResolution()
+        else -> false
     }
