@@ -263,6 +263,16 @@ constructor(
     @DoNotPersist val dirtyNodes = IdentityHashMap<Node, MutableList<KClass<out Pass<*>>>>()
 
     /**
+     * The execution plan for this translation: the ordered pass steps and their current state
+     * ([StepState]), plus the planned components and the frontends that ran. Computed once in
+     * [TranslationManager.analyzeNonAsync] via [ExecutionPlan.fromConfig] and updated as passes
+     * execute. Persistable (not [DoNotPersist]), so it round-trips through
+     * `serializeToJson`/`deserializeFromJson` and lets a loaded snapshot report which passes are
+     * still pending via [ExecutionPlan.remainingPassSteps].
+     */
+    var executionPlan: ExecutionPlan? = null
+
+    /**
      * Marks a node as dirty for a specific pass. This is used to indicate that the node needs to be
      * reprocessed by the specified pass.
      */
