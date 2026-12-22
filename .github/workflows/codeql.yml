@@ -1,7 +1,12 @@
 name: codeql
 
 on:
-  # Not on every push or pull request: the full compile is too expensive for that.
+  # Not on pull requests: the full compile is too expensive for that.
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
   schedule:
     # Also catches newly published CodeQL queries against unchanged code.
     - cron: "30 3 * * 1"
