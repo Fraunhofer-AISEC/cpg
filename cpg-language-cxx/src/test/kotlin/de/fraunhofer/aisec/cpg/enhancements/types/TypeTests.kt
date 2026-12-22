@@ -417,6 +417,47 @@ internal class TypeTests : BaseTest() {
     }
 
     @Test
+    fun testArrayLengthOnArithmeticOverLiterals() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val arithmetic = assertNotNull(result.variables["arithmetic"])
+        val arithmeticType = arithmetic.type as? PointerType
+        assertNotNull(arithmeticType, "expected arithmetic's type to be a PointerType")
+        assertEquals(
+            32,
+            (arithmeticType.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt(),
+            "`char arithmetic[2 * 16]` is arithmetic over literals, so it must resolve just " +
+                "like a bare literal length would",
+        )
+    }
+
+    @Test
+    fun testArrayLengthNullForUnaryAndCastExpressions() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        // Neither a unary operator (`-1`) nor a cast (`(int)4`) is a Literal or arithmetic over
+        // Literals, so both must be left null rather than guessed at -- documented as a known gap
+        // in isLiteralOrArithmeticOverLiterals, not silently mishandled.
+        val negated = assertNotNull(result.variables["negated"])
+        val negatedType = negated.type as? PointerType
+        assertNotNull(negatedType, "expected negated's type to be a PointerType")
+        assertEquals(null, negatedType.arrayLength)
+
+        val casted = assertNotNull(result.variables["casted"])
+        val castedType = casted.type as? PointerType
+        assertNotNull(castedType, "expected casted's type to be a PointerType")
+        assertEquals(null, castedType.arrayLength)
+    }
+
+    @Test
     fun testArrayLengthOnStructField() {
         val file = File("src/test/resources/fixed-size-array.cpp")
         val result =

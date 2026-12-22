@@ -37,9 +37,7 @@ import de.fraunhofer.aisec.cpg.graph.Annotation
 import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.Method
-import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
 import de.fraunhofer.aisec.cpg.graph.expressions.Expression
-import de.fraunhofer.aisec.cpg.graph.expressions.Literal
 import de.fraunhofer.aisec.cpg.graph.types.*
 import de.fraunhofer.aisec.cpg.helpers.Benchmark
 import de.fraunhofer.aisec.cpg.helpers.CommentMatcher
@@ -823,15 +821,18 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
                 // like `char buf[]`) carries its length as a constant expression; record it on the
                 // resulting PointerType so a consumer can recover the declared size later (e.g.
                 // for buffer-overflow-style analyses), the same way it already can for a `new
-                // T[N]` allocation's ArrayConstruction.dimensions. Only populated when the
-                // length is statically known from the expression alone (see
-                // PointerType.arrayLength's KDoc) -- a named constant's Reference would never
-                // get resolved, since this hangs off a Type, not an AST node a resolution pass
-                // visits.
+                // T[N]` allocation's ArrayConstruction.dimensions. Only populated when the length
+                // is statically known from the expression alone (see PointerType.arrayLength's
+                // KDoc) -- a named constant's Reference would never get resolved, since this hangs
+                // off a Type, not an AST node a resolution pass visits.
+                //
+                // The check runs on the raw CDT expression, before handle() ever creates a CPG
+                // node for it: handle() registers whatever it creates with the scope and ctx, so
+                // checking afterwards and merely discarding the result would still leave a
+                // Reference a later pass could see, for exactly the case this is trying to avoid.
                 mod.constantExpression
-                    ?.let { expressionHandler.handle(it) }
-                    ?.takeIf { it.isStaticallyKnownWithoutSymbolResolution() }
-                    ?.let { (type as? PointerType)?.arrayLength = it }
+                    ?.takeIf { it.isLiteralOrArithmeticOverLiterals() }
+                    ?.let { (type as? PointerType)?.arrayLength = expressionHandler.handle(it) }
             }
         } else if (declarator is IASTStandardFunctionDeclarator) {
             // Loop through the parameters
@@ -999,18 +1000,27 @@ val Method.isDestructor: Boolean
     }
 
 /**
- * Whether this expression's value is fully determined by the expression itself -- a [Literal], or
+ * Whether this CDT expression's value is fully determined by the expression itself -- a literal, or
  * arithmetic over such literals -- without needing any symbol resolution. Used to decide whether an
  * expression is safe to attach as [PointerType.arrayLength]: that property hangs off a [Type],
- * which resolution passes never visit, so an expression containing an unresolved
- * [de.fraunhofer.aisec.cpg.graph.expressions.Reference] (e.g. to a named constant) would be stuck
+ * which resolution passes never visit, so a [Reference] to a named constant would be stuck
  * unresolved forever if attached there.
+ *
+ * Runs on the raw CDT expression rather than a handled CPG [Expression], so that a disqualified
+ * expression (a named constant, say) never gets turned into a CPG node at all -- [handle] not only
+ * builds the node but also registers it with the scope and `ctx`, so checking only after handling
+ * and merely discarding the result would still leave a [Reference] a later pass could see.
+ *
+ * Deliberately narrow: an [IASTUnaryExpression] (`char buf[-1]`) and a cast (`char buf[(int)4]`)
+ * are not recognized either, even though both could in principle be constant-folded, so such a
+ * length is left `null` rather than resolved -- a real limitation, not an oversight, and covered by
+ * `testArrayLengthNullForUnaryAndCastExpressions`.
  */
-private fun Expression.isStaticallyKnownWithoutSymbolResolution(): Boolean =
+private fun IASTExpression.isLiteralOrArithmeticOverLiterals(): Boolean =
     when (this) {
-        is Literal<*> -> true
-        is BinaryOperator ->
-            lhs.isStaticallyKnownWithoutSymbolResolution() &&
-                rhs.isStaticallyKnownWithoutSymbolResolution()
+        is IASTLiteralExpression -> true
+        is IASTBinaryExpression ->
+            operand1.isLiteralOrArithmeticOverLiterals() &&
+                operand2.isLiteralOrArithmeticOverLiterals()
         else -> false
     }
