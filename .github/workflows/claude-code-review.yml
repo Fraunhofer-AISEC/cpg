@@ -107,7 +107,7 @@ jobs:
             - Do not push, approve or request changes. Post nothing except these comments.
           claude_args: >-
             --max-turns 80
-            --disallowedTools "Read(//proc/**),Read(//etc/**),Read(//home/runner/**),Read(//run/**),Grep(//proc/**),Glob(//proc/**)"
+            --disallowedTools "Read(//proc/**),Read(//etc/**),Read(//run/**),Grep(//proc/**),Glob(//proc/**)"
             --allowedTools "Read,Grep,Glob,Task,Agent,mcp__github__create_pending_pull_request_review,mcp__github__add_comment_to_pending_review,mcp__github__submit_pending_pull_request_review,mcp__github__get_pull_request_review_comments,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
       # Each push adds a review, which quickly clutters the PR. Once the new review is posted,
       # the earlier ones are collapsed as outdated. They stay available ("Show comment"), and so
