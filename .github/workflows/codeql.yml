@@ -1,18 +1,11 @@
 name: codeql
 
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - "docs/**"
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths-ignore:
-      - "docs/**"
+  # Not on every push or pull request: the full compile is too expensive for that.
   schedule:
-    # Catch newly published CodeQL queries against unchanged code.
+    # Also catches newly published CodeQL queries against unchanged code.
     - cron: "30 3 * * 1"
+  workflow_dispatch:
 
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.ref }}
