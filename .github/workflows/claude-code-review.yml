@@ -43,6 +43,12 @@ jobs:
         run: |
           echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
           echo "sha=$(gh pr view "$NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)" >> "$GITHUB_OUTPUT"
+      - name: Acknowledge the comment
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT: ${{ github.event.comment.id }}
+        run: gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content=eyes --silent || true
       # For a comment, the PR head is not checked out by default. Its code is only read, never run.
       - uses: actions/checkout@v4
         with:
