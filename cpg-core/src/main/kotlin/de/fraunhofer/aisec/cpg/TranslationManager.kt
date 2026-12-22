@@ -219,6 +219,9 @@ private constructor(
                                         pattern.containsMatchIn(it.absolutePath)
                                     }
                                 }
+                                .filter { file ->
+                                    ctx.config.sourceFileFilters.all { filter -> filter(file) }
+                                }
                                 .toList()
                         files
                     } else {
