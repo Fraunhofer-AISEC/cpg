@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Fraunhofer AISEC. All rights reserved.
+ * Copyright (c) 2026, Fraunhofer AISEC. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -495,6 +495,7 @@ fun isGlobal(node: Node): Boolean {
         is Variable -> {
             node.isGlobal || node.isNonLocal
         }
+        is Parameter -> node.isNonLocal
         is MemberAccess -> isGlobal(node.base)
         is PointerDereference,
         is PointerReference -> {
@@ -504,11 +505,7 @@ fun isGlobal(node: Node): Boolean {
                 )
             isGlobal(input)
         }
-        is Reference -> {
-            node.refersTo is Function ||
-                (node.refersTo as? Variable)?.isGlobal == true ||
-                (node.refersTo as? Variable)?.isNonLocal == true
-        }
+        is Reference -> node.refersTo?.let(::isGlobal) == true
         is MemoryAddress -> node.isGlobal
         is Function -> true
         else -> false
@@ -2263,9 +2260,30 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                 // which we treat as the addresses, so we directly look up the
                 // lastWrites for those addresses in the declarationState
                 argDerefVals.flatMapTo(PowersetLattice.Element()) { argDerefVal ->
-                    retDoubleState.declarationsState[argDerefVal]?.third?.map {
-                        NodeWithPropertiesKey(it.node, createNewProperties(it))
-                    } ?: PowersetLattice.Element()
+                    val directWrites =
+                        retDoubleState.declarationsState[argDerefVal]?.third
+                            ?: PowersetLattice.Element()
+                    if (directWrites.isNotEmpty()) {
+                        directWrites.map { NodeWithPropertiesKey(it.node, createNewProperties(it)) }
+                    } else if (argDerefVal is UnknownMemoryValue) {
+                        // If there is no direct last write at the address itself, the value
+                        // may have been written to a field of it (e.g. an array element written
+                        // via `data[i] = ...`), so we collect the last writes of all field
+                        // addresses stored under it, excluding the address itself to avoid a
+                        // self-referential lookup. This only applies to unknown memory values
+                        // (e.g. arrays), not to regular pointer addresses.
+                        retDoubleState.declarationsState[argDerefVal]
+                            ?.first
+                            ?.filter { it !== argDerefVal }
+                            ?.flatMapTo(PowersetLattice.Element()) { fieldAddr ->
+                                retDoubleState.declarationsState[fieldAddr]?.third
+                                    ?: PowersetLattice.Element()
+                            }
+                            ?.map { NodeWithPropertiesKey(it.node, createNewProperties(it)) }
+                            ?: PowersetLattice.Element()
+                    } else {
+                        PowersetLattice.Element()
+                    }
                 }
             }
         derefPMVs.forEach { derefPMV ->
@@ -3590,7 +3608,19 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
             else destinations.add(it)
         }
         val destinationsAddresses =
-            destinations.flatMapTo(identitySetOf()) { doubleState.getAddresses(it, it) }
+            destinations.flatMapTo(identitySetOf()) { dest ->
+                if (dest is Subscription && dest.subscriptExpression !is Literal<*>) {
+                    // A variable-indexed array write (e.g. data[i] = x) has an unknown runtime
+                    // offset, so we cannot know which element is written. We overapproximate by
+                    // storing at the base address (the value of the array expression) instead of a
+                    // per-variable field address, so any element read can find the write.
+                    doubleState.getValues(dest.arrayExpression, dest).mapTo(identitySetOf()) {
+                        it.first
+                    }
+                } else {
+                    doubleState.getAddresses(dest, dest)
+                }
+            }
         val lastWrites: MutableSet<NodeWithPropertiesKey> =
             destinations.mapTo(identitySetOf()) {
                 NodeWithPropertiesKey(it, equalLinkedHashSetOf<Any>(false))
@@ -3858,6 +3888,11 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                 )
             }
 
+        // Skip a dimension-only array declaration (e.g. int n[5];): it has no element values, and
+        // storing it as the value would displace global/function-summary edges.
+        val isArrayDeclaration =
+            (currentNode as? Variable)?.type?.let { it as? PointerType }?.isArray == true
+
         addresses.forEach { addr ->
             declEntriesMap.computeIfAbsent(addr) {
                 DeclarationStateEntryElement(
@@ -4008,7 +4043,9 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                                 ?.addAll(fieldAddresses.map { Pair(it, false) })
                         }
                     }
-                } else {
+                } else if (
+                    ini !is ArrayConstruction || ini.initializer != null || !isArrayDeclaration
+                ) {
                     values.addAll(
                         doubleState.getValues(ini, ini).mapTo(PowersetLattice.Element()) {
                             NodeWithPropertiesKey(it.first, equalLinkedHashSetOf())
@@ -4644,6 +4681,23 @@ fun PointsToState.Element.getLastWrites(
                             },
                         )
                     )
+                }
+            }
+            // A variable-indexed read (e.g. data[i], where i is a non-literal subscript) has an
+            // unknown runtime offset, so we overapproximate by also reading the last writes
+            // stored at the base address (the value of the array expression) — this is where
+            // variable-index writes are stored. A literal-indexed read (e.g. data[1]) stays
+            // precise: it only finds writes to its exact offset and does not fall back to the
+            // base.
+            if (node.subscriptExpression !is Literal<*>) {
+                val baseValues =
+                    this.getValues(node.arrayExpression, node).mapTo(identitySetOf()) { it.first }
+                baseValues.forEach { base ->
+                    this.declarationsState[base]?.third?.forEach { entry ->
+                        ret.add(
+                            NodeWithPropertiesKey(entry.node, copyNodeProperties(entry.properties))
+                        )
+                    }
                 }
             }
             ret

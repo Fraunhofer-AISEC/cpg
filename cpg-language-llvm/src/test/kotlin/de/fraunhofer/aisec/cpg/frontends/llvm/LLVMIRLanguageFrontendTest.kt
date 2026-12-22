@@ -1369,6 +1369,20 @@ class LLVMIRLanguageFrontendTest {
     }
 
     @Test
+    fun testExceptionMissingFile() {
+        val topLevel = Path.of("src", "test", "resources", "llvm")
+        val ctx = TranslationContext(TranslationConfiguration.builder().build())
+        val frontend = LLVMIRLanguageFrontend(ctx, LLVMIRLanguage())
+        val exception =
+            assertThrows<TranslationException> {
+                frontend.parse(topLevel.resolve("does-not-exist.ll").toFile())
+            }
+
+        // The message comes from LLVM, which fails to read the file before parsing anything
+        assertTrue(exception.message?.contains("No such file or directory") == true)
+    }
+
+    @Test
     fun testInsertvaluePastPointerFieldIsInvalidIR() {
         // Same invariant as testGetElementPtrPastPointerFieldIsInvalidIR, for the analogous
         // insertvalue loop in StatementHandler.handleInsertValue.
