@@ -362,4 +362,96 @@ internal class TypeTests : BaseTest() {
         assertNotNull(arrayLength, "expected a fixed-size array modifier to populate arrayLength")
         assertEquals(32, (arrayLength.evaluate(SizeEvaluator()) as? Number)?.toInt())
     }
+
+    @Test
+    fun testArrayLengthOnParameter() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val foo = assertNotNull(result.functions["foo"])
+        val param = assertNotNull(foo.parameters["param"])
+        val paramType = param.type as? PointerType
+        assertNotNull(paramType, "expected param's type to be a PointerType")
+        assertEquals(16, (paramType.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt())
+    }
+
+    @Test
+    fun testArrayLengthNullForIncompleteArray() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val foo = assertNotNull(result.functions["foo"])
+        val slice = assertNotNull(foo.parameters["slice"])
+        val sliceType = slice.type as? PointerType
+        assertNotNull(sliceType, "expected slice's type to be a PointerType")
+        assertEquals(
+            null,
+            sliceType.arrayLength,
+            "an incomplete array type (`char slice[]`) has no length to record",
+        )
+    }
+
+    @Test
+    fun testArrayLengthNullForNamedConstant() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val named = assertNotNull(result.variables["named"])
+        val namedType = named.type as? PointerType
+        assertNotNull(namedType, "expected named's type to be a PointerType")
+        assertEquals(
+            null,
+            namedType.arrayLength,
+            "a named-constant length (`char named[N]`) can't be resolved from a Type, so it " +
+                "must be left null rather than attaching an expression that will never resolve",
+        )
+    }
+
+    @Test
+    fun testArrayLengthOnStructField() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val s = assertNotNull(result.records["S"])
+        val field = assertNotNull(s.fields["field"])
+        val fieldType = field.type as? PointerType
+        assertNotNull(fieldType, "expected field's type to be a PointerType")
+        assertEquals(8, (fieldType.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt())
+    }
+
+    @Test
+    fun testArrayLengthOnMultiDimensionalArray() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val multi = assertNotNull(result.variables["multi"])
+        val outer = multi.type as? PointerType
+        assertNotNull(outer, "expected multi's type to be a PointerType")
+        val inner = outer.elementType as? PointerType
+        assertNotNull(inner, "expected multi's element type to be a PointerType too")
+
+        // Both dimensions should have a resolvable length; which nesting level holds which of the
+        // declared `[2][3]` isn't asserted here (an implementation detail of how the frontend
+        // nests multiple array modifiers), only that both are present and resolvable.
+        val outerLength = (outer.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt()
+        val innerLength = (inner.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt()
+        assertNotNull(outerLength, "expected the outer array dimension to have a resolvable length")
+        assertNotNull(innerLength, "expected the inner array dimension to have a resolvable length")
+        assertEquals(setOf(2, 3), setOf(outerLength, innerLength))
+    }
 }

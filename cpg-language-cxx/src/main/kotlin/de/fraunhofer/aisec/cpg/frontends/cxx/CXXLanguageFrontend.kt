@@ -37,7 +37,9 @@ import de.fraunhofer.aisec.cpg.graph.Annotation
 import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.Method
+import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
 import de.fraunhofer.aisec.cpg.graph.expressions.Expression
+import de.fraunhofer.aisec.cpg.graph.expressions.Literal
 import de.fraunhofer.aisec.cpg.graph.types.*
 import de.fraunhofer.aisec.cpg.helpers.Benchmark
 import de.fraunhofer.aisec.cpg.helpers.CommentMatcher
@@ -821,11 +823,15 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
                 // like `char buf[]`) carries its length as a constant expression; record it on the
                 // resulting PointerType so a consumer can recover the declared size later (e.g.
                 // for buffer-overflow-style analyses), the same way it already can for a `new
-                // T[N]` allocation's ArrayConstruction.dimensions.
-                mod.constantExpression?.let { constantExpression ->
-                    (type as? PointerType)?.arrayLength =
-                        expressionHandler.handle(constantExpression)
-                }
+                // T[N]` allocation's ArrayConstruction.dimensions. Only populated when the
+                // length is statically known from the expression alone (see
+                // PointerType.arrayLength's KDoc) -- a named constant's Reference would never
+                // get resolved, since this hangs off a Type, not an AST node a resolution pass
+                // visits.
+                mod.constantExpression
+                    ?.let { expressionHandler.handle(it) }
+                    ?.takeIf { it.isStaticallyKnownWithoutSymbolResolution() }
+                    ?.let { (type as? PointerType)?.arrayLength = it }
             }
         } else if (declarator is IASTStandardFunctionDeclarator) {
             // Loop through the parameters
@@ -990,4 +996,21 @@ private val IASTSimpleDeclSpecifier.canonicalName: CharSequence
 val Method.isDestructor: Boolean
     get() {
         return "~" + this.name.parent?.localName == this.name.localName
+    }
+
+/**
+ * Whether this expression's value is fully determined by the expression itself -- a [Literal], or
+ * arithmetic over such literals -- without needing any symbol resolution. Used to decide whether an
+ * expression is safe to attach as [PointerType.arrayLength]: that property hangs off a [Type],
+ * which resolution passes never visit, so an expression containing an unresolved
+ * [de.fraunhofer.aisec.cpg.graph.expressions.Reference] (e.g. to a named constant) would be stuck
+ * unresolved forever if attached there.
+ */
+private fun Expression.isStaticallyKnownWithoutSymbolResolution(): Boolean =
+    when (this) {
+        is Literal<*> -> true
+        is BinaryOperator ->
+            lhs.isStaticallyKnownWithoutSymbolResolution() &&
+                rhs.isStaticallyKnownWithoutSymbolResolution()
+        else -> false
     }
