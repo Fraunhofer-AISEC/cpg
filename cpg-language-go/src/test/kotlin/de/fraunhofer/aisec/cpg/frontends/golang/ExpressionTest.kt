@@ -36,6 +36,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Range
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Subscription
 import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator
+import de.fraunhofer.aisec.cpg.graph.types.PointerType
 import de.fraunhofer.aisec.cpg.test.*
 import java.nio.file.Path
 import kotlin.test.*
@@ -74,6 +75,36 @@ class ExpressionTest {
 
         val ignored = main.variables("_")
         ignored.forEach { assertIs<Cast>(it.initializer) }
+    }
+
+    @Test
+    fun testCastToPointerToArray() {
+        val topLevel = Path.of("src", "test", "resources", "golang")
+        val tu =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("type_assert.go").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<GoLanguage>()
+            }
+        assertNotNull(tu)
+
+        // `(*[4]byte)(nil)`: syntactically indistinguishable from dereferencing a value and
+        // calling it, so this only parses as a conversion because the operand (`*[4]byte`) is
+        // recognized as a type literal. If that recognition regresses, this would instead become
+        // a dereference-and-call on a nonexistent function `*[4]byte`.
+        val arrTest = tu.variables["arrTest"]
+        assertNotNull(arrTest)
+
+        val cast = assertIs<Cast>(arrTest.initializer)
+        // `*[4]byte` is a pointer *to* an array, not an array of pointers: the outer PointerType
+        // is a plain pointer, and it's the element type one level in that is the array.
+        val pointerType = assertIs<PointerType>(cast.castType)
+        assertFalse(pointerType.isArray, "expected the outer type to be a plain pointer")
+        val arrayType = assertIs<PointerType>(pointerType.elementType)
+        assertTrue(arrayType.isArray, "expected the pointer's element type to be an array")
+        assertLocalName("uint8", arrayType.elementType)
     }
 
     @Test

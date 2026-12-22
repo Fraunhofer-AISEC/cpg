@@ -269,6 +269,36 @@ interface HasFunctionStyleConstruction : HasCallAmbiguity
  */
 interface HasFunctionOverloading : LanguageTrait
 
+/**
+ * A language trait for languages that implicitly dereference a pointer to an array when it is
+ * indexed, i.e. where `a[i]` means `(*a)[i]` for an `a` pointing to an array.
+ *
+ * Go is such a language: for `s *[16]uint32`, `s[0]` has type `uint32`. Without this, indexing
+ * takes a single dereference step and yields the array type instead of the element type; passing
+ * the result on then makes the arguments mismatch the callee's parameters, so the call is not
+ * resolved to the real declaration.
+ *
+ * In C the same syntax means something else -- for `int (*p)[16]`, `p[0]` is the array `int[16]` --
+ * so this must not be applied to every language.
+ */
+interface HasImplicitPointerToArrayIndexing : LanguageTrait
+
+/**
+ * A language trait for languages where interface satisfaction is structural rather than declared,
+ * i.e. a type implements an interface simply by having a matching method set, with no `implements`
+ * (or similar) keyword anywhere to read the relationship off directly.
+ *
+ * Go is such a language. [SymbolResolver.getOverridingCandidates] ordinarily narrows a call's
+ * override candidates down to the ones whose declaring type is one of the call's statically
+ * possible subtypes, which assumes those subtypes are known from nominal, declared inheritance --
+ * exactly what a structurally-typed language's interfaces don't have. Without this trait, a call
+ * through a Go interface would resolve to the interface method itself (which has no body) and the
+ * call graph would stop there; with it, [SymbolResolver] considers every override candidate instead
+ * (see [SymbolResolver.Configuration.includeAllOverrides], which this trait implies without needing
+ * to be set explicitly).
+ */
+interface HasStructuralInterfaces : LanguageTrait
+
 /** A language trait that specifies that this language allows overloading of operators. */
 interface HasOperatorOverloading : LanguageTrait {
 

@@ -132,6 +132,27 @@ open class SymbolResolver(ctx: TranslationContext) : EOGStarterPass(ctx) {
          * that the regular resolver would resolve.
          */
         val experimentalEOGWorklist: Boolean = false,
+
+        /**
+         * Considers every [Function.overriddenBy] candidate, instead of filtering it down to the
+         * ones whose declaring record is one of the call's statically possible subtypes. This is an
+         * overapproximation: it may devirtualize a call to a target that cannot actually occur at
+         * that call site, but will never drop one that can.
+         *
+         * Defaults to `false` -- this only changes behavior for a frontend/configuration that opts
+         * in explicitly, so it is safe for every other language.
+         *
+         * A language whose interface satisfaction is structural rather than declared (where the
+         * precise subtype filter this flag bypasses cannot be trusted, since it assumes a type's
+         * possible subtypes are known from nominal inheritance) gets this same behavior
+         * automatically via [HasStructuralInterfaces] -- see that trait's KDoc, and
+         * [de.fraunhofer.aisec.cpg.passes.GoInterfaceSatisfactionPass] for Go's implementation --
+         * without needing this flag set at all. This flag remains as a manual escape hatch for a
+         * case the trait doesn't cover, and is what every current Go test uses, but production Go
+         * analysis gets the same effect for free purely from [GoLanguage][de.fraunhofer.aisec.cpg
+         * .frontends.golang.GoLanguage] implementing the trait.
+         */
+        val includeAllOverrides: Boolean = false,
     ) : PassConfiguration()
 
     protected lateinit var walker: ScopedWalker<Node>
@@ -1156,6 +1177,13 @@ open class SymbolResolver(ctx: TranslationContext) : EOGStarterPass(ctx) {
         possibleSubTypes: Set<Type>,
         declaration: Function,
     ): Set<Function> {
+        if (
+            passConfig?.includeAllOverrides == true ||
+                declaration.language is HasStructuralInterfaces
+        ) {
+            return declaration.overriddenBy.toSet()
+        }
+
         return declaration.overriddenBy.filterTo(mutableSetOf()) { f ->
             if (f is Method) {
                 val record = f.recordDeclaration

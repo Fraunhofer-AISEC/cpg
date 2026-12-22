@@ -33,6 +33,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class StatementTest {
 
@@ -71,11 +73,67 @@ class StatementTest {
         val breakStatement = assertIs<Break>(stmt)
         assertEquals("start", breakStatement.label)
 
-        val default = start.allChildren<Default>().firstOrNull()
-        assertNotNull(default)
+        // `fallthrough` lowers to an Empty statement and relies on the default EOG behavior (just
+        // proceed to the next statement) to fall into case 3's body, rather than an explicit jump.
+        val case2 = cases.firstOrNull { (it.caseExpression as? Literal<*>)?.value == 2 }
+        assertNotNull(case2)
+
+        stmt = case2.nextEOG.firstOrNull()
+        assertIs<Empty>(stmt, "case 2's fallthrough should lower to an Empty statement")
+
+        val case3 = cases.firstOrNull { (it.caseExpression as? Literal<*>)?.value == 3 }
+        assertNotNull(case3)
+        // The next EOG step after the Empty statement evaluates case 3's own case expression
+        // (the literal `3`) before entering the Case node itself.
+        val caseExprLiteral = stmt.nextEOG.firstOrNull()
+        assertIs<Literal<*>>(
+            caseExprLiteral,
+            "fallthrough must proceed into case 3's case expression, not skip or stop at it",
+        )
+        assertSame(case3, caseExprLiteral.nextEOG.firstOrNull())
+
+        // case 3's own body (the fmt.Printf call) must be part of its EOG, confirming the
+        // fallthrough did not skip over it entirely.
+        assertTrue(
+            case3.nextEOG.any { it is Reference && it.name.localName == "Printf" },
+            "case 3's body (fmt.Printf) must be reachable after the fallthrough",
+        )
+
+        // Default is not a Case, so handleBlockStmt's "do not re-add case statements, they add
+        // themselves" guard must also recognize it -- otherwise a `default:` arm would appear
+        // twice in the switch's statement list.
+        val defaults = start.allChildren<Default>()
+        assertEquals(1, defaults.size)
 
         val end = main.allChildren<Label>().firstOrNull { it.label == "end" }
         assertNotNull(end)
+    }
+
+    @Test
+    fun testSelectStatement() {
+        val topLevel = Path.of("src", "test", "resources", "golang")
+        val tu =
+            analyzeAndGetFirstTU(listOf(topLevel.resolve("select.go").toFile()), topLevel, true) {
+                it.registerLanguage<GoLanguage>()
+            }
+        assertNotNull(tu)
+
+        val p = tu.namespaces["p"]
+        assertNotNull(p)
+
+        val main = p.functions["main"]
+        assertNotNull(main)
+
+        val select = main.allChildren<Switch>().firstOrNull()
+        assertNotNull(select, "expected the select statement to lower to a Switch")
+
+        // One comm clause with a receive guard, one default -- and, like the switch/default
+        // case above, the default arm must not be duplicated by handleBlockStmt.
+        val cases = select.allChildren<Case>()
+        assertEquals(1, cases.size)
+
+        val defaults = select.allChildren<Default>()
+        assertEquals(1, defaults.size)
     }
 
     @Test
@@ -144,6 +202,43 @@ class StatementTest {
             assertLocalName("v", it)
             assertLocalName("f", it.initializer)
         }
+    }
+
+    @Test
+    fun testTypeSwitchWithoutBinding() {
+        val topLevel = Path.of("src", "test", "resources", "golang")
+        val tu =
+            analyzeAndGetFirstTU(
+                listOf(topLevel.resolve("type_assert.go").toFile()),
+                topLevel,
+                true,
+            ) {
+                it.registerLanguage<GoLanguage>()
+            }
+        assertNotNull(tu)
+
+        val fn = tu.functions["typeSwitchNoBinding"]
+        assertNotNull(fn, "expected a function covering `switch f.(type)` without a `:=` binding")
+
+        val switch = fn.allChildren<Switch>().firstOrNull()
+        assertNotNull(switch, "switch f.(type) should still lower to a Switch")
+
+        // Without a binding there is no synthetic declaration to introduce, and nothing named
+        // after the (nonexistent) bound variable.
+        assertTrue(
+            fn.variables.none { it.name.localName == "v" },
+            "a binding-less type switch must not declare a bound variable",
+        )
+
+        // The guard itself must still be reachable as the switch's selector, not dropped from the
+        // graph entirely just because it binds nothing.
+        val selector = assertIs<UnaryOperator>(switch.selector)
+        assertEquals(".(type)", selector.operatorCode)
+
+        val cases = switch.allChildren<Case>()
+        assertEquals(1, cases.size)
+        val defaults = switch.allChildren<Default>()
+        assertEquals(1, defaults.size)
     }
 
     @Test
