@@ -103,4 +103,62 @@ class DuplicatePackageNameTest {
             "the forked copy must be a target, got $targets",
         )
     }
+
+    /**
+     * This is a different mechanism than method dispatch above: an unqualified reference (not a
+     * method call through an interface) to a plain function that happens to share its name with a
+     * same-named function in the other, same-named package.
+     * [GoLanguage.bestViableReferenceCandidate] must prefer the candidate declared in the same
+     * directory as the reference, rather than reporting it as ambiguous (and resolving to `null`)
+     * or picking the wrong one.
+     */
+    @Test
+    fun testUnqualifiedReferencePrefersSamePackageCandidate() {
+        val result = analyzeFixture()
+        assertNotNull(result)
+
+        val stdDescribe =
+            result.functions.singleOrNull {
+                it.name.localName == "describe" &&
+                    it.location?.artifactLocation?.uri?.path?.contains("encoding/asn1") == true
+            }
+        assertNotNull(stdDescribe, "expected encoding/asn1's own describe()")
+
+        val stdCall = stdDescribe.calls.singleOrNull { it.name.localName == "label" }
+        assertNotNull(stdCall, "describe() should contain the label() call")
+        val stdTargets =
+            stdCall.invokes.map {
+                (it.location?.artifactLocation?.uri?.path ?: "?").substringAfterLast(
+                    "duplicate_package_names/"
+                )
+            }
+        println("  encoding/asn1's label() call resolves to: $stdTargets")
+        assertTrue(
+            stdTargets.all { "encoding/asn1" in it } && stdTargets.isNotEmpty(),
+            "encoding/asn1's unqualified label() must resolve only to its own package's " +
+                "label(), got $stdTargets",
+        )
+
+        val forkDescribe =
+            result.functions.singleOrNull {
+                it.name.localName == "describe" &&
+                    it.location?.artifactLocation?.uri?.path?.contains("fork/asn1") == true
+            }
+        assertNotNull(forkDescribe, "expected fork/asn1's own describe()")
+
+        val forkCall = forkDescribe.calls.singleOrNull { it.name.localName == "label" }
+        assertNotNull(forkCall, "describe() should contain the label() call")
+        val forkTargets =
+            forkCall.invokes.map {
+                (it.location?.artifactLocation?.uri?.path ?: "?").substringAfterLast(
+                    "duplicate_package_names/"
+                )
+            }
+        println("  fork/asn1's label() call resolves to: $forkTargets")
+        assertTrue(
+            forkTargets.all { "fork/asn1" in it } && forkTargets.isNotEmpty(),
+            "fork/asn1's unqualified label() must resolve only to its own package's label(), " +
+                "got $forkTargets",
+        )
+    }
 }

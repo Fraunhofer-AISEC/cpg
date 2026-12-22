@@ -27,7 +27,7 @@ package de.fraunhofer.aisec.cpg.frontends.golang
 
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.types.*
-import de.fraunhofer.aisec.cpg.test.analyze
+import de.fraunhofer.aisec.cpg.test.*
 import java.nio.file.Path
 import kotlin.test.*
 
@@ -48,8 +48,25 @@ class NamedTypeUnderlyingTest {
         println("  toType().superTypes=${rec.toType().superTypes.map { it.name }}")
         println("  underlyingType=${rec.toType().underlyingType?.name}")
 
+        // PADataSequence satisfies Stringer; the point of the fixture is that this must not come
+        // at the cost of its slice-ness, i.e. it must keep its underlying []int available too.
+        assertTrue(
+            rec.toType().superTypes.any { it.name.localName == "Stringer" },
+            "PADataSequence must still satisfy Stringer",
+        )
+        val underlying = assertIs<PointerType>(rec.toType().underlyingType)
+        assertTrue(underlying.isArray, "PADataSequence's underlying type must still be a slice")
+        assertLocalName("int", underlying.elementType)
+
+        // Ranging over a value of this named slice type must yield an element of the underlying
+        // type (int), not leave it untyped -- otherwise `total += pa` could not be matched and the
+        // call graph through `use` would stop here, the same failure mode map subscripting has
+        // (see MapSubscriptTest).
         val fn = result.functions["use"]
-        val pa = fn?.variables?.firstOrNull { it.name.localName == "pa" }
-        println("  range var 'pa' type=${pa?.type?.name}")
+        assertNotNull(fn)
+        val pa = fn.variables.firstOrNull { it.name.localName == "pa" }
+        assertNotNull(pa, "expected the range variable 'pa'")
+        println("  range var 'pa' type=${pa.type.name}")
+        assertLocalName("int", pa.type)
     }
 }
