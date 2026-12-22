@@ -644,12 +644,16 @@ private constructor(
          * - [EvaluationOrderGraphPass]
          * - [DynamicInvokeResolver]
          * - [TypeResolver]
-         * - either [PointsToPass] (if [enablePointsToPass] is set to `true`) or
-         *   [ControlFlowSensitiveDFGPass] if [enablePointsToPass] is set to `false`.
          * - [ResolveCallAmbiguityPass]
          * - [ResolveMemberAmbiguityPass]
+         * - [BasicBlockCollectorPass]
+         * - [SccPass]
          *
-         * to be executed in the order specified by their annotations.
+         * [build] then adds either [PointsToPass] (if [enablePointsToPass] is set to `true`) or
+         * [ControlFlowSensitiveDFGPass] (if it is set to `false`) to the pass list, directly after
+         * [TypeResolver]. So [disablePointsToAnalysis] also works after [defaultPasses].
+         *
+         * All passes are executed in the order specified by their annotations.
          */
         fun defaultPasses(): Builder {
             registerPass<TypeHierarchyResolver>()
@@ -659,10 +663,6 @@ private constructor(
             registerPass<DynamicInvokeResolver>()
             registerPass<EvaluationOrderGraphPass>() // creates EOG
             registerPass<TypeResolver>()
-
-            if (enablePointsToPass) registerPass<PointsToPass>()
-            else registerPass<ControlFlowSensitiveDFGPass>()
-
             registerPass<ResolveCallAmbiguityPass>()
             registerPass<ResolveMemberAmbiguityPass>()
             registerPass<BasicBlockCollectorPass>()
@@ -671,6 +671,11 @@ private constructor(
             return this
         }
 
+        /**
+         * Sets a flag. [build] then adds [ControlFlowSensitiveDFGPass] instead of [PointsToPass] to
+         * the [defaultPasses]. [build] throws a [ConfigurationException] if [PointsToPass] is
+         * registered anyway.
+         */
         fun disablePointsToAnalysis(): Builder {
             enablePointsToPass = false
             return this
@@ -824,7 +829,20 @@ private constructor(
 
         @Throws(ConfigurationException::class)
         fun build(): TranslationConfiguration {
+            if (useDefaultPasses) {
+                val dataFlowPass =
+                    if (enablePointsToPass) PointsToPass::class
+                    else ControlFlowSensitiveDFGPass::class
+                if (dataFlowPass !in passes) {
+                    passes.add(passes.indexOf(TypeResolver::class) + 1, dataFlowPass)
+                }
+            }
             registerExtraFrontendPasses()
+            if (!enablePointsToPass && PointsToPass::class in passes) {
+                throw ConfigurationException(
+                    "PointsToPass is registered, but disablePointsToAnalysis() was called."
+                )
+            }
             registerReplacedPasses()
             // Explicitly activated profiles come last, so their types and summaries win.
             val activeProfiles = (defaultProfiles() + profiles).distinct()
