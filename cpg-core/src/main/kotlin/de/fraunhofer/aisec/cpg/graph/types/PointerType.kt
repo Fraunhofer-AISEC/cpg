@@ -25,9 +25,12 @@
  */
 package de.fraunhofer.aisec.cpg.graph.types
 
+import de.fraunhofer.aisec.cpg.evaluation.SizeEvaluator
+import de.fraunhofer.aisec.cpg.evaluation.ValueEvaluator
 import de.fraunhofer.aisec.cpg.graph.Name
 import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.expressions.Literal
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.persistence.Relationship
 import java.util.*
 
@@ -107,13 +110,11 @@ class PointerType : Type, SecondOrderType {
      *
      * The last case is a deliberate limitation, not an oversight: this property hangs off a [Type],
      * which isn't part of the AST tree the symbol-resolution passes walk, so an expression attached
-     * here can never have its own [de.fraunhofer.aisec.cpg.graph.expressions.Reference]s resolved
-     * -- a frontend populating this with anything that needs resolution (a named constant, say)
-     * would silently produce a [de.fraunhofer.aisec.cpg.graph.expressions .Reference] whose
+     * here can never have its own [Reference]s resolved -- a frontend populating this with anything
+     * that needs resolution (a named constant, say) would silently produce a [Reference] whose
      * `refersTo` can never be set. A frontend must therefore only populate this when the length is
-     * already fully evaluable from the expression alone (see
-     * `de.fraunhofer.aisec.cpg.evaluation.SizeEvaluator`/`ValueEvaluator`, which this is designed
-     * to be fed into), and leave it `null` otherwise.
+     * already fully evaluable from the expression alone (see [SizeEvaluator]/[ValueEvaluator],
+     * which this is designed to be fed into), and leave it `null` otherwise.
      *
      * This is purely additive metadata; it does not participate in [equals]/[hashCode]/
      * [refreshNames], so it has no effect on type identity, comparison, or caching -- two
