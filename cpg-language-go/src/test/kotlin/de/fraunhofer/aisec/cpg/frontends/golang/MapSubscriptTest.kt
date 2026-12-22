@@ -28,7 +28,6 @@ package de.fraunhofer.aisec.cpg.frontends.golang
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.expressions.Subscription
 import de.fraunhofer.aisec.cpg.graph.types.UnknownType
-import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.test.analyze
 import java.nio.file.Path
 import kotlin.test.*
@@ -55,9 +54,6 @@ class MapSubscriptTest {
             true,
         ) {
             it.registerLanguage<GoLanguage>()
-            it.configurePass<SymbolResolver>(
-                SymbolResolver.Configuration(includeAllOverrides = true)
-            )
         }
 
     /** The subscript itself must carry the value type, both plain and in the comma-ok form. */

@@ -142,13 +142,17 @@ open class SymbolResolver(ctx: TranslationContext) : EOGStarterPass(ctx) {
          * that call site, but will never drop one that can.
          *
          * Defaults to `false` -- this only changes behavior for a frontend/configuration that opts
-         * in explicitly, so it is safe for every other language. It exists for Go, where interface
-         * satisfaction is structural (see
-         * [de.fraunhofer.aisec.cpg.passes.GoInterfaceSatisfactionPass]) rather than declared: the
-         * precise subtype filter this flag bypasses assumes a type's possible subtypes are known
-         * from nominal inheritance, which Go's interfaces don't have, so without this flag a call
-         * through an interface would resolve to the interface method itself (which has no body) and
-         * the call graph would stop there.
+         * in explicitly, so it is safe for every other language.
+         *
+         * A language whose interface satisfaction is structural rather than declared (where the
+         * precise subtype filter this flag bypasses cannot be trusted, since it assumes a type's
+         * possible subtypes are known from nominal inheritance) gets this same behavior
+         * automatically via [HasStructuralInterfaces] -- see that trait's KDoc, and
+         * [de.fraunhofer.aisec.cpg.passes.GoInterfaceSatisfactionPass] for Go's implementation --
+         * without needing this flag set at all. This flag remains as a manual escape hatch for a
+         * case the trait doesn't cover, and is what every current Go test uses, but production Go
+         * analysis gets the same effect for free purely from [GoLanguage][de.fraunhofer.aisec.cpg
+         * .frontends.golang.GoLanguage] implementing the trait.
          */
         val includeAllOverrides: Boolean = false,
     ) : PassConfiguration()
@@ -1175,7 +1179,10 @@ open class SymbolResolver(ctx: TranslationContext) : EOGStarterPass(ctx) {
         possibleSubTypes: Set<Type>,
         declaration: Function,
     ): Set<Function> {
-        if (passConfig?.includeAllOverrides == true) {
+        if (
+            passConfig?.includeAllOverrides == true ||
+                declaration.language is HasStructuralInterfaces
+        ) {
             return declaration.overriddenBy.toSet()
         }
 

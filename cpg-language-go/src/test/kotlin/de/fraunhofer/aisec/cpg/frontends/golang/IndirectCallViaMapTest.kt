@@ -31,7 +31,6 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.Lambda
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.helpers.functional.getFunctionPointerType
-import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.passes.isNonLocal
 import de.fraunhofer.aisec.cpg.test.analyze
 import java.nio.file.Path
@@ -62,9 +61,6 @@ class IndirectCallViaMapTest {
             true,
         ) {
             it.registerLanguage<GoLanguage>()
-            it.configurePass<SymbolResolver>(
-                SymbolResolver.Configuration(includeAllOverrides = true)
-            )
         }
 
     /** Reports the state of every link the resolver depends on, so the first gap is visible. */

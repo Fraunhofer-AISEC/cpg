@@ -27,7 +27,6 @@ package de.fraunhofer.aisec.cpg.frontends.golang
 
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Method
-import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.test.analyze
 import java.nio.file.Path
 import kotlin.test.*
@@ -56,9 +55,6 @@ class BuiltinErrorSatisfactionTest {
             true,
         ) {
             it.registerLanguage<GoLanguage>()
-            it.configurePass<SymbolResolver>(
-                SymbolResolver.Configuration(includeAllOverrides = true)
-            )
         }
 
     /**

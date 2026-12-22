@@ -27,7 +27,6 @@ package de.fraunhofer.aisec.cpg.frontends.golang
 
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Method
-import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.test.analyze
 import java.nio.file.Path
 import kotlin.test.*
@@ -64,9 +63,6 @@ class InterfaceSatisfactionMultiFileTest {
             // interface requires considering every override, since the concrete
             // type is a subtype of the base type rather than a member of its
             // possible-type set.
-            it.configurePass<SymbolResolver>(
-                SymbolResolver.Configuration(includeAllOverrides = true)
-            )
         }
 
     /** Both files must parse and contribute their declarations. */
