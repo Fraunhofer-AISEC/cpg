@@ -38,6 +38,9 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Literal
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator
 import de.fraunhofer.aisec.cpg.graph.unknownType
+import org.slf4j.LoggerFactory
+
+private val log = LoggerFactory.getLogger(HasType::class.java)
 
 /**
  * This interfaces denotes that the given [Node] has a "type". Currently, we only have two known
@@ -84,7 +87,11 @@ interface HasType : LanguageProvider {
      * change.
      */
     fun addAssignedType(type: Type) {
-        if (!observerEnabled || language.shouldPropagateType(this.type, type, this) == false) {
+        if (
+            !observerEnabled ||
+                !isWithinPointerChainBound(type) ||
+                language.shouldPropagateType(this.type, type, this) == false
+        ) {
             return
         }
 
@@ -105,11 +112,36 @@ interface HasType : LanguageProvider {
 
         val changed =
             (this.assignedTypes as MutableSet).addAll(
-                types.filter { language.shouldPropagateType(this.type, it, this) == true }
+                types.filter {
+                    isWithinPointerChainBound(it) &&
+                        language.shouldPropagateType(this.type, it, this) == true
+                }
             )
         if (changed) {
             informObservers(TypeObserver.ChangeType.ASSIGNED_TYPE)
         }
+    }
+
+    /**
+     * Whether [type] may become one of our [assignedTypes], i.e. it nests at most
+     * [MAX_POINTER_CHAIN_DEPTH] second-order types (pointers, references, containers). Rejecting
+     * deeper types is what makes the propagation converge on a dataflow cycle whose observers keep
+     * wrapping the type (#3111).
+     */
+    private fun isWithinPointerChainBound(type: Type): Boolean {
+        if (type.pointerChainDepth() <= MAX_POINTER_CHAIN_DEPTH) {
+            return true
+        }
+
+        val node = this as? Node
+        log.warn(
+            "Not adding assigned type {} to {} at {}: it nests more than {} pointer, reference or container types, most likely because the type propagation around a dataflow cycle does not converge",
+            type.name,
+            node?.name,
+            node?.location,
+            MAX_POINTER_CHAIN_DEPTH,
+        )
+        return false
     }
 
     /**
@@ -275,4 +307,29 @@ class InitializerTypePropagation(private var decl: HasType, private var tupleIdx
 
         decl.addAssignedTypes(assignedTypes)
     }
+}
+
+/**
+ * Maximum nesting depth of second-order types (pointers, references, containers) in an assigned
+ * type (see [HasType.assignedTypes]). C11 (5.2.4.1) only requires compilers to support 12 pointer,
+ * array and function declarators in a declaration, and real code rarely nests more than four, so a
+ * deeper type almost always comes from a propagation that does not converge; a rare legitimate one
+ * is not recorded as an assigned type.
+ */
+internal const val MAX_POINTER_CHAIN_DEPTH = 16
+
+/**
+ * The number of [SecondOrderType] layers above the first-order type, counted up to one more than
+ * [MAX_POINTER_CHAIN_DEPTH], which is all [HasType] needs to know. Unlike
+ * [SecondOrderType.referenceDepth], the walk is bounded, so it also terminates on a (broken) cyclic
+ * chain.
+ */
+internal fun Type.pointerChainDepth(): Int {
+    var current = this
+    var depth = 0
+    while (current is SecondOrderType && depth <= MAX_POINTER_CHAIN_DEPTH) {
+        depth++
+        current = current.elementType
+    }
+    return depth
 }

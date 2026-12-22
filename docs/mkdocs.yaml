@@ -12,14 +12,12 @@ repo_url: https://github.com/Fraunhofer-AISEC/cpg
 edit_uri: edit/main/docs/
 
 # Copyright
-copyright: >
-  <p>
-    <a href="privacy">Privacy Policy</a>, <a href="#__consent">Change cookie settings</a>
-  </p>
-  Copyright &copy; 2023 Fraunhofer AISEC
+# (the privacy policy and cookie settings links are rendered in overrides/partials/copyright.html)
+copyright: Copyright &copy; 2023 Fraunhofer AISEC
 # Configuration
 theme:
   name: material
+  custom_dir: overrides
 
   icon:
     repo: fontawesome/brands/github

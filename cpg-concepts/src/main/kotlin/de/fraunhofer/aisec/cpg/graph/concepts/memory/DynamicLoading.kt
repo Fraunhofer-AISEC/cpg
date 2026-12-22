@@ -73,7 +73,6 @@ abstract class DynamicLoadingOperation<T : Node>(
  * The [underlyingNode] is most likely a function call and [what] can point to a [Component]
  * representing the library.
  */
-@Suppress("CONTEXT_RECEIVERS_DEPRECATED")
 open class LoadLibrary(
     underlyingNode: Node? = null,
     concept: Concept,

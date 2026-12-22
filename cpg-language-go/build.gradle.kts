@@ -46,7 +46,7 @@ dependencies {
 tasks {
     val downloadLibGoAST by
         registering(Download::class) {
-            val version = "v0.0.13"
+            val version = "v0.0.14"
 
             src(
                 listOf(

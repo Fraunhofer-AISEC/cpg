@@ -700,8 +700,12 @@ internal class JavaLanguageFrontendTest : BaseTest() {
             analyze(listOf(file1, file2), file1.parentFile.toPath(), true) {
                 it.registerLanguage<JavaLanguage>()
             }
-        val tu =
-            findByUniqueName(result.components.flatMap { it.translationUnits }, file1.toString())
+        // Now that JavaLanguageFrontend implements SupportsNewParse, TranslationManager parses
+        // this file via parse(content, path) with an absolutized path, and newTranslationUnit
+        // relativizes that against the configured topLevel (fix-328/) -- so the TU's name is just
+        // "Cat.java", not the original (possibly relative) File.toString(). Matching by file name
+        // works either way, since findByUniqueName matches on trailing name parts.
+        val tu = findByUniqueName(result.components.flatMap { it.translationUnits }, file1.name)
 
         with(result) {
             val namespace = tu.declarations<Namespace>(0)
@@ -990,5 +994,28 @@ internal class JavaLanguageFrontendTest : BaseTest() {
         assertNotNull(mainMethod.parameters["args"])
         assertNotNull(mainMethod.bodyOrNull<DeclarationStatement>(0))
         assertNotNull(mainMethod.bodyOrNull<DeclarationStatement>(1))
+    }
+
+    @Test
+    fun testDecrementInConditionAccess() {
+        val tempDir =
+            Files.createTempDirectory("cpg-java-unary-access").toFile().apply { deleteOnExit() }
+        val file = File(tempDir, "A.java")
+        file.writeText("class A { void f(int t) { while (t-- > 0) {} } }")
+
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), tempDir.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val method = tu.records["A"]?.methods["f"]
+        assertNotNull(method)
+
+        val whileStmt = method.whileLoops.firstOrNull()
+        assertNotNull(whileStmt)
+
+        val ref = whileStmt.condition?.refs["t"]
+        assertNotNull(ref)
+        assertEquals(AccessValues.READWRITE, ref.access)
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, Fraunhofer AISEC. All rights reserved.
+ * Copyright (c) 2026, Fraunhofer AISEC. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -38,6 +38,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Return
 import de.fraunhofer.aisec.cpg.graph.expressions.UnknownMemoryValue
 import de.fraunhofer.aisec.cpg.graph.types.FunctionPointerType
 import de.fraunhofer.aisec.cpg.graph.types.NumericType
+import de.fraunhofer.aisec.cpg.graph.types.ObjectType
 import de.fraunhofer.aisec.cpg.graph.types.PointerType
 import de.fraunhofer.aisec.cpg.graph.types.UnknownType
 import de.fraunhofer.aisec.cpg.helpers.ConcurrentIdentitySet
@@ -494,6 +495,7 @@ fun isGlobal(node: Node): Boolean {
         is Variable -> {
             node.isGlobal || node.isNonLocal
         }
+        is Parameter -> node.isNonLocal
         is MemberAccess -> isGlobal(node.base)
         is PointerDereference,
         is PointerReference -> {
@@ -503,11 +505,7 @@ fun isGlobal(node: Node): Boolean {
                 )
             isGlobal(input)
         }
-        is Reference -> {
-            node.refersTo is Function ||
-                (node.refersTo as? Variable)?.isGlobal == true ||
-                (node.refersTo as? Variable)?.isNonLocal == true
-        }
+        is Reference -> node.refersTo?.let(::isGlobal) == true
         is MemoryAddress -> node.isGlobal
         is Function -> true
         else -> false
@@ -1874,13 +1872,16 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
             val parentFD = currentNode.firstParentOrNull<Function>()
             if (parentFD != null) {
                 currentNode.returnValues.forEach { rV ->
-                    // Filter shortFS Values
+                    // Filter shortFS Values. We carry a subAccessName alongside each value:
+                    // it is empty for the return value itself (depth 1) and holds the field name
+                    // once we dereference into a struct field (depth 2+), so the summary records
+                    // which field a value lives in and the call site can re-resolve it.
                     var values =
                         doubleState.getValues(rV, rV).mapFilteredTo(
                             mutableSetOf(),
                             { !it.second },
                         ) {
-                            it.first
+                            it.first to ""
                         }
                     var addresses = mutableSetOf<Node>()
                     for (depth in 1..3) {
@@ -1900,7 +1901,7 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                                 addresses.flatMapTo(PowersetLattice.Element()) { address ->
                                     doubleState.getLastWrites(address)
                                 }
-                        values.forEach { value ->
+                        values.forEach { (value, subAccessName) ->
                             // Let the timeout of the enclosing iterateEOG interrupt us here
                             currentCoroutineContext().ensureActive()
                             // If the value is a newly created MemoryAddress, we only set the
@@ -1924,28 +1925,53 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                             mergeFSEntry(
                                 parentFD.functionSummary,
                                 currentNode,
-                                FSEntry(depth, v, 0, "", lastWrite, equalLinkedHashSetOf(false)),
+                                FSEntry(
+                                    depth,
+                                    v,
+                                    0,
+                                    subAccessName,
+                                    lastWrite,
+                                    equalLinkedHashSetOf(false),
+                                ),
                                 owner = parentFD,
                                 copyLastWritesOnInsert = depthLastWrites != null,
                             )
                         }
                         // Try to deref the values. If we have nothing there, stop, otherwise,
-                        // continue
+                        // continue. We dereference with fetchFields=true (mirroring
+                        // storeFunctionSummary), so that values stored in a field of a returned
+                        // struct -- e.g. a malloc written to `b->data` before `return b` -- are
+                        // picked up at depth 2 and recorded with their field name. We only deref a
+                        // value that actually has content (a direct value or a known field);
+                        // otherwise fetchValueFromDeclarationState would fabricate an
+                        // UnknownMemoryValue for values that have neither (e.g. a returned literal)
+                        // and we would loop on the node itself.
                         val derefValues =
-                            values.flatMapTo(mutableSetOf()) { value ->
-                                if (doubleState.hasDeclarationStateValueEntry(value)) {
-                                    doubleState.getValues(value, value).mapFiltered({
-                                        !it.second
-                                    }) {
-                                        it.first
-                                    }
-                                } else emptyList()
+                            values.flatMapTo(mutableSetOf()) { (value, _) ->
+                                val hasDirectValues =
+                                    doubleState.hasDeclarationStateValueEntry(value)
+                                val hasFields =
+                                    doubleState.declarationsState[value]?.first?.any {
+                                        it !== value
+                                    } == true
+                                if (!hasDirectValues && !hasFields) {
+                                    emptyList()
+                                } else {
+                                    doubleState
+                                        .fetchValueFromDeclarationState(
+                                            value,
+                                            fetchFields = true,
+                                            excludeShortFSValues = true,
+                                        )
+                                        .filter { it.value !== value }
+                                        .map { it.value to it.subAccessName }
+                                }
                             }
                         if (derefValues.isEmpty()) break
                         else {
                             // When we deref once, the values will become the addresses, and the
                             // derefvalues are the new values
-                            addresses = values
+                            addresses = values.mapTo(mutableSetOf()) { it.first }
                             values = derefValues
                         }
                     }
@@ -2234,9 +2260,30 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                 // which we treat as the addresses, so we directly look up the
                 // lastWrites for those addresses in the declarationState
                 argDerefVals.flatMapTo(PowersetLattice.Element()) { argDerefVal ->
-                    retDoubleState.declarationsState[argDerefVal]?.third?.map {
-                        NodeWithPropertiesKey(it.node, createNewProperties(it))
-                    } ?: PowersetLattice.Element()
+                    val directWrites =
+                        retDoubleState.declarationsState[argDerefVal]?.third
+                            ?: PowersetLattice.Element()
+                    if (directWrites.isNotEmpty()) {
+                        directWrites.map { NodeWithPropertiesKey(it.node, createNewProperties(it)) }
+                    } else if (argDerefVal is UnknownMemoryValue) {
+                        // If there is no direct last write at the address itself, the value
+                        // may have been written to a field of it (e.g. an array element written
+                        // via `data[i] = ...`), so we collect the last writes of all field
+                        // addresses stored under it, excluding the address itself to avoid a
+                        // self-referential lookup. This only applies to unknown memory values
+                        // (e.g. arrays), not to regular pointer addresses.
+                        retDoubleState.declarationsState[argDerefVal]
+                            ?.first
+                            ?.filter { it !== argDerefVal }
+                            ?.flatMapTo(PowersetLattice.Element()) { fieldAddr ->
+                                retDoubleState.declarationsState[fieldAddr]?.third
+                                    ?: PowersetLattice.Element()
+                            }
+                            ?.map { NodeWithPropertiesKey(it.node, createNewProperties(it)) }
+                            ?: PowersetLattice.Element()
+                    } else {
+                        PowersetLattice.Element()
+                    }
                 }
             }
         derefPMVs.forEach { derefPMV ->
@@ -3561,7 +3608,19 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
             else destinations.add(it)
         }
         val destinationsAddresses =
-            destinations.flatMapTo(identitySetOf()) { doubleState.getAddresses(it, it) }
+            destinations.flatMapTo(identitySetOf()) { dest ->
+                if (dest is Subscription && dest.subscriptExpression !is Literal<*>) {
+                    // A variable-indexed array write (e.g. data[i] = x) has an unknown runtime
+                    // offset, so we cannot know which element is written. We overapproximate by
+                    // storing at the base address (the value of the array expression) instead of a
+                    // per-variable field address, so any element read can find the write.
+                    doubleState.getValues(dest.arrayExpression, dest).mapTo(identitySetOf()) {
+                        it.first
+                    }
+                } else {
+                    doubleState.getAddresses(dest, dest)
+                }
+            }
         val lastWrites: MutableSet<NodeWithPropertiesKey> =
             destinations.mapTo(identitySetOf()) {
                 NodeWithPropertiesKey(it, equalLinkedHashSetOf<Any>(false))
@@ -3829,6 +3888,11 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                 )
             }
 
+        // Skip a dimension-only array declaration (e.g. int n[5];): it has no element values, and
+        // storing it as the value would displace global/function-summary edges.
+        val isArrayDeclaration =
+            (currentNode as? Variable)?.type?.let { it as? PointerType }?.isArray == true
+
         addresses.forEach { addr ->
             declEntriesMap.computeIfAbsent(addr) {
                 DeclarationStateEntryElement(
@@ -3979,7 +4043,9 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                                 ?.addAll(fieldAddresses.map { Pair(it, false) })
                         }
                     }
-                } else {
+                } else if (
+                    ini !is ArrayConstruction || ini.initializer != null || !isArrayDeclaration
+                ) {
                     values.addAll(
                         doubleState.getValues(ini, ini).mapTo(PowersetLattice.Element()) {
                             NodeWithPropertiesKey(it.first, equalLinkedHashSetOf())
@@ -4040,8 +4106,11 @@ open class PointsToPass(ctx: TranslationContext) : EOGStarterPass(ctx, orderDepe
                 param.type is PointerType ||
                     forceDerefPMVCreation ||
                     // If the type is unknown we also
-                    // initialize all levels to be sure
+                    // initialize all levels to be sure. A type whose record we only inferred
+                    // (e.g. from a dependency that is not parsed) is unknown as well: it may be a
+                    // pointer-like type, e.g. an interface in Go.
                     param.type is UnknownType ||
+                    (param.type as? ObjectType)?.recordDeclaration?.isInferred == true ||
                     // Another guess we take: If the length is the same as the
                     // addressLength, again, to be sure we initialize all levels
                     (param.type as? NumericType)?.bitWidth ==
@@ -4614,6 +4683,23 @@ fun PointsToState.Element.getLastWrites(
                     )
                 }
             }
+            // A variable-indexed read (e.g. data[i], where i is a non-literal subscript) has an
+            // unknown runtime offset, so we overapproximate by also reading the last writes
+            // stored at the base address (the value of the array expression) — this is where
+            // variable-index writes are stored. A literal-indexed read (e.g. data[1]) stays
+            // precise: it only finds writes to its exact offset and does not fall back to the
+            // base.
+            if (node.subscriptExpression !is Literal<*>) {
+                val baseValues =
+                    this.getValues(node.arrayExpression, node).mapTo(identitySetOf()) { it.first }
+                baseValues.forEach { base ->
+                    this.declarationsState[base]?.third?.forEach { entry ->
+                        ret.add(
+                            NodeWithPropertiesKey(entry.node, copyNodeProperties(entry.properties))
+                        )
+                    }
+                }
+            }
             ret
         }
         is MemberAccess -> {
@@ -5069,18 +5155,18 @@ fun PointsToState.Element.fetchFieldAddresses(
                     MemoryAddress(normalizedNodeName, isGlobal(addr))
                 }
 
-            // No need to update the state for values we don't know anyway
-            if (addr !is UnknownMemoryValue) {
-                val declarationEntry =
-                    this.declarationsState.computeIfAbsent(addr) {
-                        TripleLattice.Element(
-                            PowersetLattice.Element(addr),
-                            PowersetLattice.Element(),
-                            PowersetLattice.Element(),
-                        )
-                    }
-                declarationEntry.first.add(newEntry)
-            }
+            // Register the field address under the base address so that dereferencing the base
+            // (e.g. an UnknownMemoryValue returned from malloc) can later rediscover the field's
+            // value.
+            val declarationEntry =
+                this.declarationsState.computeIfAbsent(addr) {
+                    TripleLattice.Element(
+                        PowersetLattice.Element(addr),
+                        PowersetLattice.Element(),
+                        PowersetLattice.Element(),
+                    )
+                }
+            declarationEntry.first.add(newEntry)
             fieldAddresses.add(newEntry)
         }
     }
