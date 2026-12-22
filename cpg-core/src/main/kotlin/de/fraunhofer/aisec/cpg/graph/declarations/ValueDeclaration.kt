@@ -39,6 +39,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.types.*
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
+import de.fraunhofer.aisec.cpg.passes.NonLocalVariablesIdentificationPass
 import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.persistence.DoNotPersist
 import de.fraunhofer.aisec.cpg.persistence.Relationship
@@ -46,6 +47,11 @@ import org.apache.commons.lang3.builder.ToStringBuilder
 
 /** A declaration who has a type. */
 abstract class ValueDeclaration : Declaration(), HasType, HasMemoryAddress, HasMemoryValue {
+
+    /** Whether this local variable or parameter is used outside the function that declares it. */
+    @PopulatedByPass(NonLocalVariablesIdentificationPass::class)
+    @DoNotPersist
+    var isNonLocal: Boolean = false
 
     @DoNotPersist override var observerEnabled: Boolean = true
 
