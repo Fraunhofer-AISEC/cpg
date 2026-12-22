@@ -31,6 +31,12 @@ import de.fraunhofer.aisec.cpg.graph.expressions.*
 import de.fraunhofer.aisec.cpg.graph.types.HasType
 import de.fraunhofer.aisec.cpg.graph.types.Type
 
+/**
+ * Go's `go/token.DEFINE` -- the `:=` operator of a short variable declaration (as opposed to a
+ * plain `=` assignment, `token.ASSIGN`).
+ */
+private const val GO_TOKEN_DEFINE = 47
+
 class StatementHandler(frontend: GoLanguageFrontend) :
     GoHandler<Expression, GoStandardLibrary.Ast.Stmt>(::ProblemExpression, frontend) {
 
@@ -69,13 +75,13 @@ class StatementHandler(frontend: GoLanguageFrontend) :
         // something which potentially declares a variable, so we can resolve this
         // in our extra pass.
         val operatorCode =
-            if (assignStmt.tok == 47) {
+            if (assignStmt.tok == GO_TOKEN_DEFINE) {
                 ":="
             } else {
                 "="
             }
 
-        if (assignStmt.tok == 47) {
+        if (assignStmt.tok == GO_TOKEN_DEFINE) {
             // Remember the declared names, so that a later selector on one of them is read as a
             // member access rather than as a package qualifier. We do this after the right-hand
             // side has been handled, because the new name is not in scope within its own
@@ -117,9 +123,12 @@ class StatementHandler(frontend: GoLanguageFrontend) :
         return newBlock(rawNode = blockStmt, enterScope = true) { compound ->
             for (stmt in blockStmt.list) {
                 val node = handle(stmt)
-                // Do not add case statements to the block because the already add themselves in
-                // handleCaseClause. Otherwise, the order of case's would be wrong
-                if (node !is Case) {
+                // Do not add case/default statements to the block because they already add
+                // themselves in handleCaseClause/handleCommClause. Otherwise, the order of
+                // case's would be wrong (and for a `default:` arm, it would be added twice --
+                // Default is not a Case, it's a sibling Expression subtype, so checking only
+                // `is Case` let it through).
+                if (node !is Case && node !is Default) {
                     compound.statements += node
                 }
             }
@@ -179,8 +188,7 @@ class StatementHandler(frontend: GoLanguageFrontend) :
         val declaresSomething =
             caseClause.body.any {
                 it is GoStandardLibrary.Ast.DeclStmt ||
-                    // 47 is the DEFINE token, i.e. a short variable declaration.
-                    (it is GoStandardLibrary.Ast.AssignStmt && it.tok == 47)
+                    (it is GoStandardLibrary.Ast.AssignStmt && it.tok == GO_TOKEN_DEFINE)
             }
         val block =
             if (isTypeSwitch || declaresSomething) {

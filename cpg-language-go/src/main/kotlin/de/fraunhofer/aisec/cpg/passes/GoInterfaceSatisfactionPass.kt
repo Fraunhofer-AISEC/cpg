@@ -29,6 +29,7 @@ import de.fraunhofer.aisec.cpg.TranslationContext
 import de.fraunhofer.aisec.cpg.frontends.golang.GoLanguage
 import de.fraunhofer.aisec.cpg.frontends.golang.embeddedStructs
 import de.fraunhofer.aisec.cpg.graph.Component
+import de.fraunhofer.aisec.cpg.graph.Name
 import de.fraunhofer.aisec.cpg.graph.allChildren
 import de.fraunhofer.aisec.cpg.graph.declarations.Method
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
@@ -85,10 +86,9 @@ class GoInterfaceSatisfactionPass(ctx: TranslationContext) : ComponentPass(ctx) 
      * list of a concrete type is therefore still empty, while an interface -- whose methods *are*
      * written inside the type -- already has one.
      */
-    private fun methodsByReceiverType(component: Component): Map<String, Set<MethodKey>> {
-        val result = mutableMapOf<String, MutableSet<MethodKey>>()
+    private fun methodsByReceiverType(component: Component): Map<Name, Set<MethodKey>> {
+        val result = mutableMapOf<Name, MutableSet<MethodKey>>()
         val allMethods = component.allChildren<Method>()
-        var withReceiver = 0
         for (method in allMethods) {
             // The receiver variable only exists if the receiver was named. Go allows omitting the
             // name when the method does not use it -- `func (*cfDictionary) typeName() string` --
@@ -107,12 +107,15 @@ class GoInterfaceSatisfactionPass(ctx: TranslationContext) : ComponentPass(ctx) 
             // the type out of every interface it actually satisfies. The name is built as
             // `Name(funcName, fqnRecord)` regardless, so its parent always names the receiver
             // type.
+            //
+            // We key on the full (package-qualified) Name here, not just its local part: two
+            // types of the same local name in different packages must not have their method sets
+            // merged, which is exactly what keying by `localName` alone would do.
             val owner =
-                method.recordDeclaration?.name?.localName
-                    ?: method.receiver?.type?.root?.name?.localName
-                    ?: method.name.parent?.localName
+                method.recordDeclaration?.name
+                    ?: method.receiver?.type?.root?.name
+                    ?: method.name.parent
                     ?: continue
-            withReceiver++
             result
                 .getOrPut(owner) { mutableSetOf() }
                 .add(MethodKey(method.name.localName, method.parameters.size))
@@ -146,8 +149,7 @@ class GoInterfaceSatisfactionPass(ctx: TranslationContext) : ComponentPass(ctx) 
                 // record rather than as an AST child -- do we fall back to the methods collected
                 // by receiver, which is keyed by local name only and would otherwise merge the
                 // requirements of same-named interfaces from different packages.
-                val keys =
-                    iface.methodKeys().ifEmpty { byReceiver[iface.name.localName] ?: setOf() }
+                val keys = iface.methodKeys().ifEmpty { byReceiver[iface.name] ?: setOf() }
                 if (keys.isEmpty()) null else iface to keys
             }
         if (required.isEmpty()) return
@@ -166,9 +168,9 @@ class GoInterfaceSatisfactionPass(ctx: TranslationContext) : ComponentPass(ctx) 
             if (!seen.add(record)) {
                 // Embedding cannot legally be cyclic in Go, but we must not loop on a graph that
                 // says otherwise.
-                return byReceiver[record.name.localName] ?: record.methodKeys()
+                return byReceiver[record.name] ?: record.methodKeys()
             }
-            val own = byReceiver[record.name.localName] ?: record.methodKeys()
+            val own = byReceiver[record.name] ?: record.methodKeys()
             val all = own.toMutableSet()
             for (embedded in record.embeddedStructs) {
                 all += methodSetOf(embedded, seen)
@@ -197,29 +199,29 @@ class GoInterfaceSatisfactionPass(ctx: TranslationContext) : ComponentPass(ctx) 
             }
         }
 
-        val concretesWithMethods =
-            concretes.count { (byReceiver[it.name.localName] ?: it.methodKeys()).isNotEmpty() }
-        log.info(
-            "Go interface satisfaction: {} records ({} interfaces, {} with methods; {} concrete types, {} of which have methods), {} relations added",
-            records.size,
-            interfaces.size,
-            required.size,
-            concretes.size,
-            concretesWithMethods,
-            added,
-        )
-        if (concretesWithMethods > 0 && added == 0) {
-            val sample =
-                concretes.firstOrNull {
-                    (byReceiver[it.name.localName] ?: it.methodKeys()).isNotEmpty()
-                }
-            log.info(
-                "  sample concrete {} provides {}; sample interface {} requires {}",
-                sample?.name,
-                sample?.let { byReceiver[it.name.localName] ?: it.methodKeys() },
-                required.firstOrNull()?.first?.name,
-                required.firstOrNull()?.second,
+        if (log.isDebugEnabled) {
+            val concretesWithMethods =
+                concretes.count { (byReceiver[it.name] ?: it.methodKeys()).isNotEmpty() }
+            log.debug(
+                "Go interface satisfaction: {} records ({} interfaces, {} with methods; {} concrete types, {} of which have methods), {} relations added",
+                records.size,
+                interfaces.size,
+                required.size,
+                concretes.size,
+                concretesWithMethods,
+                added,
             )
+            if (concretesWithMethods > 0 && added == 0) {
+                val sample =
+                    concretes.firstOrNull { (byReceiver[it.name] ?: it.methodKeys()).isNotEmpty() }
+                log.debug(
+                    "  sample concrete {} provides {}; sample interface {} requires {}",
+                    sample?.name,
+                    sample?.let { byReceiver[it.name] ?: it.methodKeys() },
+                    required.firstOrNull()?.first?.name,
+                    required.firstOrNull()?.second,
+                )
+            }
         }
     }
 

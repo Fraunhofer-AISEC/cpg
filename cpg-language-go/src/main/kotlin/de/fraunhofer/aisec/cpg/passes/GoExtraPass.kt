@@ -227,6 +227,17 @@ class GoExtraPass(ctx: TranslationContext) : TranslationUnitPass(ctx) {
             }
 
     /**
+     * The methods declared on this record itself. [de.fraunhofer.aisec.cpg.graph.types.ObjectType]
+     * `.methods` also walks the super types, which for Go includes the interfaces the struct
+     * satisfies, so it cannot be used to decide what a record genuinely owns. [Record.methods] is
+     * no alternative either: a Go method is a top-level declaration carrying a receiver and is
+     * therefore not an AST child of its record. We go through the type and keep only what points
+     * back at this record.
+     */
+    private val Record.declaredMethods: List<Method>
+        get() = this.toType().methods.filter { it.recordDeclaration == this }
+
+    /**
      * Collects the fields and methods that [record] promotes from the structs it embeds, following
      * Go's selector rules (see https://go.dev/ref/spec#Selectors).
      *
@@ -241,17 +252,6 @@ class GoExtraPass(ctx: TranslationContext) : TranslationUnitPass(ctx) {
      * Embedding may be cyclic through pointers (`type A struct { *A }`), so visited records are
      * tracked.
      */
-    /**
-     * The methods declared on this record itself. [de.fraunhofer.aisec.cpg.graph.types.ObjectType]
-     * `.methods` also walks the super types, which for Go includes the interfaces the struct
-     * satisfies, so it cannot be used to decide what a record genuinely owns. [Record.methods] is
-     * no alternative either: a Go method is a top-level declaration carrying a receiver and is
-     * therefore not an AST child of its record. We go through the type and keep only what points
-     * back at this record.
-     */
-    private val Record.declaredMethods: List<Method>
-        get() = this.toType().methods.filter { it.recordDeclaration == this }
-
     private fun promotedDeclarations(record: Record): List<Declaration> {
         // Depth 0: everything the record declares itself shadows anything promoted.
         val claimed = mutableSetOf<String>()

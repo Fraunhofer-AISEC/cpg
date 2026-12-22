@@ -71,11 +71,41 @@ class StatementTest {
         val breakStatement = assertIs<Break>(stmt)
         assertEquals("start", breakStatement.label)
 
-        val default = start.allChildren<Default>().firstOrNull()
-        assertNotNull(default)
+        // Default is not a Case, so handleBlockStmt's "do not re-add case statements, they add
+        // themselves" guard must also recognize it -- otherwise a `default:` arm would appear
+        // twice in the switch's statement list.
+        val defaults = start.allChildren<Default>()
+        assertEquals(1, defaults.size)
 
         val end = main.allChildren<Label>().firstOrNull { it.label == "end" }
         assertNotNull(end)
+    }
+
+    @Test
+    fun testSelectStatement() {
+        val topLevel = Path.of("src", "test", "resources", "golang")
+        val tu =
+            analyzeAndGetFirstTU(listOf(topLevel.resolve("select.go").toFile()), topLevel, true) {
+                it.registerLanguage<GoLanguage>()
+            }
+        assertNotNull(tu)
+
+        val p = tu.namespaces["p"]
+        assertNotNull(p)
+
+        val main = p.functions["main"]
+        assertNotNull(main)
+
+        val select = main.allChildren<Switch>().firstOrNull()
+        assertNotNull(select, "expected the select statement to lower to a Switch")
+
+        // One comm clause with a receive guard, one default -- and, like the switch/default
+        // case above, the default arm must not be duplicated by handleBlockStmt.
+        val cases = select.allChildren<Case>()
+        assertEquals(1, cases.size)
+
+        val defaults = select.allChildren<Default>()
+        assertEquals(1, defaults.size)
     }
 
     @Test

@@ -135,7 +135,21 @@ open class SymbolResolver(ctx: TranslationContext) : EOGStarterPass(ctx) {
          */
         val experimentalEOGWorklist: Boolean = false,
 
-        /** Considers all overrides in subclasses. This is an overapproximation. */
+        /**
+         * Considers every [Function.overriddenBy] candidate, instead of filtering it down to the
+         * ones whose declaring record is one of the call's statically possible subtypes. This is an
+         * overapproximation: it may devirtualize a call to a target that cannot actually occur at
+         * that call site, but will never drop one that can.
+         *
+         * Defaults to `false` -- this only changes behavior for a frontend/configuration that opts
+         * in explicitly, so it is safe for every other language. It exists for Go, where interface
+         * satisfaction is structural (see
+         * [de.fraunhofer.aisec.cpg.passes.GoInterfaceSatisfactionPass]) rather than declared: the
+         * precise subtype filter this flag bypasses assumes a type's possible subtypes are known
+         * from nominal inheritance, which Go's interfaces don't have, so without this flag a call
+         * through an interface would resolve to the interface method itself (which has no body) and
+         * the call graph would stop there.
+         */
         val includeAllOverrides: Boolean = false,
     ) : PassConfiguration()
 
