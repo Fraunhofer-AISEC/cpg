@@ -81,8 +81,9 @@ open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<Java
     LanguageFrontend<Node, Type>(ctx, language), SupportsNewParse {
 
     var context: CompilationUnit? = null
-    var javaSymbolResolver: JavaSymbolSolver?
-    val nativeTypeResolver: CombinedTypeSolver
+    var javaSymbolResolver: JavaSymbolSolver? = null
+    lateinit var nativeTypeResolver: CombinedTypeSolver
+        private set
 
     lateinit var expressionHandler: ExpressionHandler
     lateinit var statementHandler: StatementHandler
@@ -110,7 +111,6 @@ open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<Java
     @Throws(TranslationException::class)
     override fun parse(content: String, path: Path?): TranslationUnit {
         val parserConfiguration = ParserConfiguration()
-        parserConfiguration.setSymbolResolver(javaSymbolResolver)
         parserConfiguration.languageLevel = frontendConfiguration.languageLevel
         val parser = JavaParser(parserConfiguration)
 
@@ -124,6 +124,9 @@ open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<Java
         path?.let { context?.setStorage(it) }
         bench.addMeasurement()
         bench = Benchmark(this.javaClass, "Transform to CPG")
+        // The source root depends on the parsed package and the file's storage path.
+        nativeTypeResolver = (language as JavaLanguage).typeSolverFor(ctx, unit = context)
+        javaSymbolResolver = JavaSymbolSolver(nativeTypeResolver)
         context?.setData(Node.SYMBOL_RESOLVER_KEY, javaSymbolResolver)
 
         // starting point is always a translation declaration
@@ -569,10 +572,5 @@ open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<Java
     override val frontendConfiguration: JavaFrontendConfiguration by lazy {
         (this.ctx.config.frontendConfigurations[this::class] as? JavaFrontendConfiguration)
             ?: JavaFrontendConfiguration()
-    }
-
-    init {
-        nativeTypeResolver = (language as JavaLanguage).typeSolverFor(ctx)
-        javaSymbolResolver = JavaSymbolSolver(nativeTypeResolver)
     }
 }
