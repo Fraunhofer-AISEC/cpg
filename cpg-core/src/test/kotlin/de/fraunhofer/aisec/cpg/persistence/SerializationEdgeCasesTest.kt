@@ -47,6 +47,7 @@ import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.test.GraphExamples
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -530,6 +531,25 @@ class SerializationEdgeCasesTest {
     // -------------------------------------------------------------------------------------------
 
     /**
+     * Injects a fake node entry into the `nodes` array of the serialized JSON, using Jackson's tree
+     * model so the injection is robust against pretty-printer spacing.
+     */
+    private fun injectFakeNode(json: String, className: String, id: String): String {
+        val mapper = com.fasterxml.jackson.databind.ObjectMapper()
+        val tree = mapper.readTree(json) as com.fasterxml.jackson.databind.node.ObjectNode
+        val nodes = tree.get("nodes") as com.fasterxml.jackson.databind.node.ArrayNode
+        val fake = mapper.createObjectNode()
+        fake.put("@id", id)
+        fake.put("@class", className)
+        val name = mapper.createObjectNode()
+        name.put("fullName", "fake")
+        name.put("delimiter", ".")
+        fake.set<com.fasterxml.jackson.databind.JsonNode>("name", name)
+        nodes.insert(0, fake)
+        return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree)
+    }
+
+    /**
      * A JSON `nodes` array with a `@class` that doesn't exist on the classpath must not abort
      * deserialization — the node is skipped and a warning logged. This exercises the catch block in
      * phase 1 and the `skippedNodes` log.
@@ -539,17 +559,9 @@ class SerializationEdgeCasesTest {
         val original = GraphExamples.getShortcutClass()
         val json = serializeToJson(original)
 
-        // Inject a fake node entry with a non-existent class.
-        val fakeNode =
-            """
-            {
-              "@id": "00000000-0000-0000-0000-000000000001",
-              "@class": "com.example.NonExistent",
-              "name": {"fullName": "fake", "delimiter": "."}
-            }
-            """
-                .trimIndent()
-        val injectedJson = json.replace("\"nodes\" : [", "\"nodes\" : [\n$fakeNode,")
+        val injectedJson =
+            injectFakeNode(json, "com.example.NonExistent", "00000000-0000-0000-0000-000000000001")
+        assertTrue(injectedJson != json, "fake node must have been injected (replace must match)")
 
         // Must not throw.
         val restored = deserializeFromJson(injectedJson)
@@ -571,36 +583,21 @@ class SerializationEdgeCasesTest {
         val original = GraphExamples.getShortcutClass()
         val json = serializeToJson(original)
 
-        // Inject a node entry whose class exists but is not a Node.
-        val fakeNode =
-            """
-            {
-              "@id": "00000000-0000-0000-0000-000000000002",
-              "@class": "java.lang.String",
-              "name": {"fullName": "fake", "delimiter": "."}
-            }
-            """
-                .trimIndent()
-        val injectedJson = json.replace("\"nodes\" : [", "\"nodes\" : [\n$fakeNode,")
+        val injectedJson =
+            injectFakeNode(json, "java.lang.String", "00000000-0000-0000-0000-000000000002")
+        assertTrue(injectedJson != json, "fake node must have been injected (replace must match)")
 
         val restored = deserializeFromJson(injectedJson)
         assertNotNull(restored, "deserialization must succeed even with a non-Node class")
     }
 
     /**
-     * A JSON document with no `nodes` array must produce a clear error, not a crash. This exercises
-     * the `error("Serialized graph has no nodes array")` path.
+     * A JSON document with an empty `nodes` array (no TranslationResult) must fail with a clear
+     * error, not a crash.
      */
     @Test
-    fun testEmptyGraphDeserializesToNoNodes() {
+    fun testGraphWithoutTranslationResultFails() {
         val json = """{"nodes": [], "edges": []}"""
-        // No TranslationResult in the graph — deserialization should fail with an error.
-        var threw = false
-        try {
-            deserializeFromJson(json)
-        } catch (e: IllegalStateException) {
-            threw = true
-        }
-        assertTrue(threw, "deserializing a graph with no TranslationResult should fail")
+        assertFailsWith<IllegalStateException> { deserializeFromJson(json) }
     }
 }
