@@ -25,7 +25,12 @@
  */
 package de.fraunhofer.aisec.cpg.graph.types
 
+import de.fraunhofer.aisec.cpg.evaluation.SizeEvaluator
+import de.fraunhofer.aisec.cpg.evaluation.ValueEvaluator
 import de.fraunhofer.aisec.cpg.graph.Name
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression
+import de.fraunhofer.aisec.cpg.graph.expressions.Literal
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.persistence.Relationship
 import java.util.*
 
@@ -95,6 +100,28 @@ class PointerType : Type, SecondOrderType {
 
     val isArray: Boolean
         get() = pointerOrigin == PointerOrigin.ARRAY
+
+    /**
+     * For an [isArray] type declared with a fixed length (e.g. `char buf[32]` in C/C++), the
+     * expression for that length -- a [Literal] `32`, or an arithmetic expression over such
+     * literals (e.g. `char buf[2 * 16]`) -- or `null` for a type with no such length (a plain
+     * pointer, a slice/incomplete array type like `[]byte`/`char buf[]`, or a length that isn't
+     * statically known without symbol resolution, e.g. a named constant `char buf[N]`).
+     *
+     * The last case is a deliberate limitation, not an oversight: this property hangs off a [Type],
+     * which isn't part of the AST tree the symbol-resolution passes walk, so an expression attached
+     * here can never have its own [Reference]s resolved -- a frontend populating this with anything
+     * that needs resolution (a named constant, say) would silently produce a [Reference] whose
+     * `refersTo` can never be set. A frontend must therefore only populate this when the length is
+     * already fully evaluable from the expression alone (see [SizeEvaluator]/[ValueEvaluator],
+     * which this is designed to be fed into), and leave it `null` otherwise.
+     *
+     * This is purely additive metadata; it does not participate in [equals]/[hashCode]/
+     * [refreshNames], so it has no effect on type identity, comparison, or caching -- two
+     * otherwise-identical array types remain equal regardless of their [arrayLength].
+     */
+    @Relationship(value = "ARRAY_LENGTH", direction = Relationship.Direction.OUTGOING)
+    var arrayLength: Expression? = null
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
