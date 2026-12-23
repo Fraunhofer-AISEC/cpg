@@ -25,6 +25,10 @@
  */
 package de.fraunhofer.aisec.cpg.persistence
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import de.fraunhofer.aisec.cpg.TranslationConfiguration
 import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.frontends.TestLanguage
@@ -535,16 +539,16 @@ class SerializationEdgeCasesTest {
      * model so the injection is robust against pretty-printer spacing.
      */
     private fun injectFakeNode(json: String, className: String, id: String): String {
-        val mapper = com.fasterxml.jackson.databind.ObjectMapper()
-        val tree = mapper.readTree(json) as com.fasterxml.jackson.databind.node.ObjectNode
-        val nodes = tree.get("nodes") as com.fasterxml.jackson.databind.node.ArrayNode
+        val mapper = ObjectMapper()
+        val tree = mapper.readTree(json) as ObjectNode
+        val nodes = tree.get("nodes") as ArrayNode
         val fake = mapper.createObjectNode()
         fake.put("@id", id)
         fake.put("@class", className)
         val name = mapper.createObjectNode()
         name.put("fullName", "fake")
         name.put("delimiter", ".")
-        fake.set<com.fasterxml.jackson.databind.JsonNode>("name", name)
+        fake.set<JsonNode>("name", name)
         nodes.insert(0, fake)
         return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree)
     }
@@ -561,7 +565,7 @@ class SerializationEdgeCasesTest {
 
         val injectedJson =
             injectFakeNode(json, "com.example.NonExistent", "00000000-0000-0000-0000-000000000001")
-        assertTrue(injectedJson != json, "fake node must have been injected (replace must match)")
+        assertTrue(injectedJson != json, "fake node must have been injected")
 
         // Must not throw.
         val restored = deserializeFromJson(injectedJson)
@@ -585,7 +589,7 @@ class SerializationEdgeCasesTest {
 
         val injectedJson =
             injectFakeNode(json, "java.lang.String", "00000000-0000-0000-0000-000000000002")
-        assertTrue(injectedJson != json, "fake node must have been injected (replace must match)")
+        assertTrue(injectedJson != json, "fake node must have been injected")
 
         val restored = deserializeFromJson(injectedJson)
         assertNotNull(restored, "deserialization must succeed even with a non-Node class")

@@ -220,12 +220,6 @@ class NodeRegistry {
  * Resolves a [Node] used as a map key from its serialized `@id`. If the id is unknown (e.g. a
  * regenerable cache that referenced a node we did not restore), it keeps deserialization alive by
  * returning the raw id string instead of failing.
- *
- * Note: in the current deserialization flow, node-keyed maps are stripped from the bean builder by
- * [readModule]'s `updateBuilder` (because their values reference nodes) and re-populated manually
- * by `populateNode`, which resolves keys via `registry.lookup` directly. This class is registered
- * as a safety net so that Jackson can build the map deserializer without failing, but
- * `deserializeKey` is not normally invoked at runtime.
  */
 class NodeKeyDeserializer(private val registry: NodeRegistry) : KeyDeserializer() {
     override fun deserializeKey(key: String, ctxt: DeserializationContext): Any =

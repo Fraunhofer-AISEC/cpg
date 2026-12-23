@@ -108,7 +108,6 @@ class FullPipelineIntegrationTest {
     fun testCppFullPipeline() {
         val original = translate("hello.cpp") { registerLanguage<CPPLanguage>() }
 
-        // JSON round-trip
         val json = serializeToJson(original)
         assertTrue(json.isNotEmpty(), "JSON must not be empty")
         val restored = deserializeFromJson(json)
@@ -116,21 +115,25 @@ class FullPipelineIntegrationTest {
 
         assertGraphIntact(original, restored)
 
-        // Neo4j persistence — push the deserialized result
+        // Push the deserialized result to Neo4j
         restored.pushToNeo4j()
 
-        // Verify nodes were persisted by querying the DB
-        val session = connect()
-        val nodeCount = session.run("MATCH (n) RETURN count(n) AS cnt").single().get("cnt").asLong()
-        assertTrue(nodeCount > 0, "Neo4j must contain persisted nodes")
-        session.close()
+        // Verify the persisted node count matches the deserialized graph
+        connect().use { session ->
+            val nodeCount =
+                session.run("MATCH (n) RETURN count(n) AS cnt").single().get("cnt").asLong()
+            assertEquals(
+                restored.allChildrenWithOverlays<Node>().size.toLong(),
+                nodeCount,
+                "Neo4j node count must match the deserialized graph",
+            )
+        }
     }
 
     @Test
     fun testJavaFullPipeline() {
         val original = translate("Hello.java") { registerLanguage<JavaLanguage>() }
 
-        // JSON round-trip
         val json = serializeToJson(original)
         assertTrue(json.isNotEmpty(), "JSON must not be empty")
         val restored = deserializeFromJson(json)
@@ -138,19 +141,24 @@ class FullPipelineIntegrationTest {
 
         assertGraphIntact(original, restored)
 
-        // Neo4j persistence
+        // Push the deserialized result to Neo4j
         restored.pushToNeo4j()
 
-        // Verify
-        val session = connect()
-        val nodeCount = session.run("MATCH (n) RETURN count(n) AS cnt").single().get("cnt").asLong()
-        assertTrue(nodeCount > 0, "Neo4j must contain persisted nodes")
-        session.close()
+        // Verify the persisted node count matches the deserialized graph
+        connect().use { session ->
+            val nodeCount =
+                session.run("MATCH (n) RETURN count(n) AS cnt").single().get("cnt").asLong()
+            assertEquals(
+                restored.allChildrenWithOverlays<Node>().size.toLong(),
+                nodeCount,
+                "Neo4j node count must match the deserialized graph",
+            )
+        }
     }
 
     /**
-     * Translates the larger `client.cpp` fixture, round-trips it through JSON, and pushes both the
-     * original and the deserialized result to Neo4j to confirm they produce the same graph.
+     * Translates the larger `client.cpp` fixture, round-trips it through JSON, and pushes the
+     * deserialized result to Neo4j, verifying that the persisted function count matches.
      */
     @Test
     fun testLargeCppRoundTripAndNeo4j() {
@@ -166,15 +174,19 @@ class FullPipelineIntegrationTest {
         // Push the deserialized result to Neo4j
         restored.pushToNeo4j()
 
-        // Verify the database has the expected function count
-        val session = connect()
-        val funcCount =
-            session
-                .run("MATCH (n:FunctionDeclaration) RETURN count(n) AS cnt")
-                .single()
-                .get("cnt")
-                .asLong()
-        assertTrue(funcCount > 0, "Neo4j must contain persisted FunctionDeclaration nodes")
-        session.close()
+        // Verify the persisted Function node count matches the deserialized graph
+        connect().use { session ->
+            val funcCount =
+                session
+                    .run("MATCH (n:Function) RETURN count(n) AS cnt")
+                    .single()
+                    .get("cnt")
+                    .asLong()
+            assertEquals(
+                restored.functions.size.toLong(),
+                funcCount,
+                "Neo4j Function node count must match the deserialized graph",
+            )
+        }
     }
 }
