@@ -606,6 +606,15 @@ class DFGTest {
     }
 
     @Test
+    fun testYieldOnlyReachesInnermostSwitch() {
+        val result = GraphExamples.getNestedSwitchExpressions()
+        val (outer, inner) = result.switches
+        val (outerYield, innerYield) = result.breaks
+        assertSame(outerYield, outer.prevDFG.single())
+        assertSame(innerYield, inner.prevDFG.single())
+    }
+
+    @Test
     fun testDFGDeclareAsExpression() {
         val result = GraphExamples.getStatementsAsExpressions()
         val func = result.functions["func"]

@@ -247,16 +247,10 @@ class StatementHandler(lang: JavaLanguageFrontend?) :
 
     private fun handleYieldStmt(stmt: Statement): Break {
         val yield = stmt.asYieldStmt()
-        val value =
-            frontend.expressionHandler.handle(yield.expression)
-                ?: newProblemExpression(
-                    "Could not parse yield expression",
-                    rawNode = yield.expression,
-                )
-        return handleYield(value, yield)
+        return handleYield(frontend.expressionHandler.handle(yield.expression), yield)
     }
 
-    private fun handleYield(expr: Expression, rawNode: YieldStmt? = null): Break =
+    private fun handleYield(expr: Expression?, rawNode: YieldStmt? = null): Break =
         newBreak(rawNode = rawNode) {
             it.expr = expr
             it.usedAsExpression = true

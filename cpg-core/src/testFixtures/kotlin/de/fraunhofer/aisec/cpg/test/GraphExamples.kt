@@ -404,6 +404,46 @@ class GraphExamples {
                     }
                 }
 
+        /** A switch expression which yields the value of another switch expression. */
+        fun getNestedSwitchExpressions() =
+            testFrontend {
+                    it.registerLanguage<TestLanguage>()
+                    it.defaultPasses()
+                }
+                .build {
+                    singleTranslationUnit("nested") { tu ->
+                        newFunction("run", holder = tu, enterScope = true) { function ->
+                            val inner = newSwitch {
+                                it.usedAsExpression = true
+                                it.selector = newLiteral(2, primitiveType("int"))
+                                it.statement = newBlock { body ->
+                                    body.statements += newDefault()
+                                    body.statements += newBreak { yield ->
+                                        yield.isYield = true
+                                        yield.usedAsExpression = true
+                                        yield.expr = newLiteral(7, primitiveType("int"))
+                                    }
+                                }
+                            }
+                            val outer = newSwitch {
+                                it.usedAsExpression = true
+                                it.selector = newLiteral(1, primitiveType("int"))
+                                it.statement = newBlock { body ->
+                                    body.statements += newDefault()
+                                    body.statements += newBreak { yield ->
+                                        yield.isYield = true
+                                        yield.usedAsExpression = true
+                                        yield.expr = inner
+                                    }
+                                }
+                            }
+                            function.body = newBlock {
+                                it.statements += newReturn { ret -> ret.returnValue = outer }
+                            }
+                        }
+                    }
+                }
+
         fun getStatementsAsExpressions(
             config: TranslationConfiguration =
                 TranslationConfiguration.builder()

@@ -75,6 +75,9 @@ class EvaluationOrderGraphPassTest {
         val selector = assertNotNull(switch.selector)
         val case = switch.allChildren<Case>().single()
         assertSame(assertNotNull(case.caseExpression), selector.nextEOG.single())
+        // The case is not a dead end: its yield leads to the switch and on to the return
+        assertSame(switch, switch.breaks.single().nextEOG.single())
+        assertContains(switch.nextEOG, result.returns.single())
     }
 
     @Test

@@ -34,6 +34,7 @@ import de.fraunhofer.aisec.cpg.graph.Annotation
 import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.expressions.*
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType
+import de.fraunhofer.aisec.cpg.graph.types.UnknownType
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.sarif.Region
 import de.fraunhofer.aisec.cpg.test.*
@@ -44,6 +45,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.stream.Collectors
 import kotlin.test.*
+import org.junit.jupiter.api.io.TempDir
 
 internal class JavaLanguageFrontendTest : BaseTest() {
     @Test
@@ -500,6 +502,43 @@ internal class JavaLanguageFrontendTest : BaseTest() {
         assertEquals("yield Integer.reverse(value);", yield.code)
         assertLocalName("reverse", assertIs<Call>(yield.expr))
         assertEquals(1, switch.allChildren<Throw>().size)
+    }
+
+    @Test
+    fun testUnresolvableExpressionTypes(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Unresolved.java"),
+                """
+                import a.Missing;
+                class Unresolved {
+                    void run(boolean flag, int x) {
+                        var imported = flag ? new Missing() : new Missing();
+                        var unknown = flag ? unknownName : unknownName;
+                        var importedSwitch = switch (x) {
+                            case 1 -> new Missing();
+                            default -> new Missing();
+                        };
+                        var unknownSwitch = switch (x) {
+                            case 1 -> unknownName;
+                            default -> unknownName;
+                        };
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val (imported, unknown) = tu.allChildren<Conditional>()
+        val (importedSwitch, unknownSwitch) = tu.switches
+        assertEquals("a.Missing", imported.type.name.toString())
+        assertEquals("a.Missing", importedSwitch.type.name.toString())
+        assertIs<UnknownType>(unknown.type)
+        assertIs<UnknownType>(unknownSwitch.type)
     }
 
     @Test
