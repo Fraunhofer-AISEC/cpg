@@ -40,6 +40,7 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -90,13 +91,7 @@ class ClasspathTest {
 
     @Test
     fun testSourceRootOfSinglePackage() {
-        val config =
-            TranslationConfiguration.builder()
-                .sourceLocations(File("src/test/resources/sourceRoot/app"))
-                .defaultPasses()
-                .registerLanguage<JavaLanguage>()
-                .build()
-        val result = TranslationManager.builder().config(config).build().analyze().get()
+        val result = analyzeDirectory(Path.of("src/test/resources/sourceRoot/app"))
         assertEquals("char", result.calls["charAt"]?.type?.name?.toString())
     }
 
@@ -127,6 +122,57 @@ class ClasspathTest {
             .writeText("package shared; public class Entry { public String word; }")
 
         val result = analyzeDirectory(directory)
+        assertEquals("char", result.calls["charAt"]?.type?.name?.toString())
+    }
+
+    @Test
+    fun testSupertypesWithinSinglePackage(@TempDir directory: Path) {
+        val app = directory.resolve("app").createDirectories()
+        app.resolve("Color.java").writeText("package app; enum Color { RED }")
+
+        val result = analyzeDirectory(app)
+        val superTypes =
+            result.finalCtx.typeManager.resolvedTypes
+                .filter { it.name.toString() == "app.Color" }
+                .flatMap { type -> type.superTypes.map { it.name.toString() } }
+        assertContains(superTypes, "java.lang.Enum")
+    }
+
+    @Test
+    fun testSourceRootsOfMavenLayout(@TempDir directory: Path) {
+        val main = directory.resolve("src/main/java/app").createDirectories()
+        main.resolve("Entry.java").writeText("package app; class Entry { String word; }")
+        main
+            .resolve("Reader.java")
+            .writeText(
+                "package app; class Reader { char first(Entry e) { return e.word.charAt(0); } }"
+            )
+        directory
+            .resolve("src/test/java/app")
+            .createDirectories()
+            .resolve("ReaderTest.java")
+            .writeText("package app; class ReaderTest {}")
+
+        val result = analyzeDirectory(directory)
+        assertEquals("char", result.calls["charAt"]?.type?.name?.toString())
+    }
+
+    @Test
+    fun testSiblingPackageOutsideAnalyzedDirectory(@TempDir directory: Path) {
+        directory
+            .resolve("app")
+            .createDirectories()
+            .resolve("Reader.java")
+            .writeText(
+                "package app; class Reader { char first(shared.Entry e) { return e.word.charAt(0); } }"
+            )
+        directory
+            .resolve("shared")
+            .createDirectories()
+            .resolve("Entry.java")
+            .writeText("package shared; public class Entry { public String word; }")
+
+        val result = analyzeDirectory(directory.resolve("app"))
         assertEquals("char", result.calls["charAt"]?.type?.name?.toString())
     }
 
