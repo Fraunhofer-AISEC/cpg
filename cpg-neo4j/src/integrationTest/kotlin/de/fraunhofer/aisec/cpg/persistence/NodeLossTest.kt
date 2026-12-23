@@ -84,9 +84,9 @@ class NodeLossTest {
 
         // Per-type node distribution must be identical — catches silent type-mangling.
         val origTypes =
-            origNodes.groupingBy { it::class.simpleName ?: "unknown" }.eachCount().toSortedMap()
+            origNodes.groupingBy { it::class.qualifiedName ?: "unknown" }.eachCount().toSortedMap()
         val restTypes =
-            restNodes.groupingBy { it::class.simpleName ?: "unknown" }.eachCount().toSortedMap()
+            restNodes.groupingBy { it::class.qualifiedName ?: "unknown" }.eachCount().toSortedMap()
         assertEquals(
             origTypes,
             restTypes,

@@ -169,7 +169,7 @@ open class Dataflow(
     end: Node,
     /** The granularity of this dataflow. */
     @Convert(DataflowGranularityConverter::class) var granularity: Granularity = default(),
-    open val functionSummary: Boolean = false,
+    open var functionSummary: Boolean = false,
     open var derefDepth: PointerAccess? = null,
 ) : ProgramDependence(start, end, DependenceType.DATA) {
     override var labels = LABELS
@@ -270,7 +270,7 @@ class ContextSensitiveDataflow(
     /** The granularity of this dataflow. */
     granularity: Granularity = default(),
     val callingContexts: List<CallingContext>,
-    override val functionSummary: Boolean = false,
+    override var functionSummary: Boolean = false,
     override var derefDepth: PointerAccess? = null,
 ) : Dataflow(start, end, granularity) {
 

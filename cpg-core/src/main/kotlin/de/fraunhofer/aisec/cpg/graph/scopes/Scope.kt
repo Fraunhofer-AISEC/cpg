@@ -26,6 +26,7 @@
 package de.fraunhofer.aisec.cpg.graph.scopes
 
 import com.fasterxml.jackson.annotation.JsonIdentityReference
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonMerge
 import com.fasterxml.jackson.annotation.JsonProperty
 import de.fraunhofer.aisec.cpg.PopulatedByPass
@@ -191,6 +192,7 @@ sealed class Scope(
      * use.
      */
     @DoNotPersist
+    @get:JsonIgnore
     val objectTypeCache: ConcurrentHashMap<String, ObjectType>
         get() =
             _objectTypeCache

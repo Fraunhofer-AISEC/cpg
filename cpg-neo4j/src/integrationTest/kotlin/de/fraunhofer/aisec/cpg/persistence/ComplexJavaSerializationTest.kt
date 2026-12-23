@@ -41,6 +41,7 @@ import de.fraunhofer.aisec.cpg.graph.edges.edges
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ContextSensitiveDataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
+import de.fraunhofer.aisec.cpg.graph.scopes.Scope
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -94,7 +95,7 @@ class ComplexJavaSerializationTest {
 
         // --- Edge-level comparisons ---
         assertEdgeCountsEqual(original, restored)
-        assertAstEdgesIntact(original, restored)
+        assertAstEdgesIntact(restored)
         assertEogEdgesIntact(original, restored)
         assertDfgEdgesIntact(original, restored)
 
@@ -199,7 +200,7 @@ class ComplexJavaSerializationTest {
      * Every AST edge's target must have an `astParent` pointing back to the source node. This
      * verifies that parent/child relationships are correctly relinked.
      */
-    private fun assertAstEdgesIntact(original: Node, restored: Node) {
+    private fun assertAstEdgesIntact(restored: Node) {
         var checked = 0
         for (node in restored.allChildrenWithOverlays<Node>()) {
             for (edge in node.edges<AstEdge<AstNode>>()) {
@@ -304,18 +305,20 @@ class ComplexJavaSerializationTest {
         }
     }
 
-    /** The restored [TranslationContext], config, scope tree, and type manager must survive. */
+    /** The restored context must have the same scope count and language count as the original. */
     private fun assertContextSurvives(original: TranslationResult, restored: TranslationResult) {
         val ctx = restored.finalCtx
         assertNotNull(ctx, "finalCtx must be restored")
         assertNotNull(ctx.config, "config must be restored")
-        assertNotNull(ctx.scopeManager, "scopeManager must be restored")
-        assertNotNull(ctx.scopeManager.globalScope, "globalScope must be restored")
-        assertTrue(
-            ctx.scopeManager.globalScope.children.isNotEmpty(),
-            "globalScope should have children (the scope tree)",
+
+        val origScopes = original.allChildrenWithOverlays<Scope>().size
+        val restScopes = restored.allChildrenWithOverlays<Scope>().size
+        assertEquals(origScopes, restScopes, "scope count must match")
+
+        assertEquals(
+            original.finalCtx.availableLanguages.size,
+            ctx.availableLanguages.size,
+            "availableLanguages count must match",
         )
-        assertNotNull(ctx.typeManager, "typeManager must be restored")
-        assertTrue(ctx.availableLanguages.isNotEmpty(), "availableLanguages should be restored")
     }
 }
