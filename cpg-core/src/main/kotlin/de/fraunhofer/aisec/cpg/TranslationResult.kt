@@ -57,6 +57,7 @@ import kotlin.reflect.KClass
  * it and a [Pass] can extend it.
  */
 class TranslationResult
+@JvmOverloads
 constructor(
     /**
      * The final [TranslationContext] of this translation result. Currently, for parallel
@@ -66,21 +67,32 @@ constructor(
     var finalCtx: TranslationContext = TranslationContext()
 ) : AstNode(), StatisticsHolder, ContextProvider {
     /**
+     * Backing field for [translationManager]. Null until the manager is set (via the secondary
+     * constructor or by the deserializer) or lazily created on first access.
+     */
+    @field:JsonIgnore private var _translationManager: TranslationManager? = null
+
+    /**
      * A reference to our [TranslationManager]. Exposed so that callers holding only a
      * [TranslationResult] can still reach [TranslationManager.addSource] without separately keeping
      * track of the [TranslationManager] that produced it.
      *
-     * Non-nullable ([lateinit]): a [TranslationResult] always has a manager once it is fully
-     * constructed. For a normally analyzed result this is the manager that ran the analysis; for a
-     * deserialized result it is a fresh manager built from the restored [TranslationConfiguration]
-     * (see [de.fraunhofer.aisec.cpg.persistence.deserializeFromJson]). The field is excluded from
-     * JSON itself — the manager is runtime state — but the config it would be built from is
-     * serialized via [finalCtx].
-     *
-     * Use [isCancelled] to safely check the cancellation state before the manager is initialized
-     * (e.g. during deserialization, before Phase 5 sets it).
+     * Lazily initialized: if accessed before being set — e.g. during deserialization, before Phase
+     * 5 of [de.fraunhofer.aisec.cpg.persistence.deserializeFromJson] sets it — a fresh default
+     * manager is created on first access and cached. For a normally analyzed result the manager is
+     * set by [TranslationManager.analyze]. For a deserialized result it is rebuilt from the
+     * restored [TranslationConfiguration] (serialized via [finalCtx]). The field is excluded from
+     * JSON itself — the manager is runtime state.
      */
-    @DoNotPersist @get:JsonIgnore lateinit var translationManager: TranslationManager
+    @DoNotPersist
+    @get:JsonIgnore
+    var translationManager: TranslationManager
+        get() =
+            _translationManager
+                ?: TranslationManager.builder().build().also { _translationManager = it }
+        set(value) {
+            _translationManager = value
+        }
 
     /** Secondary constructor that sets the [translationManager] and [finalCtx]. */
     constructor(
@@ -133,7 +145,7 @@ constructor(
 
     @get:JsonIgnore
     val isCancelled: Boolean
-        get() = ::translationManager.isInitialized && translationManager.isCancelled()
+        get() = translationManager.isCancelled()
 
     /**
      * True if this [TranslationResult] was produced by a [TranslationManager.analyze] run with

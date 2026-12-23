@@ -936,11 +936,7 @@ fun deserializeFromJson(json: String): TranslationResult {
     // deserialized result, e.g. to continue translation in additional steps.
     val restoredConfig = result.finalCtx?.config
     if (restoredConfig != null) {
-        setField(
-            result,
-            "translationManager",
-            TranslationManager.builder().config(restoredConfig).build(),
-        )
+        result.translationManager = TranslationManager.builder().config(restoredConfig).build()
     }
 
     return result
