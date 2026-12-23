@@ -38,6 +38,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.edges.Edge
 import de.fraunhofer.aisec.cpg.graph.edges.ast.AstEdge
 import de.fraunhofer.aisec.cpg.graph.edges.edges
+import de.fraunhofer.aisec.cpg.graph.edges.flows.ContextSensitiveDataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
 import java.io.File
@@ -54,8 +55,9 @@ import kotlin.test.assertTrue
  *
  * Unlike [SerializationRoundTripTest], which checks only function names and basic context survival,
  * this test performs a detailed structural comparison across the full default-passes graph: it
- * compares per-type node counts, per-type edge counts, AST parent/child relationships, and EOG
- * branch properties. This exercises the large majority of the JacksonSerializer's read and write
+ * compares per-type node counts, per-type edge counts, AST parent/child relationships, EOG branch
+ * properties, DFG granularity/derefDepth distributions, and ContextSensitiveDataflow
+ * callingContexts. This exercises the large majority of the JacksonSerializer's read and write
  * paths with real-world graph shapes (loops, switch, try/catch/finally, lambdas, inner classes,
  * generics, static fields).
  */
@@ -166,35 +168,19 @@ class ComplexJavaSerializationTest {
     }
 
     /**
-     * Edge counts, grouped by edge type (simple class name), must be identical. This catches edge
-     * collections that were silently dropped or duplicated during relinking.
-     *
-     * [ContextSensitiveDataflow] edges are a known limitation of the current deserializer: their
-     * node-referencing `callingContext` property is not relinked, so these edges are dropped on
-     * deserialization. We exclude them from the strict per-type comparison and verify that plain
-     * [Dataflow] edges do not decrease.
+     * Total edge count, grouped by edge type (simple class name), must be identical. This catches
+     * edge collections that were silently dropped or duplicated during relinking. Includes
+     * [ContextSensitiveDataflow] edges, which are now fully restored with their `callingContexts`.
      */
     private fun assertEdgeCountsEqual(original: Node, restored: Node) {
         val origEdges = collectEdgeCounts(original)
         val restEdges = collectEdgeCounts(restored)
-
-        // ContextSensitiveDataflow edges are not restored. Verify plain Dataflow edges do not
-        // decrease, then exclude both from the strict per-type comparison.
-        val origPlainDfg = origEdges["Dataflow"] ?: 0
-        val restPlainDfg = restEdges["Dataflow"] ?: 0
-        assertTrue(
-            restPlainDfg >= origPlainDfg,
-            "Plain Dataflow edge count must not decrease (original=$origPlainDfg, restored=$restPlainDfg)",
-        )
-
-        val origFiltered =
-            origEdges.filterKeys { it != "Dataflow" && it != "ContextSensitiveDataflow" }
-        val restFiltered =
-            restEdges.filterKeys { it != "Dataflow" && it != "ContextSensitiveDataflow" }
         assertEquals(
-            origFiltered,
-            restFiltered,
-            "Edge type counts must match after round trip (excluding DFG types, see KDoc).",
+            origEdges,
+            restEdges,
+            "Edge type counts must match after round trip.\n" +
+                "Original: $origEdges\n" +
+                "Restored: $restEdges",
         )
     }
 
@@ -253,26 +239,69 @@ class ComplexJavaSerializationTest {
             .eachCount()
 
     /**
-     * Plain DFG edge count must not decrease after the round trip. [ContextSensitiveDataflow] edges
-     * are a known limitation and are not restored.
+     * DFG edge count, granularity distribution, and derefDepth distribution must all match exactly.
+     * [ContextSensitiveDataflow] edges (including their `callingContexts`) are also fully restored.
      */
     private fun assertDfgEdgesIntact(original: Node, restored: Node) {
-        // edges<Dataflow>() also returns ContextSensitiveDataflow (a subclass). Filter to plain
-        // Dataflow only, since CSDFG edges are a known limitation (not restored).
         val origDfg =
-            original
-                .allChildrenWithOverlays<Node>()
-                .flatMap { it.edges<Dataflow>().filter { e -> e::class == Dataflow::class } }
-                .count()
+            original.allChildrenWithOverlays<Node>().flatMap {
+                it.edges<Dataflow>().filter { e -> e::class == Dataflow::class }
+            }
         val restDfg =
-            restored
-                .allChildrenWithOverlays<Node>()
-                .flatMap { it.edges<Dataflow>().filter { e -> e::class == Dataflow::class } }
-                .count()
-        assertTrue(
-            restDfg >= origDfg,
-            "Plain DFG edge count must not decrease (original=$origDfg, restored=$restDfg)",
+            restored.allChildrenWithOverlays<Node>().flatMap {
+                it.edges<Dataflow>().filter { e -> e::class == Dataflow::class }
+            }
+        assertEquals(
+            origDfg.size,
+            restDfg.size,
+            "Plain DFG edge count must match (original=${origDfg.size}, restored=${restDfg.size})",
         )
+
+        // Granularity distribution (by type) must match exactly.
+        val origGran =
+            origDfg.groupingBy { it.granularity::class.simpleName ?: "?" }.eachCount().toSortedMap()
+        val restGran =
+            restDfg.groupingBy { it.granularity::class.simpleName ?: "?" }.eachCount().toSortedMap()
+        assertEquals(
+            origGran,
+            restGran,
+            "DFG granularity distribution must match after round trip.",
+        )
+
+        // derefDepth distribution must match exactly.
+        val origDeref =
+            origDfg.groupingBy { it.derefDepth?.name ?: "null" }.eachCount().toSortedMap()
+        val restDeref =
+            restDfg.groupingBy { it.derefDepth?.name ?: "null" }.eachCount().toSortedMap()
+        assertEquals(
+            origDeref,
+            restDeref,
+            "DFG derefDepth distribution must match after round trip.",
+        )
+
+        // ContextSensitiveDataflow edges (including callingContexts) must be fully restored.
+        val origCsdfg =
+            original.allChildrenWithOverlays<Node>().flatMap {
+                it.edges<ContextSensitiveDataflow>()
+            }
+        val restCsdfg =
+            restored.allChildrenWithOverlays<Node>().flatMap {
+                it.edges<ContextSensitiveDataflow>()
+            }
+        assertEquals(
+            origCsdfg.size,
+            restCsdfg.size,
+            "ContextSensitiveDataflow edge count must match (original=${origCsdfg.size}, restored=${restCsdfg.size})",
+        )
+        if (origCsdfg.isNotEmpty()) {
+            val origCtxCount = origCsdfg.sumOf { it.callingContexts.size }
+            val restCtxCount = restCsdfg.sumOf { it.callingContexts.size }
+            assertEquals(
+                origCtxCount,
+                restCtxCount,
+                "Total callingContexts count must match (original=$origCtxCount, restored=$restCtxCount)",
+            )
+        }
     }
 
     /** The restored [TranslationContext], config, scope tree, and type manager must survive. */

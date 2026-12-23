@@ -25,6 +25,7 @@
  */
 package de.fraunhofer.aisec.cpg.graph.edges.flows
 
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.PointerAccess
 import de.fraunhofer.aisec.cpg.graph.declarations.*
@@ -47,7 +48,7 @@ import kotlin.reflect.KProperty
  * The helper functions [full] and [field] can be used to construct either full or partial dataflow
  * granularity.
  */
-sealed interface Granularity
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "@type") sealed interface Granularity
 
 /**
  * This dataflow granularity is the default. The "whole" object is flowing from [Dataflow.start] to
@@ -169,7 +170,7 @@ open class Dataflow(
     /** The granularity of this dataflow. */
     @Convert(DataflowGranularityConverter::class) var granularity: Granularity = default(),
     open val functionSummary: Boolean = false,
-    open val derefDepth: PointerAccess? = null,
+    open var derefDepth: PointerAccess? = null,
 ) : ProgramDependence(start, end, DependenceType.DATA) {
     override var labels = LABELS
 
@@ -194,6 +195,7 @@ open class Dataflow(
     }
 }
 
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "@type")
 sealed interface CallingContext {
     /** The call expression that affects this dataflow edge. In flow order (outermost last). */
     val calls: MutableList<Call>
@@ -269,7 +271,7 @@ class ContextSensitiveDataflow(
     granularity: Granularity = default(),
     val callingContexts: List<CallingContext>,
     override val functionSummary: Boolean = false,
-    override val derefDepth: PointerAccess? = null,
+    override var derefDepth: PointerAccess? = null,
 ) : Dataflow(start, end, granularity) {
 
     override fun equals(other: Any?): Boolean {
