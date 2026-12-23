@@ -378,18 +378,23 @@ class JacksonSerializerTest {
     }
 
     /**
-     * [Node.id] is a [Uuid]. Every node's JSON has an `"id"` property, so every round trip
-     * exercises [UuidDeserializer]. This test asserts the restored ids match, confirming the
-     * deserializer produces the same [Uuid] values.
+     * [Node.id] is a computed [Uuid] derived from [Node.hashCode] and the parent's id. It is
+     * serialized as a JSON object (`READ_ONLY` access), but on deserialization it is recomputed
+     * from the graph structure rather than read from the JSON. This test verifies that the
+     * recomputed ids match the originals, confirming the graph structure is faithfully restored.
      */
     @Test
-    fun testRoundTripPreservesUuids() {
+    fun testRoundTripPreservesNodeIds() {
         val original = GraphExamples.getShortcutClass(minimalConfig())
         val restored = deserializeFromJson(serializeToJson(original))
 
         val origIds = original.allChildrenWithOverlays<Node>().map { it.id.toString() }.toSet()
         val restIds = restored.allChildrenWithOverlays<Node>().map { it.id.toString() }.toSet()
 
-        assertEquals(origIds, restIds, "Node Uuid ids must survive the round trip")
+        assertEquals(
+            origIds,
+            restIds,
+            "Node Uuid ids must match after round trip (recomputed from structure)",
+        )
     }
 }

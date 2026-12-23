@@ -106,7 +106,6 @@ import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
-import kotlin.uuid.Uuid
 
 /**
  * CPG graphs can be nested very deeply (think of long call/EOG chains), so we raise Jackson's
@@ -221,6 +220,12 @@ class NodeRegistry {
  * Resolves a [Node] used as a map key from its serialized `@id`. If the id is unknown (e.g. a
  * regenerable cache that referenced a node we did not restore), it keeps deserialization alive by
  * returning the raw id string instead of failing.
+ *
+ * Note: in the current deserialization flow, node-keyed maps are stripped from the bean builder by
+ * [readModule]'s `updateBuilder` (because their values reference nodes) and re-populated manually
+ * by `populateNode`, which resolves keys via `registry.lookup` directly. This class is registered
+ * as a safety net so that Jackson can build the map deserializer without failing, but
+ * `deserializeKey` is not normally invoked at runtime.
  */
 class NodeKeyDeserializer(private val registry: NodeRegistry) : KeyDeserializer() {
     override fun deserializeKey(key: String, ctxt: DeserializationContext): Any =
@@ -414,16 +419,6 @@ private fun isNodeReachable(type: JavaType): Boolean {
     return isNodeReachable(ct)
 }
 
-class UuidDeserializer : StdDeserializer<Uuid>(Uuid::class.java) {
-    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Uuid {
-        val uuid = p.codec.readTree<JacksonNode>(p)
-        return Uuid.fromLongs(
-            uuid.get("mostSignificantBits").asLong(),
-            uuid.get("leastSignificantBits").asLong(),
-        )
-    }
-}
-
 /**
  * Explicitly deactivating the default behavior to only store references that is annotated in the
  * class header for [Node] and [Edge]. This leads to the nodes and edges in the set being explicitly
@@ -526,7 +521,6 @@ private fun readModule(registry: NodeRegistry): SimpleModule =
 
         addDeserializer(Name::class.java, NameConverter())
         addDeserializer(KClass::class.java, KClassDeserializer())
-        addDeserializer(Uuid::class.java, UuidDeserializer())
         addDeserializer(PhysicalLocation::class.java, LocationConverter.LocationDeserializer())
         addDeserializer(Path::class.java, PathDeserializer())
         addDeserializer(Regex::class.java, RegexDeserializer())
