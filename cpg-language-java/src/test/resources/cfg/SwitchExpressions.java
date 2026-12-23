@@ -51,4 +51,18 @@ class SwitchExpressions {
                 throw new IllegalArgumentException();
         };
     }
+
+    enum Color {
+        RED,
+        GREEN
+    }
+
+    static int exhaustiveEnum(Color color) {
+        int result =
+                switch (color) {
+                    case RED -> 1;
+                    case GREEN -> 2;
+                };
+        return result;
+    }
 }

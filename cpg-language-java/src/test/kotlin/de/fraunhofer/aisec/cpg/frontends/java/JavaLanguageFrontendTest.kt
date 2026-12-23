@@ -450,6 +450,32 @@ internal class JavaLanguageFrontendTest : BaseTest() {
         assertSwitchExpressionWithExplicitYield(assertNotNull(tu.methods["decodeWithYield"]))
     }
 
+    @Test
+    fun testExhaustiveSwitchExpressionWithoutDefault() {
+        val file = File("src/test/resources/cfg/SwitchExpressions.java")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+        val method = assertNotNull(tu.methods["exhaustiveEnum"])
+        val switch = method.switches.single()
+        assertTrue(switch.usedAsExpression)
+        assertTrue(switch.allChildren<Default>().isEmpty())
+
+        // The selector only leads to the cases, there is no edge for "no case matched"
+        val cases = switch.allChildren<Case>().toList()
+        assertEquals(2, cases.size)
+        val selectorNext = assertNotNull(switch.selector).nextEOG.toSet<Node>()
+        assertEquals<Set<Node?>>(cases.map { it.caseExpression }.toSet(), selectorNext)
+        assertFalse(switch in selectorNext)
+
+        // Every arm yields and thereby reaches the switch, which continues with the next statement
+        val yields = switch.allChildren<Break>().toList()
+        assertEquals(2, yields.size)
+        assertTrue(yields.all { it.nextEOG == listOf<Node>(switch) })
+        assertTrue(switch.nextEOG.isNotEmpty())
+    }
+
     private fun assertSwitchExpression(method: Method) {
         val switch = assertIs<Switch>(method.allChildren<Return>().single().returnValue)
         assertTrue(switch.usedAsExpression)
