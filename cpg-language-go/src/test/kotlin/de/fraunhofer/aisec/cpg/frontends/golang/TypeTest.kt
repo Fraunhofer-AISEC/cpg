@@ -25,11 +25,15 @@
  */
 package de.fraunhofer.aisec.cpg.frontends.golang
 
+import de.fraunhofer.aisec.cpg.evaluation.SizeEvaluator
+import de.fraunhofer.aisec.cpg.graph.*
+import de.fraunhofer.aisec.cpg.graph.types.PointerType
 import de.fraunhofer.aisec.cpg.test.analyze
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class TypeTest {
     @Test
@@ -46,6 +50,71 @@ class TypeTest {
         assertEquals(
             listOf("fmt.fmt", "fmt.some", "fmt.some"),
             types.map { it.name.toString() }.sorted(),
+        )
+    }
+
+    @Test
+    fun testFixedSizeArrayLength() {
+        val topLevel = Path.of("src", "test", "resources", "golang")
+        val result =
+            analyze(listOf(topLevel.resolve("fixed_size_array.go").toFile()), topLevel, true) {
+                it.registerLanguage<GoLanguage>()
+            }
+        assertNotNull(result)
+
+        val buf = result.variables["buf"]
+        assertNotNull(buf)
+
+        val type = buf.type as? PointerType
+        assertNotNull(type, "expected buf's type to be a PointerType")
+        assertTrue(type.isArray)
+
+        val arrayLength = type.arrayLength
+        assertNotNull(arrayLength, "expected a fixed-size array to populate arrayLength")
+        assertEquals(32, (arrayLength.evaluate(SizeEvaluator()) as? Number)?.toInt())
+    }
+
+    @Test
+    fun testArrayLengthNullForNamedConstant() {
+        val topLevel = Path.of("src", "test", "resources", "golang")
+        val result =
+            analyze(listOf(topLevel.resolve("fixed_size_array.go").toFile()), topLevel, true) {
+                it.registerLanguage<GoLanguage>()
+            }
+        assertNotNull(result)
+
+        val named = result.variables["named"]
+        assertNotNull(named)
+
+        val type = named.type as? PointerType
+        assertNotNull(type, "expected named's type to be a PointerType")
+        assertEquals(
+            null,
+            type.arrayLength,
+            "a named-constant length (`[N]byte`) can't be resolved from a Type, so it must be " +
+                "left null rather than attaching an expression that will never resolve",
+        )
+    }
+
+    @Test
+    fun testArrayLengthNullForEllipsisLength() {
+        val topLevel = Path.of("src", "test", "resources", "golang")
+        val result =
+            analyze(listOf(topLevel.resolve("fixed_size_array.go").toFile()), topLevel, true) {
+                it.registerLanguage<GoLanguage>()
+            }
+        assertNotNull(result)
+
+        val ellipsis = result.variables["ellipsis"]
+        assertNotNull(ellipsis)
+
+        val type = ellipsis.type as? PointerType
+        assertNotNull(type, "expected ellipsis's type to be a PointerType")
+        assertEquals(
+            null,
+            type.arrayLength,
+            "[...]byte{...}'s length is an *ast.Ellipsis, not a constant expression -- it must " +
+                "be left null rather than becoming a ProblemExpression",
         )
     }
 }
