@@ -34,6 +34,7 @@ import de.fraunhofer.aisec.cpg.graph.Annotation
 import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.expressions.*
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType
+import de.fraunhofer.aisec.cpg.graph.types.UnknownType
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.sarif.Region
 import de.fraunhofer.aisec.cpg.test.*
@@ -44,6 +45,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.stream.Collectors
 import kotlin.test.*
+import org.junit.jupiter.api.io.TempDir
 
 internal class JavaLanguageFrontendTest : BaseTest() {
     @Test
@@ -434,6 +436,135 @@ internal class JavaLanguageFrontendTest : BaseTest() {
 
         val defaultStatements = switchStatement.allChildren<Default>()
         assertEquals(1, defaultStatements.size)
+    }
+
+    @Test
+    fun testSwitchExpressions() {
+        val file = File("src/test/resources/cfg/SwitchExpressions.java")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+        assertSwitchExpression(assertNotNull(tu.methods["decode"]))
+        assertArrowSwitchStatement(assertNotNull(tu.methods["run"]))
+        assertSwitchExpressionWithExplicitYield(assertNotNull(tu.methods["decodeWithYield"]))
+    }
+
+    @Test
+    fun testExhaustiveSwitchExpressionWithoutDefault() {
+        val file = File("src/test/resources/cfg/SwitchExpressions.java")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+        val method = assertNotNull(tu.methods["exhaustiveEnum"])
+        val switch = method.switches.single()
+        assertTrue(switch.usedAsExpression)
+        assertTrue(switch.allChildren<Default>().isEmpty())
+
+        // The selector only leads to the cases, there is no edge for "no case matched"
+        val cases = switch.allChildren<Case>().toList()
+        assertEquals(2, cases.size)
+        val selectorNext = assertNotNull(switch.selector).nextEOG.toSet<Node>()
+        assertEquals<Set<Node?>>(cases.map { it.caseExpression }.toSet(), selectorNext)
+        assertFalse(switch in selectorNext)
+
+        // Every arm yields and thereby reaches the switch, which continues with the next statement
+        val yields = switch.allChildren<Break>().toList()
+        assertEquals(2, yields.size)
+        assertTrue(yields.all { it.nextEOG == listOf<Node>(switch) })
+        assertTrue(switch.nextEOG.isNotEmpty())
+    }
+
+    private fun assertSwitchExpression(method: Method) {
+        val switch = assertIs<Switch>(method.allChildren<Return>().single().returnValue)
+        assertTrue(switch.usedAsExpression)
+        assertEquals(method.primitiveType("int"), switch.type)
+        assertLocalName("operation", assertIs<Reference>(switch.selector))
+        assertEquals(Region(28, 16, 33, 10), switch.location?.region)
+        assertEquals(
+            listOf(1, 2, 3),
+            switch.allChildren<Case>().map { assertIs<Literal<*>>(it.caseExpression).value },
+        )
+        assertEquals(Region(29, 13, 29, 22), switch.allChildren<Case>().first().location?.region)
+        assertEquals(
+            Region(32, 13, 32, 23),
+            switch.allChildren<Default>().single().location?.region,
+        )
+        val yields = switch.allChildren<Break>()
+        assertEquals(4, yields.size)
+        assertTrue(yields.all { it.isYield && it.isImplicit })
+        assertEquals(
+            setOf("rotateLeft", "reverse", "bitCount"),
+            yields.mapNotNull { it.expr as? Call }.map { it.name.localName }.toSet(),
+        )
+        assertLocalName("value", assertIs<Reference>(yields.last().expr))
+    }
+
+    private fun assertArrowSwitchStatement(method: Method) {
+        val switch = method.switches.single()
+        assertFalse(switch.usedAsExpression)
+        val statements = assertIs<Block>(switch.statement).statements
+        val call = statements.filterIsInstance<Call>().single()
+        val block = statements.filterIsInstance<Block>().single()
+        for (arm in listOf(call, block)) {
+            val exit = assertIs<Break>(statements.getOrNull(statements.indexOf(arm) + 1))
+            assertTrue(exit.isImplicit)
+            assertFalse(exit.isYield)
+            assertNull(exit.expr)
+        }
+        assertEquals(3, statements.filterIsInstance<Case>().size)
+        assertEquals(1, statements.filterIsInstance<Default>().size)
+        val throwingArm = statements.filterIsInstance<Throw>().single()
+        assertFalse(statements.getOrNull(statements.indexOf(throwingArm) + 1) is Break)
+    }
+
+    private fun assertSwitchExpressionWithExplicitYield(method: Method) {
+        val switch = assertIs<Switch>(method.allChildren<Return>().single().returnValue)
+        assertEquals(2, switch.allChildren<Case>().size)
+        val yield = switch.allChildren<While>().single().allChildren<Break>().single()
+        assertTrue(yield.isYield)
+        assertFalse(yield.isImplicit)
+        assertEquals("yield Integer.reverse(value);", yield.code)
+        assertLocalName("reverse", assertIs<Call>(yield.expr))
+        assertEquals(1, switch.allChildren<Throw>().size)
+    }
+
+    @Test
+    fun testUnresolvableExpressionTypes(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Unresolved.java"),
+                """
+                import a.Missing;
+                class Unresolved {
+                    void run(boolean flag, int x) {
+                        var imported = flag ? new Missing() : new Missing();
+                        var unknown = flag ? unknownName : unknownName;
+                        var importedSwitch = switch (x) {
+                            case 1 -> new Missing();
+                            default -> new Missing();
+                        };
+                        var unknownSwitch = switch (x) {
+                            case 1 -> unknownName;
+                            default -> unknownName;
+                        };
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val (imported, unknown) = tu.allChildren<Conditional>()
+        val (importedSwitch, unknownSwitch) = tu.switches
+        assertEquals("a.Missing", imported.type.name.toString())
+        assertEquals("a.Missing", importedSwitch.type.name.toString())
+        assertIs<UnknownType>(unknown.type)
+        assertIs<UnknownType>(unknownSwitch.type)
     }
 
     @Test

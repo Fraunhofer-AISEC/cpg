@@ -356,30 +356,32 @@ class ExpressionHandler(lang: JavaLanguageFrontend) :
 
     private fun handleConditional(expr: JPExpression): Conditional {
         val conditionalExpr = expr.asConditionalExpr()
-        val superType: Type =
-            try {
-                frontend.typeOf(conditionalExpr.calculateResolvedType())
-            } catch (e: RuntimeException) {
-                val s = frontend.recoverTypeFromUnsolvedException(e)
-                if (s != null) {
-                    this.objectType(s)
-                } else {
-                    unknownType()
-                }
-            } catch (e: NoClassDefFoundError) {
-                val s = frontend.recoverTypeFromUnsolvedException(e)
-                if (s != null) {
-                    this.objectType(s)
-                } else {
-                    unknownType()
-                }
-            }
+        val superType = resolveExpressionType(conditionalExpr)
         val condition =
             handle(conditionalExpr.condition) ?: newProblemExpression("Could not parse condition")
         val thenExpr = handle(conditionalExpr.thenExpr)
         val elseExpr = handle(conditionalExpr.elseExpr)
         return newConditional(condition, thenExpr, elseExpr, superType)
     }
+
+    private fun resolveExpressionType(expr: JPExpression): Type =
+        try {
+            frontend.typeOf(expr.calculateResolvedType())
+        } catch (e: RuntimeException) {
+            val s = frontend.recoverTypeFromUnsolvedException(e)
+            if (s != null) {
+                this.objectType(s)
+            } else {
+                unknownType()
+            }
+        } catch (e: NoClassDefFoundError) {
+            val s = frontend.recoverTypeFromUnsolvedException(e)
+            if (s != null) {
+                this.objectType(s)
+            } else {
+                unknownType()
+            }
+        }
 
     private fun handleAssignmentExpression(expr: JPExpression): Assign {
         val assignExpr = expr.asAssignExpr()
@@ -922,6 +924,12 @@ class ExpressionHandler(lang: JavaLanguageFrontend) :
         map[MethodCallExpr::class.java] = HandlerInterface { handleMethodCall(it) }
         map[ObjectCreationExpr::class.java] = HandlerInterface { handleObjectCreationExpr(it) }
         map[ConditionalExpr::class.java] = HandlerInterface { handleConditional(it) }
+        map[SwitchExpr::class.java] = HandlerInterface {
+            val expr = it.asSwitchExpr()
+            frontend.statementHandler.handleSwitchNode(expr).apply {
+                type = resolveExpressionType(expr)
+            }
+        }
         map[EnclosedExpr::class.java] = HandlerInterface { handleEnclosedExpression(it) }
         map[ArrayAccessExpr::class.java] = HandlerInterface { handleArrayAccessExpr(it) }
         map[ArrayCreationExpr::class.java] = HandlerInterface { handleArrayCreationExpr(it) }
