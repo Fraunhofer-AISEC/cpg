@@ -221,16 +221,14 @@ class JacksonSerializerTest {
      */
     @Test
     fun testRoundTripPreservesFunctionSummaries() {
-        val summaries =
-            DFGFunctionSummaries.fromFiles(listOf(File("src/test/resources/function-dfg.json")))
-        val originalEntries = summaries.entries
-        assertTrue(originalEntries.isNotEmpty(), "The test data should contain summaries.")
-
         val config =
             TranslationConfiguration.builder()
                 .registerLanguage<TestLanguage>()
                 .registerFunctionSummaries(File("src/test/resources/function-dfg.json"))
                 .build()
+        val originalEntries = config.functionSummaries.entries
+        assertTrue(originalEntries.isNotEmpty(), "The test data should contain summaries.")
+
         val original = GraphExamples.getShortcutClass(config)
 
         val restored = deserializeFromJson(serializeToJson(original))

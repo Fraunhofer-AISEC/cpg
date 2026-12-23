@@ -847,10 +847,11 @@ private constructor(
             // Explicitly activated profiles come last, so their types and summaries win.
             val activeProfiles = (defaultProfiles() + profiles).distinct()
             // If deserialized entries are available, restore the summaries directly instead of
-            // re-reading input files (which may not exist on the target machine).
+            // re-reading input files (which may not exist on the target machine). The active
+            // profiles are passed so the profile association can be reconstructed.
             val dfgSummaries =
                 if (functionSummaryEntries.isNotEmpty()) {
-                    DFGFunctionSummaries.fromEntries(functionSummaryEntries)
+                    DFGFunctionSummaries.fromEntries(functionSummaryEntries, activeProfiles)
                 } else {
                     DFGFunctionSummaries.fromProfilesAndFiles(activeProfiles, functionSummaries)
                 }

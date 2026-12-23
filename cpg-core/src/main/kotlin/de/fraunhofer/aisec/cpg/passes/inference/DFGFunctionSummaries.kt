@@ -443,18 +443,27 @@ class DFGFunctionSummaries {
      *
      * This is the same JSON shape the summary input files use (see [addEntries]), so the serialized
      * form of the function summaries is human-readable and matches the input format.
+     *
+     * [profileName] records whether the entry came from a [Profile] (and which one), so the profile
+     * association can be restored on deserialization via [fromEntries].
      */
     data class DataflowEntry(
         val functionDeclaration: FunctionDeclarationEntry = FunctionDeclarationEntry(),
         val dataFlows: List<DFGEntry> = listOf(),
+        val profileName: String? = null,
     )
 
     /**
      * The serialized form of all parsed function summary entries. Used by
      * [TranslationConfiguration] to round-trip the summaries without the original input files.
+     * Entries that came from a [Profile] carry its name in [DataflowEntry.profileName] so the
+     * profile association can be restored by [fromEntries].
      */
     val entries: List<DataflowEntry>
-        get() = functionToDFGEntryMap.entries.map { DataflowEntry(it.key, it.value) }
+        get() =
+            functionToDFGEntryMap.entries.map {
+                DataflowEntry(it.key, it.value, profileEntries[it.key]?.name)
+            }
 
     /** This class is used to identify the [Function] of interest for the specified flows. */
     data class FunctionDeclarationEntry(
@@ -501,17 +510,26 @@ class DFGFunctionSummaries {
          * [DFGFunctionSummaries.entries]). Used during config deserialization to restore the parsed
          * summaries without the original input files.
          *
-         * The profile association is lost: entries that originally came from a [Profile] are
-         * treated as regular (non-profile) entries. This means they are no longer skipped for
-         * functions whose code is available. For a deserialized config this is acceptable because
-         * the summaries were already applied during the initial analysis; they are only needed
-         * again if additional functions are added in a later translation step.
+         * The profile association is preserved: entries that carry a [DataflowEntry.profileName]
+         * are matched against [profiles] and restored in the [profileEntries] map, so the matching
+         * logic continues to skip profile entries for functions whose code is available.
+         *
+         * Entries whose [DataflowEntry.profileName] does not match any active profile are treated
+         * as plain (non-profile) entries — the profile may have been removed from the config.
          */
-        fun fromEntries(entries: List<DataflowEntry>): DFGFunctionSummaries {
+        fun fromEntries(
+            entries: List<DataflowEntry>,
+            profiles: List<Profile> = listOf(),
+        ): DFGFunctionSummaries {
             val dfgFunctionSummaries = DFGFunctionSummaries()
+            val profilesByName = profiles.associateBy { it.name }
             for (entry in entries) {
                 dfgFunctionSummaries.functionToDFGEntryMap[entry.functionDeclaration] =
                     entry.dataFlows
+                val profile = entry.profileName?.let { profilesByName[it] }
+                if (profile != null) {
+                    dfgFunctionSummaries.profileEntries[entry.functionDeclaration] = profile
+                }
             }
             return dfgFunctionSummaries
         }
