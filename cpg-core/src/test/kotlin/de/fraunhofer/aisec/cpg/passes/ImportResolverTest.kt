@@ -35,6 +35,7 @@ import de.fraunhofer.aisec.cpg.frontends.TestLanguageFrontend
 import de.fraunhofer.aisec.cpg.frontends.translationResult
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.edges.scopes.ImportStyle
 import de.fraunhofer.aisec.cpg.graph.newImport
 import de.fraunhofer.aisec.cpg.graph.newNamespace
@@ -126,6 +127,66 @@ class ImportResolverTest {
         assertNotNull(b)
         assertEquals(2, b.value.size)
         assertEquals(setOf(a.key, c.key), b.value)
+    }
+
+    @Test
+    fun testImportDependenciesKeepOriginalOrder() {
+        with(TestLanguageFrontend()) {
+            val modules = List(20) { newTranslationUnit("file.$it") }
+
+            val independent = ImportDependencies(modules.toMutableList())
+            assertEquals(modules, independent.sorted)
+
+            // Each module imports the next one, and the last one imports the first one
+            val cyclic = ImportDependencies(modules.toMutableList())
+            modules.zip(modules.drop(1) + modules.first()).forEach {
+                cyclic.add(it.first, it.second)
+            }
+            assertEquals(listOf(modules.first()) + modules.drop(1).reversed(), cyclic.sorted)
+
+            // Modules which are only known through add() keep the order in which they were added
+            val added = ImportDependencies<TranslationUnit>(mutableListOf())
+            modules.zip(modules.drop(1) + modules.first()).forEach {
+                added.add(it.first, it.second)
+            }
+            assertEquals(listOf(modules.first()) + modules.drop(1).reversed(), added.sorted)
+
+            // A module is only next once all of its imports are done
+            val (first, second, third, fourth) = modules
+            val chain = ImportDependencies(mutableListOf(first, second, third, fourth))
+            chain.add(first, second)
+            chain.add(first, third)
+            chain.add(second, third)
+            assertEquals(listOf(third, second, first, fourth), chain.sorted)
+
+            // Two independent cycles
+            val cycles = ImportDependencies(mutableListOf(first, second, third, fourth))
+            cycles.add(first, second)
+            cycles.add(second, first)
+            cycles.add(third, fourth)
+            cycles.add(fourth, third)
+            assertEquals(listOf(first, second, third, fourth), cycles.sorted)
+        }
+    }
+
+    @Test
+    fun testImportResolverKeepsTranslationUnitOrder() {
+        val frontend =
+            TestLanguageFrontend(
+                ctx = TranslationContext(TranslationConfiguration.builder().defaultPasses().build())
+            )
+        val result =
+            frontend.build {
+                val tus = List(20) { newTranslationUnit("file.$it") }
+                translationResult { components.firstOrNull()?.translationUnits?.addAll(tus) }
+            }
+
+        val app = result.components.firstOrNull()
+        assertNotNull(app)
+        assertEquals<List<TranslationUnit>?>(
+            app.translationUnits,
+            app.translationUnitDependencies?.sorted,
+        )
     }
 
     /**
