@@ -776,12 +776,14 @@ class ExpressionHandler(lang: JavaLanguageFrontend) :
         // If the name resolves to a value (e.g., a variable or a field), it is not a type
         val isValue =
             try {
-                when (scope) {
-                    is NameExpr -> scope.resolve()
-                    is FieldAccessExpr -> scope.resolve()
-                    else -> return null
-                }
-                true
+                val resolved =
+                    when (scope) {
+                        is NameExpr -> scope.resolve()
+                        is FieldAccessExpr -> scope.resolve()
+                        else -> return null
+                    }
+                // Newer JavaParser versions also resolve names of types
+                !resolved.isType()
             } catch (ex: RuntimeException) {
                 log.debug("Could not resolve scope {} as a value: {}", scope, ex.message)
                 false
