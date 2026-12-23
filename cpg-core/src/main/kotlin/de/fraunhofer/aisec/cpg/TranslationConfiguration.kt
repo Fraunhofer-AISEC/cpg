@@ -114,8 +114,12 @@ private constructor(
     @JsonIgnore
     val replacedPasses:
         Map<Pair<KClass<out Pass<out Node>>, KClass<out Language<*>>>, KClass<out Pass<out Node>>>,
-    /** This list contains the files with function summaries which should be considered. */
-    val functionSummaries: DFGFunctionSummaries,
+    /**
+     * The parsed function summaries. This is runtime state built from input files (see
+     * [Builder.registerFunctionSummaries]); it is excluded from JSON directly. The parsed entries
+     * are serialized separately via [functionSummaryEntries] and rebuilt on deserialization.
+     */
+    @JsonIgnore val functionSummaries: DFGFunctionSummaries,
     /** The [Profile]s that are active for this configuration. */
     @JsonIgnore val profiles: List<Profile>,
     languages: Set<KClass<out Language<*>>>,
@@ -210,6 +214,16 @@ private constructor(
             return registeredPasses.flatten()
         }
 
+    /**
+     * The parsed function summary entries, in the same JSON shape the summary input files use (see
+     * [DFGFunctionSummaries.DataflowEntry]). Serialized instead of [functionSummaries] (which is a
+     * runtime object) so the summaries round-trip without the original input files. Deserialized
+     * back through the [Builder] and rebuilt via [DFGFunctionSummaries.fromEntries].
+     */
+    @get:JsonProperty("functionSummaryEntries")
+    val functionSummaryEntries: List<DFGFunctionSummaries.DataflowEntry>
+        get() = functionSummaries.entries
+
     /** This sub configuration object holds all information about inference and smart-guessing. */
     val inferenceConfiguration: InferenceConfiguration
     @JsonIgnore val passConfigurations: Map<KClass<out Pass<*>>, PassConfiguration>
@@ -273,6 +287,7 @@ private constructor(
         private val replacedPasses =
             mutableMapOf<Pair<KClass<out Pass<*>>, KClass<out Language<*>>>, KClass<out Pass<*>>>()
         private val functionSummaries = mutableListOf<File>()
+        private val functionSummaryEntries = mutableListOf<DFGFunctionSummaries.DataflowEntry>()
         private val profiles = mutableListOf<Profile>()
         private var codeInNodes = true
         private var processAnnotations = false
@@ -831,6 +846,14 @@ private constructor(
             registerReplacedPasses()
             // Explicitly activated profiles come last, so their types and summaries win.
             val activeProfiles = (defaultProfiles() + profiles).distinct()
+            // If deserialized entries are available, restore the summaries directly instead of
+            // re-reading input files (which may not exist on the target machine).
+            val dfgSummaries =
+                if (functionSummaryEntries.isNotEmpty()) {
+                    DFGFunctionSummaries.fromEntries(functionSummaryEntries)
+                } else {
+                    DFGFunctionSummaries.fromProfilesAndFiles(activeProfiles, functionSummaries)
+                }
             return TranslationConfiguration(
                 symbols,
                 softwareComponents,
@@ -843,7 +866,7 @@ private constructor(
                 includeBlocklist,
                 orderPasses(),
                 replacedPasses,
-                DFGFunctionSummaries.fromProfilesAndFiles(activeProfiles, functionSummaries),
+                dfgSummaries,
                 activeProfiles,
                 languages,
                 codeInNodes,

@@ -59,6 +59,7 @@ import com.fasterxml.jackson.databind.ser.std.StdSerializer
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import de.fraunhofer.aisec.cpg.ScopeManager
 import de.fraunhofer.aisec.cpg.TranslationContext
+import de.fraunhofer.aisec.cpg.TranslationManager
 import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.TypeManager
 import de.fraunhofer.aisec.cpg.frontends.Language
@@ -86,6 +87,7 @@ import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import java.io.IOException
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
+import java.nio.file.Path
 import java.util.IdentityHashMap
 import kotlin.reflect.KClass
 import kotlin.reflect.full.memberProperties
@@ -150,6 +152,39 @@ class NameSerializer : JsonSerializer<Name>() {
         gen.writeStringField(NameConverter.FIELD_NAME_DELIMITER, value.delimiter)
         gen.writeEndObject()
     }
+}
+
+/**
+ * Serializes a [java.nio.file.Path] as its string form. Jackson has no built-in [Path] handling,
+ * and [Path] is an interface it cannot instantiate. Several [TranslationConfiguration] fields (e.g.
+ * `includePaths`, `includeWhitelist`, [de.fraunhofer.aisec.cpg.project.TargetEnvironment]'s
+ * `sysroot`) use [Path], so without this the config could not round-trip.
+ */
+class PathSerializer : StdSerializer<Path>(Path::class.java) {
+    override fun serialize(value: Path, gen: JsonGenerator, provider: SerializerProvider) {
+        gen.writeString(value.toString())
+    }
+}
+
+class PathDeserializer : StdDeserializer<Path>(Path::class.java) {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Path =
+        java.nio.file.Paths.get(p.valueAsString)
+}
+
+/**
+ * Serializes a [Regex] as its pattern string so the [TranslationConfiguration]'s
+ * `exclusionPatternsByRegex` round-trips. Regex options (e.g. [RegexOption.IGNORE_CASE]) are not
+ * preserved; callers that need them should express the option inline in the pattern instead.
+ */
+class RegexSerializer : StdSerializer<Regex>(Regex::class.java) {
+    override fun serialize(value: Regex, gen: JsonGenerator, provider: SerializerProvider) {
+        gen.writeString(value.pattern)
+    }
+}
+
+class RegexDeserializer : StdDeserializer<Regex>(Regex::class.java) {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Regex =
+        Regex(p.valueAsString)
 }
 
 /**
@@ -422,6 +457,8 @@ private fun writeModule(): SimpleModule =
         )
 
         addSerializer(Name::class.java, NameSerializer())
+        addSerializer(Path::class.java, PathSerializer())
+        addSerializer(Regex::class.java, RegexSerializer())
 
         addKeySerializer(Name::class.java, NameKeySerializer())
         addKeySerializer(Node::class.java, NodeKeySerializer())
@@ -485,6 +522,8 @@ private fun readModule(registry: NodeRegistry): SimpleModule =
         addDeserializer(KClass::class.java, KClassDeserializer())
         addDeserializer(Uuid::class.java, UuidDeserializer())
         addDeserializer(PhysicalLocation::class.java, LocationConverter.LocationDeserializer())
+        addDeserializer(Path::class.java, PathDeserializer())
+        addDeserializer(Regex::class.java, RegexDeserializer())
 
         setKeyDeserializers(NodeKeyDeserializers(registry))
     }
@@ -888,6 +927,20 @@ fun deserializeFromJson(json: String): TranslationResult {
             }
         }
         relinkTranslationContext(result, resultJson, registry, objectMapper)
+    }
+
+    // Phase 5: build a fresh [TranslationManager] from the restored [TranslationConfiguration].
+    // The manager itself is runtime state and is not serialized (see [TranslationResult]'s
+    // `translationManager`), but the config it would be built from is serialized via `finalCtx`.
+    // Restoring a usable manager lets callers invoke [TranslationManager.addSource] on a
+    // deserialized result, e.g. to continue translation in additional steps.
+    val restoredConfig = result.finalCtx?.config
+    if (restoredConfig != null) {
+        setField(
+            result,
+            "translationManager",
+            TranslationManager.builder().config(restoredConfig).build(),
+        )
     }
 
     return result

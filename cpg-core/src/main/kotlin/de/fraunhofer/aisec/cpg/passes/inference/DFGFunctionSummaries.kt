@@ -440,18 +440,28 @@ class DFGFunctionSummaries {
     /**
      * This class summarizes a data flow entry. Consists of the [functionDeclaration] for which it
      * is relevant and a list [dataFlows] of data flow summaries.
+     *
+     * This is the same JSON shape the summary input files use (see [addEntries]), so the serialized
+     * form of the function summaries is human-readable and matches the input format.
      */
-    private data class DataflowEntry(
-        val functionDeclaration: FunctionDeclarationEntry,
-        val dataFlows: List<DFGEntry>,
+    data class DataflowEntry(
+        val functionDeclaration: FunctionDeclarationEntry = FunctionDeclarationEntry(),
+        val dataFlows: List<DFGEntry> = listOf(),
     )
+
+    /**
+     * The serialized form of all parsed function summary entries. Used by
+     * [TranslationConfiguration] to round-trip the summaries without the original input files.
+     */
+    val entries: List<DataflowEntry>
+        get() = functionToDFGEntryMap.entries.map { DataflowEntry(it.key, it.value) }
 
     /** This class is used to identify the [Function] of interest for the specified flows. */
     data class FunctionDeclarationEntry(
         /** The FQN of the [Language] for which this flow is relevant. */
-        val language: String,
+        val language: String = "",
         /** The FQN of the [Function] or [Method]. */
-        val methodName: String,
+        val methodName: String = "",
         /**
          * The signature of the [Function]. We use a list of the FQN of the [Type]s of parameter.
          * This is optional and if not specified, we perform the matching only based on the
@@ -465,17 +475,17 @@ class DFGFunctionSummaries {
         /**
          * The start of the DFG edge. Can be a parameter (`paramX`, where X is a number), or `base`.
          */
-        val from: String,
+        val from: String = "",
         /**
          * The end of the DFG edge. Can be a parameter (`paramX`, where X is a number), `base`, or
          * the return value (`returnX`, where X is optional and a number indicating an index).
          */
-        val to: String,
+        val to: String = "",
         /**
          * A property which can give us more information. Currently, it's ignored, but it would make
          * sense to add e.g. partial flows based on PR 1421.
          */
-        val dfgType: String,
+        val dfgType: String = "",
     )
 
     companion object {
@@ -483,6 +493,26 @@ class DFGFunctionSummaries {
         fun fromFiles(files: List<File>): DFGFunctionSummaries {
             val dfgFunctionSummaries = DFGFunctionSummaries()
             files.forEach { dfgFunctionSummaries.addEntriesFromFile(it) }
+            return dfgFunctionSummaries
+        }
+
+        /**
+         * Rebuilds a [DFGFunctionSummaries] from previously serialized [entries] (see
+         * [DFGFunctionSummaries.entries]). Used during config deserialization to restore the parsed
+         * summaries without the original input files.
+         *
+         * The profile association is lost: entries that originally came from a [Profile] are
+         * treated as regular (non-profile) entries. This means they are no longer skipped for
+         * functions whose code is available. For a deserialized config this is acceptable because
+         * the summaries were already applied during the initial analysis; they are only needed
+         * again if additional functions are added in a later translation step.
+         */
+        fun fromEntries(entries: List<DataflowEntry>): DFGFunctionSummaries {
+            val dfgFunctionSummaries = DFGFunctionSummaries()
+            for (entry in entries) {
+                dfgFunctionSummaries.functionToDFGEntryMap[entry.functionDeclaration] =
+                    entry.dataFlows
+            }
             return dfgFunctionSummaries
         }
 

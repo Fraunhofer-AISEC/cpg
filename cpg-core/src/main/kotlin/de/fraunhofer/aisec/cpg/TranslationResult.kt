@@ -63,8 +63,17 @@ constructor(
      * A reference to our [TranslationManager]. Exposed so that callers holding only a
      * [TranslationResult] can still reach [TranslationManager.addSource] without separately keeping
      * track of the [TranslationManager] that produced it.
+     *
+     * Non-nullable: a [TranslationResult] always has a manager. For a normally analyzed result this
+     * is the manager that ran the analysis; for a deserialized result it is a fresh manager built
+     * from the restored [TranslationConfiguration] (see
+     * [de.fraunhofer.aisec.cpg.persistence.deserializeFromJson]). The field is excluded from JSON
+     * itself — the manager is runtime state — but the config it would be built from is serialized
+     * via [finalCtx].
      */
-    @DoNotPersist @get:JsonIgnore val translationManager: TranslationManager? = null,
+    @DoNotPersist
+    @get:JsonIgnore
+    val translationManager: TranslationManager = TranslationManager.builder().build(),
     /**
      * The final [TranslationContext] of this translation result. Currently, for parallel
      * processing, we are creating one translation context for each parsed file (containing a
@@ -116,7 +125,7 @@ constructor(
 
     @get:JsonIgnore
     val isCancelled: Boolean
-        get() = translationManager?.isCancelled() ?: false
+        get() = translationManager.isCancelled()
 
     /**
      * True if this [TranslationResult] was produced by a [TranslationManager.analyze] run with

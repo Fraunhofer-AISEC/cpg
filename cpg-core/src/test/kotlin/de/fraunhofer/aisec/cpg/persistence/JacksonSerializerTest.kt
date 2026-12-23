@@ -32,9 +32,13 @@ import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
 import de.fraunhofer.aisec.cpg.graph.edges.edges
 import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
 import de.fraunhofer.aisec.cpg.graph.scopes.Scope
+import de.fraunhofer.aisec.cpg.passes.inference.DFGFunctionSummaries
 import de.fraunhofer.aisec.cpg.test.GraphExamples
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -168,6 +172,79 @@ class JacksonSerializerTest {
             scopesWithGlobal(original),
             scopesWithGlobal(restored),
             "The restored scope tree should preserve the parent chains reaching a global scope.",
+        )
+    }
+
+    /**
+     * The [TranslationConfiguration] is serialized via [TranslationResult.finalCtx] and read back
+     * through its [TranslationConfiguration.Builder]. This verifies that non-default config values
+     * survive the round trip and that a usable, non-null [TranslationManager] carrying the restored
+     * config is rebuilt on deserialization — a prerequisite for continuing translation (e.g. via
+     * [TranslationManager.addSource]) on a deserialized result.
+     */
+    @Test
+    fun testRoundTripPreservesConfigAndRebuildsManager() {
+        val config =
+            TranslationConfiguration.builder()
+                .registerLanguage<TestLanguage>()
+                .failOnError(true)
+                .loadIncludes(true)
+                .codeInNodes(false)
+                .build()
+        val original = GraphExamples.getShortcutClass(config)
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredConfig = restored.finalCtx.config
+
+        assertEquals(true, restoredConfig.failOnError)
+        assertEquals(true, restoredConfig.loadIncludes)
+        assertEquals(false, restoredConfig.codeInNodes)
+
+        assertNotNull(restored.translationManager, "translationManager must not be null")
+        assertFalse(
+            restored.translationManager.isCancelled(),
+            "a freshly built manager must not be cancelled",
+        )
+        assertEquals(
+            restoredConfig,
+            restored.translationManager.config,
+            "the restored manager must carry the restored config",
+        )
+    }
+
+    /**
+     * Function summaries registered via
+     * [TranslationConfiguration.Builder.registerFunctionSummaries] are parsed into a
+     * [DFGFunctionSummaries] cache. This verifies that the parsed entries survive the round trip:
+     * the config is serialized with its [functionSummaryEntries] and rebuilt on deserialization via
+     * [DFGFunctionSummaries.fromEntries], without the original input files.
+     */
+    @Test
+    fun testRoundTripPreservesFunctionSummaries() {
+        val summaries =
+            DFGFunctionSummaries.fromFiles(listOf(File("src/test/resources/function-dfg.json")))
+        val originalEntries = summaries.entries
+        assertTrue(originalEntries.isNotEmpty(), "The test data should contain summaries.")
+
+        val config =
+            TranslationConfiguration.builder()
+                .registerLanguage<TestLanguage>()
+                .registerFunctionSummaries(File("src/test/resources/function-dfg.json"))
+                .build()
+        val original = GraphExamples.getShortcutClass(config)
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredEntries = restored.finalCtx.config.functionSummaries.entries
+
+        assertEquals(
+            originalEntries.size,
+            restoredEntries.size,
+            "The restored config should contain the same number of summary entries.",
+        )
+        assertEquals(
+            originalEntries.toSet(),
+            restoredEntries.toSet(),
+            "The restored function summary entries should match the original ones.",
         )
     }
 }
