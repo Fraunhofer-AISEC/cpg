@@ -105,6 +105,7 @@ import kotlin.reflect.KClass
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
+import kotlin.reflect.jvm.javaGetter
 import kotlin.uuid.Uuid
 
 /**
@@ -135,17 +136,15 @@ class NodeKeySerializer : JsonSerializer<Node>() {
 
 class NameKeySerializer : JsonSerializer<Name>() {
     override fun serialize(value: Name, gen: JsonGenerator, serializers: SerializerProvider) {
-        // Convert key object to string — customize your format here
         gen.writeFieldName(value.delimiter + " " + value.toString())
     }
 }
 
 class NameKeyDeserializer : KeyDeserializer() {
     override fun deserializeKey(key: String, ctxt: DeserializationContext): Any {
-        val fqnName = key.substringAfter(" ")
         val delimiter = key.substringBefore(" ")
-        // Parse string back into MyKey
-        return parseName(fqnName, delimiter)
+        val fullName = key.substringAfter(" ")
+        return parseName(fullName, delimiter)
     }
 }
 
@@ -277,7 +276,6 @@ class KClassSerializer : StdSerializer<Any>(Any::class.java) {
         typeSer: TypeSerializer,
     ) {
         serialize(value, gen, serializers)
-        // super.serializeWithType(value, gen, serializers, typeSer)
     }
 }
 
@@ -297,12 +295,8 @@ class KClassKeySerializer : JsonSerializer<KClass<*>>() {
 
 class KClassKeyDeserializer : KeyDeserializer() {
     @Throws(IOException::class)
-    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any {
-
-        val kclass = Class.forName(key).kotlin
-
-        return kclass
-    }
+    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any =
+        Class.forName(key).kotlin
 }
 
 // KClass<*>
@@ -426,7 +420,7 @@ class UuidDeserializer : StdDeserializer<Uuid>(Uuid::class.java) {
         return Uuid.fromLongs(
             uuid.get("mostSignificantBits").asLong(),
             uuid.get("leastSignificantBits").asLong(),
-        ) // or Uuid(text), depending on version
+        )
     }
 }
 
@@ -658,37 +652,32 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
     // edges in those collections would be silently skipped.
     val kClass = this::class as KClass<Node>
     kClass.memberProperties.forEach { prop ->
-        // Skip properties annotated with @JsonIdentityReference(alwaysAsId = true): these are
-        // always serialized as bare @id references, so the referenced nodes do not need to be
-        // discovered through this path. Following them would traverse back-references (e.g.
-        // Scope.astNode) that can cross TranslationResult boundaries via shared nodes (e.g.
-        // UnknownType, whose companion cache keys on Language.equals(), which treats two
-        // same-class Language instances as equal).
-        //
-        // We must check the Java getter because Kotlin's KProperty.annotations does not expose
-        // Jackson annotations placed on the getter via @get:...
+        // We must check both the Java field and the Java getter because Kotlin's
+        // KProperty.annotations does not expose Jackson annotations placed via @get:...
         val javaField = prop.javaField
+        val javaGetter = prop.javaGetter
+
         // Skip @JsonIgnore properties: they are not serialized, so following them would pull
         // in nodes through non-serializable paths that can cross TranslationResult boundaries
-        // (e.g. UnknownType, whose companion cache keys on Language.equals()).
+        // (e.g. objectTypeCache, whose cached ObjectType instances may be shared across results).
         //
         // @DoNotPersist is Neo4j-only (see Common.kt) and has no effect on JSON serialization.
-        if (javaField?.isAnnotationPresent(JsonIgnore::class.java) == true) {
+        if (
+            javaField?.isAnnotationPresent(JsonIgnore::class.java) == true ||
+                javaGetter?.isAnnotationPresent(JsonIgnore::class.java) == true
+        ) {
             return@forEach
         }
-        // Skip properties annotated with @JsonIdentityReference(alwaysAsId = true): these are
-        // always serialized as bare @id references, so the referenced nodes do not need to be
-        // discovered through this path. Following them would traverse back-references (e.g.
-        // Scope.astNode) that can cross TranslationResult boundaries via shared nodes (e.g.
-        // UnknownType, whose companion cache keys on Language.equals(), which treats two
-        // same-class Language instances as equal).
-        //
-        // We must check the Java field because Kotlin's KProperty.annotations does not expose
-        // Jackson annotations placed on the property or field.
-        val skipProperty =
-            javaField?.isAnnotationPresent(JsonIdentityReference::class.java) == true &&
-                javaField.getAnnotation(JsonIdentityReference::class.java).alwaysAsId
-        if (skipProperty) {
+
+        // Skip @JsonIdentityReference(alwaysAsId = true): always serialized as bare @id
+        // references, so the referenced nodes are discovered through other paths. Following
+        // them would traverse back-references (e.g. Scope.astNode) that can cross
+        // TranslationResult boundaries via shared nodes.
+        val alwaysAsId =
+            (javaField?.getAnnotation(JsonIdentityReference::class.java)
+                    ?: javaGetter?.getAnnotation(JsonIdentityReference::class.java))
+                ?.alwaysAsId == true
+        if (alwaysAsId) {
             return@forEach
         }
         // Skip the 'scope' property on Type nodes: some types (e.g. UnknownType) are cached
