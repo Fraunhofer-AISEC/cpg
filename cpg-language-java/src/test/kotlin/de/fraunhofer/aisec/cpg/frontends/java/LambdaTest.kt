@@ -41,6 +41,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Return
 import de.fraunhofer.aisec.cpg.graph.get
 import de.fraunhofer.aisec.cpg.graph.invoke
+import de.fraunhofer.aisec.cpg.graph.types.UnknownType
 import de.fraunhofer.aisec.cpg.graph.variables
 import de.fraunhofer.aisec.cpg.test.analyzeAndGetFirstTU
 import java.io.File
@@ -91,31 +92,21 @@ class JavaLambdaTest {
             setOf("a", "b"),
             accesses.map { assertIs<Reference>(it.base).name.localName }.toSet(),
         )
+        // JavaParser cannot infer the parameter types of this lambda
+        accesses.forEach { assertIs<UnknownType>(it.type) }
     }
 
     @Test
-    fun testFieldAccessInForEachLambda(@TempDir directory: Path) {
+    fun testArrayLengthInDiamondConstructorLambda(@TempDir directory: Path) {
         val file =
             Files.writeString(
                 directory.resolve("Min.java"),
                 """
-                import java.util.LinkedList;
-
-                class Connection {
-                    int start;
-                    int length;
-                }
+                import java.util.TreeSet;
 
                 class Min {
-                    static LinkedList<Connection> all = new LinkedList<>();
-                    static LinkedList<Connection> mst = new LinkedList<>();
-
-                    static void run() {
-                        all.forEach(conn -> {
-                            System.out.println(conn.start);
-                        });
-                        double total = mst.stream().mapToDouble(conn -> conn.length).sum();
-                        System.out.println(total);
+                    void run() {
+                        TreeSet<int[]> queue = new TreeSet<>((a, b) -> a.length - b.length);
                     }
                 }
                 """
@@ -126,10 +117,38 @@ class JavaLambdaTest {
                 it.registerLanguage<JavaLanguage>()
             }
 
-        val lambda = assertIs<Lambda>(tu.calls["forEach"]?.arguments?.single())
-        val access = lambda.allChildren<MemberAccess>().single { it.name.localName == "start" }
-        assertEquals("conn.start", access.code)
-        assertEquals("conn", assertIs<Reference>(access.base).name.localName)
+        val construction = assertIs<New>(tu.variables["queue"]?.initializer).initializer
+        val lambda = assertIs<Lambda>(assertIs<Construction>(construction).arguments.single())
+        assertEquals(
+            setOf("a.length", "b.length"),
+            lambda.allChildren<MemberAccess>().map { assertNotNull(it.code) }.toSet(),
+        )
+    }
+
+    @Test
+    fun testArrayLengthOfLambdaParameter(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Min.java"),
+                """
+                import java.util.List;
+
+                class Min {
+                    void run(List<int[]> arrays) {
+                        arrays.stream().map(a -> a.length);
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        // JavaParser types the lambda parameter as `? super int[]`, so its bound is the array type
+        val access = tu.allChildren<MemberAccess>().single { it.name.localName == "length" }
+        assertEquals("int", access.type.name.toString())
     }
 
     @Test
