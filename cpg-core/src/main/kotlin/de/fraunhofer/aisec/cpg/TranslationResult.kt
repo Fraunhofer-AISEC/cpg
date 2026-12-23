@@ -77,19 +77,27 @@ constructor(
      * [TranslationResult] can still reach [TranslationManager.addSource] without separately keeping
      * track of the [TranslationManager] that produced it.
      *
-     * Lazily initialized: if accessed before being set — e.g. during deserialization, before Phase
-     * 5 of [de.fraunhofer.aisec.cpg.persistence.deserializeFromJson] sets it — a fresh default
-     * manager is created on first access and cached. For a normally analyzed result the manager is
-     * set by [TranslationManager.analyze]. For a deserialized result it is rebuilt from the
-     * restored [TranslationConfiguration] (serialized via [finalCtx]). The field is excluded from
-     * JSON itself — the manager is runtime state.
+     * Lazily initialized and thread-safe: if accessed before being set — e.g. during
+     * deserialization, before Phase 5 of [de.fraunhofer.aisec.cpg.persistence.deserializeFromJson]
+     * sets it — a fresh manager is created on first access (under `synchronized`), built from
+     * [finalCtx.config] so it matches the result's own config, and cached. For a normally analyzed
+     * result the manager is set by [TranslationManager.analyze]. For a deserialized result it is
+     * rebuilt from the restored [TranslationConfiguration] (serialized via [finalCtx]). The field
+     * is excluded from JSON itself — the manager is runtime state.
+     *
+     * Note: [isCancelled] reads the backing field directly and does not trigger lazy creation, so
+     * checking cancellation on an un-set result returns `false` without side effects.
      */
     @DoNotPersist
     @get:JsonIgnore
     var translationManager: TranslationManager
         get() =
-            _translationManager
-                ?: TranslationManager.builder().build().also { _translationManager = it }
+            synchronized(this) {
+                _translationManager
+                    ?: TranslationManager.builder().config(finalCtx.config).build().also {
+                        _translationManager = it
+                    }
+            }
         set(value) {
             _translationManager = value
         }
@@ -145,7 +153,7 @@ constructor(
 
     @get:JsonIgnore
     val isCancelled: Boolean
-        get() = translationManager.isCancelled()
+        get() = _translationManager?.isCancelled() ?: false
 
     /**
      * True if this [TranslationResult] was produced by a [TranslationManager.analyze] run with
