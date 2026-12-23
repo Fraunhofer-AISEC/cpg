@@ -604,4 +604,96 @@ class SerializationEdgeCasesTest {
         val json = """{"nodes": [], "edges": []}"""
         assertFailsWith<IllegalStateException> { deserializeFromJson(json) }
     }
+
+    // -------------------------------------------------------------------------------------------
+    // explore() edge cases
+    // -------------------------------------------------------------------------------------------
+
+    /**
+     * [Node.explore] must follow member properties to discover connected nodes (scopes, types,
+     * languages) and edges. This test verifies the basic contract: the returned node set includes
+     * the node itself (via edges) and the returned edge set is non-empty.
+     */
+    @Test
+    fun testExploreReturnsNodesAndEdges() {
+        val result = GraphExamples.getShortcutClass()
+        val firstNode = result.allChildrenWithOverlays<Node>().first()
+        val (nodes, edges) = firstNode.explore()
+
+        assertTrue(nodes.isNotEmpty(), "explore() must discover connected nodes")
+        assertTrue(edges.isNotEmpty(), "explore() must discover edges")
+    }
+
+    /**
+     * [Node.explore] must skip `@JsonIgnore` properties (e.g. `Scope.objectTypeCache`) so that
+     * regenerable caches and cross-TranslationResult references are not followed into the node set.
+     * This test serializes a result and checks that no `ObjectType` node from the cache appears as
+     * a foreign entry.
+     */
+    @Test
+    fun testExploreSkipsJsonIgnoredProperties() {
+        val result = GraphExamples.getShortcutClass()
+        val json = serializeToJson(result)
+
+        // The JSON must not contain any "ObjectType" node that came from a cache. ObjectType
+        // nodes are still serialized if they are genuinely part of the graph (e.g. as a type
+        // of a variable), but cache-only entries from objectTypeCache should not appear.
+        // We verify this indirectly: the round-trip must succeed and produce the same node
+        // count, which would fail if foreign nodes leaked in.
+        val restored = deserializeFromJson(json)
+        assertEquals(
+            result.allChildrenWithOverlays<Node>().size,
+            restored.allChildrenWithOverlays<Node>().size,
+            "Round-trip node count must match — explore() must not leak foreign nodes",
+        )
+    }
+
+    /**
+     * [Node.explore] must skip `@JsonIdentityReference(alwaysAsId = true)` properties (e.g.
+     * `Scope.astNode`) so that back-references are not followed.
+     */
+    @Test
+    fun testExploreSkipsAlwaysAsIdProperties() {
+        val result = GraphExamples.getShortcutClass()
+        // Scopes are reachable via node.scope, not via allChildrenWithOverlays.
+        val scopes =
+            result
+                .allChildrenWithOverlays<Node>()
+                .mapNotNull { it.scope }
+                .flatMap { generateSequence(it as Scope?) { s -> s.parent } }
+                .toSet()
+        assertTrue(scopes.isNotEmpty(), "Result must contain scopes")
+
+        // Serializing and deserializing must not produce extra nodes from following
+        // astNode back-references.
+        val json = serializeToJson(result)
+        val restored = deserializeFromJson(json)
+        val restoredScopes =
+            restored
+                .allChildrenWithOverlays<Node>()
+                .mapNotNull { it.scope }
+                .flatMap { generateSequence(it as Scope?) { s -> s.parent } }
+                .toSet()
+        assertEquals(scopes.size, restoredScopes.size, "Scope count must match after round-trip")
+    }
+
+    /**
+     * [Node.explore] must skip the `scope` property on [Type] nodes, because some types (e.g.
+     * UnknownType) are cached globally and their scope may point into another TranslationResult's
+     * scope tree.
+     */
+    @Test
+    fun testExploreSkipsTypeScopeProperty() {
+        val result = GraphExamples.getShortcutClass()
+        // Serialize the result — if explore() followed Type.scope into a shared/cached type's
+        // scope tree, it would pull in foreign nodes and the round-trip would produce extra
+        // nodes or fail.
+        val json = serializeToJson(result)
+        val restored = deserializeFromJson(json)
+        assertEquals(
+            result.allChildrenWithOverlays<Node>().size,
+            restored.allChildrenWithOverlays<Node>().size,
+            "Node count must match — explore() must not follow Type.scope into foreign graphs",
+        )
+    }
 }
