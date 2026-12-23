@@ -698,6 +698,60 @@ internal class JavaLanguageFrontendTest : BaseTest() {
     }
 
     @Test
+    fun testFieldNamedLength(@TempDir directory: Path) {
+        // The type solver knows this class, but it is not analyzed, so that only the frontend can
+        // provide the type of its field
+        Files.writeString(
+            directory.resolve("Rope.java"),
+            "public class Rope { public long length; }",
+        )
+        val file =
+            Files.writeString(
+                directory.resolve("Min.java"),
+                """
+                class Min {
+                    void run(Rope rope) {
+                        long length = rope.length;
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val access = tu.allChildren<MemberAccess>().single()
+        assertEquals("long", access.type.name.toString())
+    }
+
+    @Test
+    fun testEnumConstantAccessThroughInstance(@TempDir directory: Path) {
+        // As above, the enum is only known to the type solver
+        Files.writeString(directory.resolve("Color.java"), "public enum Color { RED, GREEN }")
+        val file =
+            Files.writeString(
+                directory.resolve("Min.java"),
+                """
+                class Min {
+                    void run(Color color) {
+                        Object green = color.GREEN;
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val access = tu.allChildren<MemberAccess>().single()
+        assertEquals("Color", access.type.name.toString())
+    }
+
+    @Test
     fun testMemberCalls() {
         val file = File("src/test/resources/compiling/MemberCall.java")
         val tu =
