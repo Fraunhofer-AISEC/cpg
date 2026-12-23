@@ -42,6 +42,7 @@ import com.github.javaparser.ast.type.UnknownType as JPUnknownType
 import com.github.javaparser.resolution.UnsolvedSymbolException
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration
+import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedType
@@ -780,8 +781,8 @@ class ExpressionHandler(lang: JavaLanguageFrontend) :
                     is NameExpr -> scope.resolve()
                     is FieldAccessExpr -> scope.resolve()
                     else -> return null
-                }
-                true
+                } is
+                    ResolvedValueDeclaration
             } catch (ex: RuntimeException) {
                 log.debug("Could not resolve scope {} as a value: {}", scope, ex.message)
                 false

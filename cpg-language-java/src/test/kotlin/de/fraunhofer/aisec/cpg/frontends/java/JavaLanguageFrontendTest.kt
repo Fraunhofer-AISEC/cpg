@@ -1018,4 +1018,24 @@ internal class JavaLanguageFrontendTest : BaseTest() {
         assertNotNull(ref)
         assertEquals(AccessValues.READWRITE, ref.access)
     }
+
+    @Test
+    fun testRecordAccessorFromAnotherFile() {
+        val tempDir =
+            Files.createTempDirectory("cpg-java-record-accessor").toFile().apply { deleteOnExit() }
+        val entry = File(tempDir, "Entry.java")
+        entry.writeText("record Entry(String word) {}")
+        val reader = File(tempDir, "Reader.java")
+        reader.writeText("class Reader { int f(Entry e) { return e.word().length(); } }")
+
+        val result =
+            analyze(listOf(entry, reader), tempDir.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        // JavaParser reads Entry.java itself to resolve the accessor, which has no declaration
+        val word = result.calls["word"]
+        assertNotNull(word)
+        assertEquals("java.lang.String", word.type.name.toString())
+    }
 }
