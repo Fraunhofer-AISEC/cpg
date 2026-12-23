@@ -3,10 +3,15 @@
 #include <cstring>
 #include <string>
 
-struct Point {
+typedef int Int32;
+typedef unsigned long UInt64;
+typedef struct {
     int x;
     int y;
-};
+} Point;
+
+typedef Point* PointPtr;
+typedef int (*Comparator)(int, int);
 
 struct List {
     struct List* next;
@@ -152,9 +157,12 @@ int main() {
     int maxVal = maxValue(3, 7);
     printf("Max(3, 7) = %d\n", maxVal);
 
+    Int32 counter = 0;
     Point p;
     p.x = 10;
     p.y = 20;
+    PointPtr pp = &p;
+    counter = pp->x + pp->y;
 
     Color c = GREEN;
     switch (c) {

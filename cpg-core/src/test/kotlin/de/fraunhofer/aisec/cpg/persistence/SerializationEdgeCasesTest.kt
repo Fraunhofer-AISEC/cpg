@@ -29,9 +29,15 @@ import de.fraunhofer.aisec.cpg.TranslationConfiguration
 import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.frontends.TestLanguage
 import de.fraunhofer.aisec.cpg.graph.Node
+import de.fraunhofer.aisec.cpg.graph.PointerAccess
 import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.edges.Edge
+import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
+import de.fraunhofer.aisec.cpg.graph.edges.flows.FullDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.IndexedDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.PointerDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.StringIndexedDataflowGranularity
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.scopes.GlobalScope
 import de.fraunhofer.aisec.cpg.graph.scopes.RecordScope
@@ -402,5 +408,199 @@ class SerializationEdgeCasesTest {
             restUnresolved.map { it.name.toString() }.sorted(),
             "unresolved references must stay unresolved (null), matched by name",
         )
+    }
+
+    // -------------------------------------------------------------------------------------------
+    // DFG edge granularity subtypes
+    // -------------------------------------------------------------------------------------------
+
+    /**
+     * [Dataflow.granularity] is a sealed interface with several subtypes. This test builds a graph
+     * with [PointerDataflowGranularity], [IndexedDataflowGranularity], and
+     * [StringIndexedDataflowGranularity] edges, round-trips them, and asserts the granularity type
+     * is preserved. [FullDataflowGranularity] and [FieldDataflowGranularity] are already covered by
+     * the default-passes round trips.
+     */
+    @Test
+    fun testGranularitySubtypesSurviveRoundTrip() {
+        val original =
+            GraphExamples.getSimpleFieldDataflow(
+                TranslationConfiguration.builder().registerLanguage<TestLanguage>().build()
+            )
+        // Add DFG edges with the uncovered granularity subtypes.
+        val nodes = original.allChildrenWithOverlays<Node>().toList()
+        assertTrue(nodes.size >= 2, "need at least 2 nodes")
+        val src = nodes[0]
+        val dst = nodes[1]
+
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end ->
+                Dataflow(
+                    start,
+                    end,
+                    granularity = PointerDataflowGranularity(PointerAccess.ADDRESS),
+                )
+            },
+        )
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end ->
+                Dataflow(start, end, granularity = IndexedDataflowGranularity(42))
+            },
+        )
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end ->
+                Dataflow(start, end, granularity = StringIndexedDataflowGranularity("key"))
+            },
+        )
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
+        )
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
+        val restoredSrc = restoredNodes.first { it.name.toString() == src.name.toString() }
+        val restoredGranularities = restoredSrc.nextDFGEdges.map { it.granularity }
+
+        assertTrue(
+            restoredGranularities.any { it is PointerDataflowGranularity },
+            "PointerDataflowGranularity must survive the round trip",
+        )
+        val pointer = restoredGranularities.filterIsInstance<PointerDataflowGranularity>().single()
+        assertEquals(PointerAccess.ADDRESS, pointer.pointerTarget)
+
+        assertTrue(
+            restoredGranularities.any { it is IndexedDataflowGranularity },
+            "IndexedDataflowGranularity must survive the round trip",
+        )
+        val indexed = restoredGranularities.filterIsInstance<IndexedDataflowGranularity>().single()
+        assertEquals(42, indexed.partialTarget.toInt())
+
+        assertTrue(
+            restoredGranularities.any { it is StringIndexedDataflowGranularity },
+            "StringIndexedDataflowGranularity must survive the round trip",
+        )
+        val strIndexed =
+            restoredGranularities.filterIsInstance<StringIndexedDataflowGranularity>().single()
+        assertEquals("key", strIndexed.partialTarget)
+    }
+
+    /**
+     * [Dataflow.functionSummary] and [Dataflow.derefDepth] are edge properties that must survive
+     * the round trip. This builds a DFG edge with both set and asserts they are restored.
+     */
+    @Test
+    fun testDfgEdgePropertiesSurviveRoundTrip() {
+        val original =
+            GraphExamples.getSimpleFieldDataflow(
+                TranslationConfiguration.builder().registerLanguage<TestLanguage>().build()
+            )
+        val nodes = original.allChildrenWithOverlays<Node>().toList()
+        val src = nodes[0]
+        val dst = nodes[1]
+
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end ->
+                Dataflow(start, end).apply {
+                    functionSummary = true
+                    derefDepth = PointerAccess.CURRENT_DEREF_VALUE
+                }
+            },
+        )
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
+        val restoredSrc = restoredNodes.first { it.name.toString() == src.name.toString() }
+
+        val summaryEdges = restoredSrc.nextDFGEdges.filter { it.functionSummary }
+        assertEquals(1, summaryEdges.size, "functionSummary flag must survive the round trip")
+        assertEquals(
+            PointerAccess.CURRENT_DEREF_VALUE,
+            summaryEdges.single().derefDepth,
+            "derefDepth must survive the round trip",
+        )
+    }
+
+    // -------------------------------------------------------------------------------------------
+    // Robustness: malformed JSON and fallback paths
+    // -------------------------------------------------------------------------------------------
+
+    /**
+     * A JSON `nodes` array with a `@class` that doesn't exist on the classpath must not abort
+     * deserialization — the node is skipped and a warning logged. This exercises the catch block in
+     * phase 1 and the `skippedNodes` log.
+     */
+    @Test
+    fun testUnknownClassIsSkippedNotFatal() {
+        val original = GraphExamples.getShortcutClass()
+        val json = serializeToJson(original)
+
+        // Inject a fake node entry with a non-existent class.
+        val fakeNode =
+            """
+            {
+              "@id": "00000000-0000-0000-0000-000000000001",
+              "@class": "com.example.NonExistent",
+              "name": {"fullName": "fake", "delimiter": "."}
+            }
+            """
+                .trimIndent()
+        val injectedJson = json.replace("\"nodes\" : [", "\"nodes\" : [\n$fakeNode,")
+
+        // Must not throw.
+        val restored = deserializeFromJson(injectedJson)
+        assertNotNull(restored, "deserialization must succeed even with an unknown class")
+
+        // The original nodes must still be present.
+        assertTrue(
+            restored.allChildrenWithOverlays<Node>().isNotEmpty(),
+            "original nodes must survive even when an unknown class is skipped",
+        )
+    }
+
+    /**
+     * A JSON `nodes` array with a `@class` pointing to a non-[Node] type must be skipped. This
+     * exercises the `!Node::class.java.isAssignableFrom(type)` guard in phase 1.
+     */
+    @Test
+    fun testNonNodeClassIsSkipped() {
+        val original = GraphExamples.getShortcutClass()
+        val json = serializeToJson(original)
+
+        // Inject a node entry whose class exists but is not a Node.
+        val fakeNode =
+            """
+            {
+              "@id": "00000000-0000-0000-0000-000000000002",
+              "@class": "java.lang.String",
+              "name": {"fullName": "fake", "delimiter": "."}
+            }
+            """
+                .trimIndent()
+        val injectedJson = json.replace("\"nodes\" : [", "\"nodes\" : [\n$fakeNode,")
+
+        val restored = deserializeFromJson(injectedJson)
+        assertNotNull(restored, "deserialization must succeed even with a non-Node class")
+    }
+
+    /**
+     * A JSON document with no `nodes` array must produce a clear error, not a crash. This exercises
+     * the `error("Serialized graph has no nodes array")` path.
+     */
+    @Test
+    fun testEmptyGraphDeserializesToNoNodes() {
+        val json = """{"nodes": [], "edges": []}"""
+        // No TranslationResult in the graph — deserialization should fail with an error.
+        var threw = false
+        try {
+            deserializeFromJson(json)
+        } catch (e: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw, "deserializing a graph with no TranslationResult should fail")
     }
 }

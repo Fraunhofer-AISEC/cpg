@@ -27,12 +27,15 @@ package de.fraunhofer.aisec.cpg.persistence
 
 import de.fraunhofer.aisec.cpg.TranslationConfiguration
 import de.fraunhofer.aisec.cpg.TranslationManager
+import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.frontends.cxx.CPPLanguage
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
+import de.fraunhofer.aisec.cpg.graph.scopes.Scope
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -40,7 +43,8 @@ import kotlin.test.assertTrue
  * Integration tests that verify the JSON serializer loses no graph nodes on a serialize →
  * deserialize round-trip, using two C++ fixtures of different complexity:
  * - `client.cpp` — a TLS client with includes, function calls, and string handling.
- * - `large.cpp` — structs, inheritance, templates, recursion, loops, switch, and memory management.
+ * - `large.cpp` — structs, inheritance, templates, recursion, loops, switch, typedefs, and memory
+ *   management.
  *
  * The graph node count ([allChildrenWithOverlays]) and the per-type node distribution must be
  * identical before and after the round-trip. This catches both outright node loss and silent
@@ -102,5 +106,69 @@ class NodeLossTest {
     @Test
     fun testNoNodeLossLarge() {
         assertNoNodeLoss("serialization/large.cpp")
+    }
+
+    /**
+     * Collects all scopes reachable from the [TranslationResult]'s scope tree (BFS from
+     * globalScope).
+     */
+    private fun collectScopes(result: TranslationResult): List<Scope> {
+        val global = result.finalCtx?.scopeManager?.globalScope ?: return emptyList()
+        val all = mutableListOf<Scope>()
+        val queue = ArrayDeque<Scope>()
+        queue.add(global)
+        while (queue.isNotEmpty()) {
+            val scope = queue.removeFirst()
+            all.add(scope)
+            queue.addAll(scope.children)
+        }
+        return all
+    }
+
+    /**
+     * Verifies that [Scope.typedefs] (a `Map<Name, Typedef>` whose keys are serialized via
+     * [NameKeySerializer] / [NameKeyDeserializer]) survives the round trip. `large.cpp` declares
+     * several typedefs (`Int32`, `UInt64`, `Point`, `PointPtr`, `Comparator`).
+     */
+    @Test
+    fun testTypedefsSurviveRoundTrip() {
+        val file = File(resourceDir, "serialization/large.cpp")
+        assertTrue(file.exists(), "Test resource $file must exist")
+
+        val config =
+            TranslationConfiguration.builder()
+                .sourceLocations(file)
+                .defaultPasses()
+                .registerLanguage<CPPLanguage>()
+                .build()
+        val result = TranslationManager.builder().config(config).build().analyze().get()
+        assertNotNull(result)
+
+        val origScopes = collectScopes(result).filter { it.typedefs.isNotEmpty() }
+        assertFalse(origScopes.isEmpty(), "Test fixture must produce typedefs")
+
+        val origTypedefNames = origScopes.flatMap { it.typedefs.keys }.map { it.toString() }.toSet()
+        assertTrue("Int32" in origTypedefNames, "Expected typedef 'Int32' in original")
+        assertTrue("Point" in origTypedefNames, "Expected typedef 'Point' in original")
+        assertTrue("PointPtr" in origTypedefNames, "Expected typedef 'PointPtr' in original")
+
+        val json = serializeToJson(result)
+        assertTrue("\"typedefs\"" in json, "Serialized JSON must contain a 'typedefs' field")
+
+        val restored = deserializeFromJson(json)
+        assertNotNull(restored)
+
+        val restTypedefNames =
+            collectScopes(restored)
+                .filter { it.typedefs.isNotEmpty() }
+                .flatMap { it.typedefs.keys }
+                .map { it.toString() }
+                .toSet()
+
+        assertEquals(
+            origTypedefNames,
+            restTypedefNames,
+            "Typedef alias names must survive the round trip",
+        )
     }
 }
