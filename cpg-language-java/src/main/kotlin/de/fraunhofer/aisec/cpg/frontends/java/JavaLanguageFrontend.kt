@@ -82,9 +82,8 @@ open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<Java
 
     var context: CompilationUnit? = null
     var javaSymbolResolver: JavaSymbolSolver? = null
-    val nativeTypeResolver: CombinedTypeSolver by lazy {
-        (language as JavaLanguage).typeSolverFor(ctx, unit = context)
-    }
+    lateinit var nativeTypeResolver: CombinedTypeSolver
+        private set
 
     lateinit var expressionHandler: ExpressionHandler
     lateinit var statementHandler: StatementHandler
@@ -126,7 +125,8 @@ open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<Java
         bench.addMeasurement()
         bench = Benchmark(this.javaClass, "Transform to CPG")
         // The source root depends on the parsed package and the file's storage path.
-        if (javaSymbolResolver == null) javaSymbolResolver = JavaSymbolSolver(nativeTypeResolver)
+        nativeTypeResolver = (language as JavaLanguage).typeSolverFor(ctx, unit = context)
+        javaSymbolResolver = JavaSymbolSolver(nativeTypeResolver)
         context?.setData(Node.SYMBOL_RESOLVER_KEY, javaSymbolResolver)
 
         // starting point is always a translation declaration

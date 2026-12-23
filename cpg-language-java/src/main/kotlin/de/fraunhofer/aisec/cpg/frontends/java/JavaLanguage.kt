@@ -53,6 +53,7 @@ import de.fraunhofer.aisec.cpg.graph.types.*
 import de.fraunhofer.aisec.cpg.helpers.CommonPath
 import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.persistence.DoNotPersist
+import java.io.File
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -99,9 +100,20 @@ open class JavaLanguage :
     private val typeSolvers = ConcurrentHashMap<Pair<List<Path>, List<Path>>, CombinedTypeSolver>()
 
     /**
+     * The source roots which [typeSolverFor] determined for the parsed files. Callers without a
+     * parsed file, such as passes, use them to resolve against the same roots as the frontends.
+     */
+    @DoNotPersist @JsonIgnore private val fileSourceRoots = ConcurrentHashMap.newKeySet<File>()
+
+    /**
      * Returns the JavaParser type solver for the [component] (by default, the current component of
      * [ctx]). It resolves against the JDK, the top-level of the component as well as the additional
      * source roots and jars of the [JavaFrontendConfiguration].
+     *
+     * If there is no top-level but only a single software component, it resolves against the common
+     * path of the component's files and the source root that the package declaration of the parsed
+     * [unit] implies. Without a [unit], the solver resolves against the source roots of all files
+     * parsed so far.
      *
      * The solver is shared between all callers with the same source roots and jars, unless the
      * frontends run in parallel ([TranslationConfiguration.useParallelFrontends]): JavaParser's
@@ -113,20 +125,15 @@ open class JavaLanguage :
         unit: CompilationUnit? = null,
     ): CombinedTypeSolver {
         val config = ctx.config
-        var root = component?.let { config.topLevels[it.name.localName] }
-        if (root == null && config.softwareComponents.size == 1) {
-            val commonPath = CommonPath.commonPath(config.softwareComponents.values.single())
-            // The common path can include part or all of the package directory.
-            val sourceRoot =
-                try {
-                    unit?.storage?.orElse(null)?.sourceRoot?.toFile()
-                } catch (_: RuntimeException) {
-                    // JavaParser throws when the directory does not match the declared package.
-                    null
-                }
-            root = sourceRoot?.takeIf { commonPath?.startsWith(it) == true } ?: commonPath
-        }
-        if (root == null) {
+        val topLevel = component?.let { config.topLevels[it.name.localName] }
+        val roots =
+            when {
+                topLevel != null -> listOf(topLevel)
+                config.softwareComponents.size == 1 ->
+                    singleComponentRoots(config.softwareComponents.values.single(), unit)
+                else -> listOf()
+            }
+        if (roots.isEmpty()) {
             log.warn("Could not determine source root for {}", config.softwareComponents)
         }
 
@@ -136,7 +143,7 @@ open class JavaLanguage :
         // We sort the paths, so that components whose top-level is already part of the configured
         // source roots share the same type solver, regardless of the order
         val sourceRoots =
-            (listOfNotNull(root?.toPath()) + frontendConfiguration.sourceRoots).distinct().sorted()
+            (roots.map { it.toPath() } + frontendConfiguration.sourceRoots).distinct().sorted()
         val classpath = frontendConfiguration.classpath.distinct().sorted()
 
         if (config.useParallelFrontends) {
@@ -151,6 +158,35 @@ open class JavaLanguage :
             )
             createTypeSolver(sourceRoots, classpath)
         }
+    }
+
+    private fun singleComponentRoots(files: List<File>, unit: CompilationUnit?): List<File> {
+        if (unit == null && fileSourceRoots.isNotEmpty()) {
+            return fileSourceRoots.toList()
+        }
+
+        val commonPath = CommonPath.commonPath(files)
+        // The common path can include part or all of the package directory, or be further up, e.g.,
+        // above both "src/main/java" and "src/test/java". We therefore use the root of the package
+        // in addition to it. Without a package declaration, this would only be the file's
+        // directory.
+        val packageRoot =
+            try {
+                unit
+                    ?.takeIf { it.packageDeclaration.isPresent }
+                    ?.storage
+                    ?.orElse(null)
+                    ?.sourceRoot
+                    ?.toFile()
+            } catch (_: RuntimeException) {
+                // JavaParser throws when the directory does not match the declared package.
+                null
+            }
+        val roots = listOfNotNull(commonPath, packageRoot).distinct()
+        if (unit != null) {
+            fileSourceRoots.addAll(roots)
+        }
+        return roots
     }
 
     private fun createTypeSolver(sourceRoots: List<Path>, classpath: List<Path>) =
