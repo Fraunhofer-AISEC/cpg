@@ -71,6 +71,21 @@ dependencies {
     testReportAggregation(project(":cpg-core"))
 }
 
+// Ensure the Kover coverage report includes integration test execution data.
+// The Kover report task reads exec files produced by test tasks, but does not
+// depend on integrationTest by default. Without this, the report is generated
+// before integration tests run (e.g. when invoked on the command line in the
+// wrong order), silently omitting their coverage.
+gradle.projectsEvaluated {
+    listOf("koverXmlReport", "koverHtmlReport").forEach { taskName ->
+        tasks.findByName(taskName)?.dependsOn(
+            subprojects.mapNotNull { p ->
+                p.tasks.findByName("integrationTest")
+            }
+        )
+    }
+}
+
 //
 // Load the properties that define which frontends to include
 //

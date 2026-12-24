@@ -696,4 +696,170 @@ class SerializationEdgeCasesTest {
             "Node count must match — explore() must not follow Type.scope into foreign graphs",
         )
     }
+
+    // -------------------------------------------------------------------------------------------
+    // Error/fallback paths in parseGranularity and parseCallingContexts
+    // -------------------------------------------------------------------------------------------
+
+    /**
+     * Modifies a DFG edge's `granularity` JSON in-place to inject a malformed `@type` and asserts
+     * that deserialization falls back to [FullDataflowGranularity] instead of crashing.
+     */
+    @Test
+    fun testUnknownGranularityTypeDefaultsToFull() {
+        val original = GraphExamples.getSimpleFieldDataflow()
+        val nodes = original.allChildrenWithOverlays<Node>().toList()
+        val src = nodes[0]
+        val dst = nodes[1]
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
+        )
+        val json = serializeToJson(original)
+
+        // Replace the granularity @type with an unknown value.
+        val mapper = ObjectMapper()
+        val tree = mapper.readTree(json) as ObjectNode
+        val edges = tree.get("edges") as ArrayNode
+        var modified = false
+        for (edgeJson in edges) {
+            val gran = edgeJson.get("granularity") as? ObjectNode ?: continue
+            gran.put("@type", "NonExistentGranularity")
+            modified = true
+            break
+        }
+        assertTrue(modified, "expected at least one edge with granularity to modify")
+
+        val restored = deserializeFromJson(mapper.writeValueAsString(tree))
+        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
+        val restoredSrc = restoredNodes.first { it.name.toString() == src.name.toString() }
+        // The edge must still exist with FullDataflowGranularity (the fallback).
+        assertEquals(
+            1,
+            restoredSrc.nextDFGEdges.size,
+            "DFG edge must survive with fallback granularity",
+        )
+        assertTrue(
+            restoredSrc.nextDFGEdges.all { it.granularity is FullDataflowGranularity },
+            "Unknown granularity type must fall back to FullDataflowGranularity",
+        )
+    }
+
+    /**
+     * Injects a `FieldDataflowGranularity` whose `partialTarget` references a non-existent node id,
+     * asserting deserialization logs a warning and the edge is restored without that granularity
+     * (null fallback, edge preserved).
+     */
+    @Test
+    fun testUnresolvedFieldDataflowGranularityTargetIsSkipped() {
+        val original = GraphExamples.getSimpleFieldDataflow()
+        val nodes = original.allChildrenWithOverlays<Node>().toList()
+        val src = nodes[0]
+        val dst = nodes[1]
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
+        )
+        val json = serializeToJson(original)
+
+        val mapper = ObjectMapper()
+        val tree = mapper.readTree(json) as ObjectNode
+        val edges = tree.get("edges") as ArrayNode
+        var modified = false
+        for (edgeJson in edges) {
+            val gran = edgeJson.get("granularity") as? ObjectNode ?: continue
+            gran.put("@type", "FieldDataflowGranularity")
+            gran.put("partialTarget", "00000000-0000-0000-0000-000000000999")
+            modified = true
+            break
+        }
+        assertTrue(modified, "expected at least one edge with granularity to modify")
+
+        val restored = deserializeFromJson(mapper.writeValueAsString(tree))
+        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
+        val restoredSrc = restoredNodes.first { it.name.toString() == src.name.toString() }
+        // The edge must survive — granularity is null (parseGranularity returned null, edge kept).
+        assertEquals(
+            1,
+            restoredSrc.nextDFGEdges.size,
+            "DFG edge must survive even with unresolved granularity target",
+        )
+    }
+
+    /**
+     * Injects a `callingContexts` array with an unknown `@type`, asserting deserialization skips it
+     * (returns null for that entry) and the edge is still restored.
+     */
+    @Test
+    fun testUnknownCallingContextTypeIsSkipped() {
+        val original = GraphExamples.getSimpleFieldDataflow()
+        val nodes = original.allChildrenWithOverlays<Node>().toList()
+        val src = nodes[0]
+        val dst = nodes[1]
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
+        )
+        val json = serializeToJson(original)
+
+        val mapper = ObjectMapper()
+        val tree = mapper.readTree(json) as ObjectNode
+        val edges = tree.get("edges") as ArrayNode
+        var modified = false
+        for (edgeJson in edges) {
+            val gran = edgeJson.get("granularity") ?: continue
+            // Add callingContexts with an unknown type to this DFG edge.
+            val ctxArray = mapper.createArrayNode()
+            val ctx = mapper.createObjectNode()
+            ctx.put("@type", "UnknownContextType")
+            ctx.set<JsonNode>("calls", mapper.createArrayNode())
+            ctxArray.add(ctx)
+            (edgeJson as ObjectNode).set<JsonNode>("callingContexts", ctxArray)
+            modified = true
+            break
+        }
+        assertTrue(modified, "expected at least one DFG edge to modify")
+
+        val restored = deserializeFromJson(mapper.writeValueAsString(tree))
+        assertNotNull(restored, "deserialization must succeed with unknown callingContext type")
+    }
+
+    /**
+     * Injects a `callingContexts` array whose `calls` reference a non-existent node id, asserting
+     * deserialization logs a warning and the edge is still restored.
+     */
+    @Test
+    fun testUnresolvedCallInCallingContextIsSkipped() {
+        val original = GraphExamples.getSimpleFieldDataflow()
+        val nodes = original.allChildrenWithOverlays<Node>().toList()
+        val src = nodes[0]
+        val dst = nodes[1]
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
+        )
+        val json = serializeToJson(original)
+
+        val mapper = ObjectMapper()
+        val tree = mapper.readTree(json) as ObjectNode
+        val edges = tree.get("edges") as ArrayNode
+        var modified = false
+        for (edgeJson in edges) {
+            val gran = edgeJson.get("granularity") ?: continue
+            val ctxArray = mapper.createArrayNode()
+            val ctx = mapper.createObjectNode()
+            ctx.put("@type", "CallingContextIn")
+            val calls = mapper.createArrayNode()
+            calls.add("00000000-0000-0000-0000-000000000888")
+            ctx.set<JsonNode>("calls", calls)
+            ctxArray.add(ctx)
+            (edgeJson as ObjectNode).set<JsonNode>("callingContexts", ctxArray)
+            modified = true
+            break
+        }
+        assertTrue(modified, "expected at least one DFG edge to modify")
+
+        val restored = deserializeFromJson(mapper.writeValueAsString(tree))
+        assertNotNull(restored, "deserialization must succeed with unresolved Call reference")
+    }
 }

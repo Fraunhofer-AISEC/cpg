@@ -96,7 +96,7 @@ jobs:
           fi
           # The test log4j2.xml files default to DEBUG. On a full build that is tens of
           # thousands of lines nobody reads.
-          ./gradlew --parallel -Pcpg.log.level=INFO spotlessCheck -x spotlessApply build $EXCLUDES koverXmlReport koverHtmlReport performanceTest integrationTest
+          ./gradlew --parallel -Pcpg.log.level=INFO spotlessCheck -x spotlessApply build $EXCLUDES performanceTest integrationTest koverXmlReport koverHtmlReport
         id: build
         env:
           ORG_GRADLE_PROJECT_version: ${{ env.version }}
