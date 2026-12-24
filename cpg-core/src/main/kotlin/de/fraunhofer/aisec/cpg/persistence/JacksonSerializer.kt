@@ -662,13 +662,12 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
         if (this is de.fraunhofer.aisec.cpg.graph.types.Type && prop.name == "scope") {
             return@forEach
         }
-        prop.isAccessible = true
         val value =
-            try {
-                prop.get(this)
-            } catch (_: Exception) {
-                null
-            }
+            runCatching {
+                    prop.isAccessible = true
+                    prop.get(this)
+                }
+                .getOrNull()
         val toUnwrapp = mutableListOf(value)
         while (toUnwrapp.isNotEmpty()) {
             val current = toUnwrapp.removeFirst()
@@ -1139,9 +1138,7 @@ private fun initOverlayNodeDelegates(instance: Node, type: Class<*>) {
             val delegate = edge.UnwrapDelegate<Node>()
             it.set(instance, delegate)
         }
-    } catch (e: Exception) {
-        log.debug("Could not init OverlayNode delegates for {}: {}", type.simpleName, e.message)
-    }
+    } catch (e: Exception) {}
 }
 
 /** Populates scalar properties from [nodeJson] into [instance]; best-effort, never throws. */
@@ -1155,9 +1152,7 @@ private fun populateNode(
         objectMapper
             .readerForUpdating(instance)
             .readValue<Node>(objectMapper.treeAsTokens(nodeJson))
-    } catch (e: Exception) {
-        log.debug("Could not populate all properties of {}: {}", type.simpleName, e.message)
-    }
+    } catch (e: Exception) {}
 }
 
 /** Cached [sun.misc.Unsafe] accessor. */
@@ -1202,9 +1197,7 @@ private fun buildScope(
     // later.
     try {
         objectMapper.readerForUpdating(scope).readValue<Scope>(objectMapper.treeAsTokens(scopeJson))
-    } catch (e: Exception) {
-        log.debug("Could not populate all properties of {}: {}", type.simpleName, e.message)
-    }
+    } catch (e: Exception) {}
     return scope
 }
 
@@ -1533,24 +1526,12 @@ private fun relinkEdges(
                                 }
                             }
                         } catch (e: NullPointerException) {
-                            log.debug(
-                                "Mirror of {} edge to {} failed (target may be Unsafe-allocated); outgoing edge preserved",
-                                field.name,
-                                target.name,
-                            )
+                            log.debug("{} edge to {} failed", field.name, target.name)
                         }
                     } else if (container.none { it.end === target }) {
                         // Unwrapped view without an edge object: the target may already be linked
                         // via an edge's mirror container, so add it only once.
-                        try {
-                            container.add(target)
-                        } catch (e: NullPointerException) {
-                            log.debug(
-                                "Mirror of {} edge to {} failed (target may be Unsafe-allocated); outgoing edge preserved",
-                                field.name,
-                                target.name,
-                            )
-                        }
+                        container.add(target)
                     }
             }
         }
