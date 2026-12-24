@@ -127,8 +127,8 @@ class NodeLossTest {
 
     /**
      * Verifies that [Scope.typedefs] (a `Map<Name, Typedef>` whose keys are serialized via
-     * [NameKeySerializer] / [NameKeyDeserializer]) survives the round trip. `large.cpp` declares
-     * several typedefs (`Int32`, `UInt64`, `Point`, `PointPtr`, `Comparator`).
+     * [NameKeySerializer] and resolved by [resolveNodeMap]) survives the round trip. `large.cpp`
+     * declares several typedefs (`Int32`, `UInt64`, `Point`, `PointPtr`, `Comparator`).
      */
     @Test
     fun testTypedefsSurviveRoundTrip() {

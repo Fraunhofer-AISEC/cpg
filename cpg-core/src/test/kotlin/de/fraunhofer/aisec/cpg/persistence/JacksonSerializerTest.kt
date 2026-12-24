@@ -352,8 +352,8 @@ class JacksonSerializerTest {
 
     /**
      * [TranslationResult.dirtyNodes] is an `IdentityHashMap<Node, MutableList<KClass<out
-     * Pass<*>>>>`. This test verifies that node keys are resolved via [NodeKeyDeserializer] and
-     * KClass values via [KClassDeserializer], covering both key serializer/deserializer paths.
+     * Pass<*>>>>`. This test verifies that node keys are resolved via [resolveNodeMap] and KClass
+     * values via [KClassDeserializer], covering both paths.
      */
     @Test
     fun testRoundTripDirtyNodesKClassValues() {

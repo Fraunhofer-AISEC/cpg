@@ -116,8 +116,8 @@ private const val MAX_NESTING_DEPTH = 10_000
 /**
  * Serializes a [Node] used as a map key (e.g. a key of [TranslationResult.dirtyNodes]) as the same
  * `@id` string that [serializeToJson] emits for node *references* everywhere else. This keeps the
- * two in parity: the matching [NodeKeyDeserializer] resolves the id back to the built instance
- * through the [NodeRegistry].
+ * two in parity: [resolveNodeMap] resolves the id back to the built instance through the
+ * [NodeRegistry] during phase 2 relinking.
  *
  * We obtain the id from the [SerializerProvider]'s object-id machinery (the same one that
  * [de.fraunhofer.aisec.cpg.graph.Node]'s `@JsonIdentityInfo` uses for the `@id` property) rather
@@ -136,14 +136,6 @@ class NodeKeySerializer : JsonSerializer<Node>() {
 class NameKeySerializer : JsonSerializer<Name>() {
     override fun serialize(value: Name, gen: JsonGenerator, serializers: SerializerProvider) {
         gen.writeFieldName(value.delimiter + " " + value.toString())
-    }
-}
-
-class NameKeyDeserializer : KeyDeserializer() {
-    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any {
-        val delimiter = key.substringBefore(" ")
-        val fullName = key.substringAfter(" ")
-        return parseName(fullName, delimiter)
     }
 }
 
@@ -217,16 +209,6 @@ class NodeRegistry {
 }
 
 /**
- * Resolves a [Node] used as a map key from its serialized `@id`. If the id is unknown (e.g. a
- * regenerable cache that referenced a node we did not restore), it keeps deserialization alive by
- * returning the raw id string instead of failing.
- */
-class NodeKeyDeserializer(private val registry: NodeRegistry) : KeyDeserializer() {
-    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any =
-        registry.lookup(key) ?: key
-}
-
-/**
  * A last-resort [KeyDeserializer] for map-key types that we do not model explicitly. It simply
  * hands the raw key string back.
  *
@@ -241,7 +223,7 @@ class TolerantKeyDeserializer : KeyDeserializer() {
     override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = key
 }
 
-class NodeKeyDeserializers(private val registry: NodeRegistry) : SimpleKeyDeserializers() {
+class NodeKeyDeserializers : SimpleKeyDeserializers() {
     override fun findKeyDeserializer(
         type: JavaType,
         config: DeserializationConfig,
@@ -249,8 +231,11 @@ class NodeKeyDeserializers(private val registry: NodeRegistry) : SimpleKeyDeseri
     ): KeyDeserializer {
         val raw = type.rawClass
         return when {
-            Node::class.java.isAssignableFrom(raw) -> NodeKeyDeserializer(registry)
-            Name::class.java.isAssignableFrom(raw) -> NameKeyDeserializer()
+            // Node and Name map keys are handled manually by resolveNodeMap in phase 2,
+            // not by Jackson's map key deserialization. We register TolerantKeyDeserializer
+            // here so Jackson can build map deserializers without hard-failing.
+            Node::class.java.isAssignableFrom(raw) -> TolerantKeyDeserializer()
+            Name::class.java.isAssignableFrom(raw) -> TolerantKeyDeserializer()
             Pair::class.java.isAssignableFrom(raw) -> PairKeyDeserializer()
             KClass::class.java.isAssignableFrom(raw) -> KClassKeyDeserializer()
             // Any other (unmodeled) key type: keep deserialization alive instead of hard-failing.
@@ -519,7 +504,7 @@ private fun readModule(registry: NodeRegistry): SimpleModule =
         addDeserializer(Path::class.java, PathDeserializer())
         addDeserializer(Regex::class.java, RegexDeserializer())
 
-        setKeyDeserializers(NodeKeyDeserializers(registry))
+        setKeyDeserializers(NodeKeyDeserializers())
     }
 
 /**
