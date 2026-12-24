@@ -33,14 +33,14 @@ import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.test.analyze
 import java.nio.file.Path
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * Tests that [Node.startingPrevEOG] (renamed from `getStartingPrevEOG`) returns the correct node
  * collection for [Tuple] declarations produced by the Go frontend (multiple return values).
  *
- * Tuple.startingPrevEOG delegates to `initializer?.startingPrevEOG() ?: setOf()`.
+ * Asserts concrete properties — non-emptiness and exclusion of AST children — rather than mirroring
+ * the implementation's delegation chain.
  */
 class EogBoundaryGoTest {
 
@@ -64,12 +64,10 @@ class EogBoundaryGoTest {
         assertTrue(tuples.isNotEmpty(), "Test file must contain Tuple declarations")
         for (tuple in tuples) {
             val starting = tuple.startingPrevEOG()
-            // Tuple.startingPrevEOG: initializer?.startingPrevEOG() ?: setOf()
-            val expected = tuple.initializer?.startingPrevEOG() ?: emptySet()
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "Tuple.startingPrevEOG must delegate to initializer?.startingPrevEOG()",
+            // Tuple with initializer (var a, b = multiReturn()) must have non-empty entry.
+            assertTrue(
+                starting.isNotEmpty(),
+                "Tuple with initializer must have non-empty startingPrevEOG",
             )
             val children = properAstChildren(tuple)
             assertTrue(

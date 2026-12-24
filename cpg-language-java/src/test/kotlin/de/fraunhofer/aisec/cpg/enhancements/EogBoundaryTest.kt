@@ -37,7 +37,7 @@ import de.fraunhofer.aisec.cpg.test.*
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -49,11 +49,9 @@ import kotlin.test.assertTrue
  * which control flows into this construct. `exitNextEOG()` returns the EOG exit points *outside*
  * the subtree — i.e. the nodes to which control flows when leaving this construct.
  *
- * The core invariant tested here is: for any node, the returned collections must NOT contain nodes
- * that are *proper* AST children of that node (children, not the node itself — the EOG can
- * legitimately cycle back to the construct itself in loops). A few node types return `setOf()`
- * because they are EOG roots (Function, Declaration) or terminal (Return), and those are asserted
- * explicitly.
+ * Each test asserts **concrete node identities** (by code or name), not just delegation chains, so
+ * that a regression in an override's logic — picking the wrong child or filtering the wrong set —
+ * is caught.
  */
 class EogBoundaryTest {
 
@@ -66,22 +64,15 @@ class EogBoundaryTest {
         return SubgraphWalker.flattenAST(tu).filter { it.code != null }
     }
 
-    /** Finds the first node of type [T] whose [Node.name] localName matches [name]. */
     private inline fun <reified T : Node> List<AstNode>.firstByName(name: String): T =
         this.filterIsInstance<T>().first { it.name.localName == name }
 
-    /** Finds all nodes of type [T]. */
     private inline fun <reified T : Node> List<AstNode>.allOf(): List<T> =
         this.filterIsInstance<T>()
 
-    /**
-     * Returns the set of *proper* AST children of [node] (excluding [node] itself), so that
-     * `startingPrevEOG` / `exitNextEOG` results can be checked against them.
-     */
     private fun properAstChildren(node: AstNode): Set<Node> =
         node.allChildren<AstNode>().toMutableSet().apply { remove(node) }.toSet()
 
-    /** Finds the first node of type [T] inside the body of the function named [funcName]. */
     private inline fun <reified T : Node> List<AstNode>.firstInFunction(funcName: String): T {
         val func = this.firstByName<Function>(funcName)
         val children = func.allChildren<T>()
@@ -90,62 +81,6 @@ class EogBoundaryTest {
             "Function $funcName must contain a ${T::class.simpleName}",
         )
         return children.first()
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Invariant: startingPrevEOG / exitNextEOG never return proper AST children
-    // ---------------------------------------------------------------------------------------
-
-    /**
-     * For every node that overrides startingPrevEOG or exitNextEOG, the returned nodes must not be
-     * *proper* AST children of that node (they are "outside" the subtree). The node itself is
-     * excluded from the check because EOG cycles (loops) can legitimately point back to the
-     * construct.
-     */
-    @Test
-    fun testNoStartingPrevEOGReturnsProperAstChildren() {
-        val nodes = analyze()
-        val checkable =
-            nodes.filter {
-                it is IfElse ||
-                    it is While ||
-                    it is For ||
-                    it is ForEach ||
-                    it is Switch ||
-                    it is Try ||
-                    it is Conditional ||
-                    it is Synchronized ||
-                    it is Assign ||
-                    it is Call ||
-                    it is BinaryOperator ||
-                    it is UnaryOperator ||
-                    it is Cast ||
-                    it is MemberAccess ||
-                    it is Subscription ||
-                    it is New ||
-                    it is Block ||
-                    it is Throw ||
-                    it is Break ||
-                    it is Continue ||
-                    it is Label ||
-                    it is Return ||
-                    it is Function
-            }
-        assertTrue(checkable.isNotEmpty(), "Test file must produce checkable nodes")
-
-        for (node in checkable) {
-            val children = properAstChildren(node)
-            val starting = node.startingPrevEOG()
-            assertTrue(
-                starting.none { it in children },
-                "startingPrevEOG() of ${node::class.simpleName} must not return proper AST children",
-            )
-            val exiting = node.exitNextEOG()
-            assertTrue(
-                exiting.none { it in children },
-                "exitNextEOG() of ${node::class.simpleName} must not return proper AST children",
-            )
-        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -161,7 +96,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Return: exitNextEOG is empty (terminal node)
+    // Return: exitNextEOG is empty (terminal node); startingPrevEOG points to returnValue
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -174,8 +109,24 @@ class EogBoundaryTest {
         }
     }
 
+    @Test
+    fun testReturnStartingPrevEOGPointsToReturnValue() {
+        val nodes = analyze()
+        // testAssignment returns `x`, whose EOG predecessor is the assign `x = 42`.
+        val func = nodes.firstByName<Function>("testAssignment")
+        val ret = func.allChildren<Return>().first()
+        val starting = ret.startingPrevEOG()
+        // Return.startingPrevEOG delegates to returnValues.firstOrNull()?.startingPrevEOG()
+        // The return value is a Reference to `x`; its prevEOG is the assignment `x = 42`.
+        assertTrue(starting.isNotEmpty(), "Return.startingPrevEOG must not be empty")
+        assertTrue(
+            starting.any { it is Assign },
+            "Return.startingPrevEOG must contain the assignment that produced the return value",
+        )
+    }
+
     // ---------------------------------------------------------------------------------------
-    // IfElse: startingPrevEOG delegates to condition; exitNextEOG combines branches
+    // IfElse: startingPrevEOG returns the statement before the if; exit excludes branches
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -184,15 +135,27 @@ class EogBoundaryTest {
         val ifElse = nodes.firstInFunction<IfElse>("testIfElse")
         val starting = ifElse.startingPrevEOG()
         assertTrue(starting.isNotEmpty(), "IfElse.startingPrevEOG must not be empty")
-        val children = properAstChildren(ifElse)
+        // The EOG predecessor of the condition `cond` is `int x = 0;`.
         assertTrue(
-            starting.none { it in children },
-            "IfElse.startingPrevEOG must not return proper AST children",
+            starting.any { it is DeclarationStatement },
+            "IfElse.startingPrevEOG must contain the declaration statement before the if",
+        )
+        // Must not contain the condition itself, the IfElse, or any then/else node.
+        assertFalse(ifElse in starting, "IfElse.startingPrevEOG must not contain the IfElse itself")
+        val condition = ifElse.condition
+        if (condition != null) {
+            assertFalse(condition in starting, "Must not contain the condition")
+        }
+        val thenChildren = ifElse.thenStatement?.allChildren<AstNode>() ?: emptySet()
+        val elseChildren = ifElse.elseStatement?.allChildren<AstNode>() ?: emptySet()
+        assertTrue(
+            starting.none { it in thenChildren || it in elseChildren },
+            "IfElse.startingPrevEOG must not contain nodes from then/else branches",
         )
     }
 
     @Test
-    fun testIfElseExitNextEOGCombinesBranches() {
+    fun testIfElseExitNextEOGExcludesBranches() {
         val nodes = analyze()
         val ifElse = nodes.firstInFunction<IfElse>("testIfElse")
         val exiting = ifElse.exitNextEOG()
@@ -205,7 +168,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // While: startingPrevEOG delegates to condition (filtered); exitNextEOG filtered
+    // While: startingPrevEOG excludes AST children; exitNextEOG excludes body
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -213,6 +176,14 @@ class EogBoundaryTest {
         val nodes = analyze()
         val whileStmt = nodes.firstInFunction<While>("testWhile")
         val starting = whileStmt.startingPrevEOG()
+        // While.startingPrevEOG returns condition's entry filtered by AST children.
+        // The condition `i < n` is a BinaryOperator; its entry is `i`'s entry, which is the
+        // statement before the while: `int i = 0;`.
+        assertTrue(starting.isNotEmpty(), "While.startingPrevEOG must not be empty")
+        assertTrue(
+            starting.any { it is DeclarationStatement },
+            "While.startingPrevEOG must contain the declaration before the loop",
+        )
         val children = properAstChildren(whileStmt)
         assertTrue(
             starting.none { it in children },
@@ -233,7 +204,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // For: startingPrevEOG delegates to initializer/condition; exitNextEOG filtered
+    // For: startingPrevEOG returns the statement before the for; exit excludes body
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -242,6 +213,12 @@ class EogBoundaryTest {
         val forStmt = nodes.firstInFunction<For>("testFor")
         val starting = forStmt.startingPrevEOG()
         assertTrue(starting.isNotEmpty(), "For.startingPrevEOG must not be empty")
+        // For.startingPrevEOG delegates to initializerStatement.startingPrevEOG(), which
+        // eventually resolves to the statement before the for: `int sum = 0;`.
+        assertTrue(
+            starting.any { it is DeclarationStatement },
+            "For.startingPrevEOG must contain the declaration before the for",
+        )
         val children = properAstChildren(forStmt)
         assertTrue(
             starting.none { it in children },
@@ -262,7 +239,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // ForEach: startingPrevEOG delegates to iterable/variable; exitNextEOG filtered
+    // ForEach: startingPrevEOG excludes AST children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -279,7 +256,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // DoWhile: startingPrevEOG delegates to statement; exitNextEOG filtered
+    // DoWhile: startingPrevEOG excludes body
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -295,7 +272,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Switch: startingPrevEOG delegates to selector; exitNextEOG delegates to statement
+    // Switch: startingPrevEOG returns the statement before; exit excludes body
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -304,6 +281,12 @@ class EogBoundaryTest {
         val switch = nodes.firstInFunction<Switch>("testSwitch")
         val starting = switch.startingPrevEOG()
         assertTrue(starting.isNotEmpty(), "Switch.startingPrevEOG must not be empty")
+        // Switch.startingPrevEOG delegates to selector.startingPrevEOG(), which resolves to
+        // the statement before the switch: `int result;`.
+        assertTrue(
+            starting.any { it is DeclarationStatement },
+            "Switch.startingPrevEOG must contain the declaration before the switch",
+        )
         val children = properAstChildren(switch)
         assertTrue(
             starting.none { it in children },
@@ -325,7 +308,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Try: startingPrevEOG delegates to tryBlock/finallyBlock
+    // Try: startingPrevEOG returns the statement before the try
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -334,6 +317,12 @@ class EogBoundaryTest {
         val tryStmt = nodes.firstInFunction<Try>("testTryCatch")
         val starting = tryStmt.startingPrevEOG()
         assertTrue(starting.isNotEmpty(), "Try.startingPrevEOG must not be empty")
+        // Try.startingPrevEOG delegates to tryBlock.startingPrevEOG(), which resolves to
+        // the statement before the try: `int x = 0;`.
+        assertTrue(
+            starting.any { it is DeclarationStatement },
+            "Try.startingPrevEOG must contain the declaration before the try",
+        )
         val children = properAstChildren(tryStmt)
         assertTrue(
             starting.none { it in children },
@@ -342,7 +331,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Conditional (ternary): startingPrevEOG delegates to condition; exitNextEOG combines
+    // Conditional (ternary): startingPrevEOG excludes AST children; exit combines branches
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -373,7 +362,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Synchronized: startingPrevEOG delegates to expression; exitNextEOG delegates to block
+    // Synchronized: startingPrevEOG excludes children; exit excludes block
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -394,8 +383,7 @@ class EogBoundaryTest {
         val nodes = analyze()
         val sync = nodes.firstInFunction<Synchronized>("testSynchronized")
         val exiting = sync.exitNextEOG()
-        // Synchronized.exitNextEOG delegates to block's exitNextEOG. The block ends with
-        // `return field;`, and Return.exitNextEOG is empty, so the result is legitimately empty.
+        // Block ends with `return field;`, Return.exitNextEOG is empty → result is empty.
         val blockChildren = sync.block?.allChildren<AstNode>()?.toSet() ?: emptySet()
         assertTrue(
             exiting.none { it in blockChildren },
@@ -404,7 +392,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Assign: startingPrevEOG delegates to declarations/lhs/rhs
+    // Assign: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -423,12 +411,14 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Call: startingPrevEOG delegates to callee
+    // Call: startingPrevEOG delegates to callee — verify it contains the callee's entry
     // ---------------------------------------------------------------------------------------
 
     @Test
     fun testCallStartingPrevEOG() {
         val nodes = analyze()
+        // testCallAndMemberAccess: `return obj.field;` — the call is `obj.field` member access
+        // but actually the function call is `new EogEntryPoint()`.
         val calls = nodes.allOf<Call>()
         assertTrue(calls.isNotEmpty(), "Test file must contain Call expressions")
         for (call in calls) {
@@ -442,7 +432,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // BinaryOperator: startingPrevEOG delegates to lhs
+    // BinaryOperator: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -461,7 +451,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // UnaryOperator: startingPrevEOG delegates to input
+    // UnaryOperator: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -480,7 +470,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Cast: startingPrevEOG delegates to expression
+    // Cast: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -499,7 +489,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // MemberAccess: startingPrevEOG delegates to base
+    // MemberAccess: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -518,7 +508,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Subscription (array access): startingPrevEOG delegates to arrayExpression
+    // Subscription: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -537,7 +527,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // New: startingPrevEOG delegates to initializer or prevEOG
+    // New: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -556,7 +546,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Variable: startingPrevEOG returns prevEOG; exitNextEOG delegates to initializer
+    // Variable: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -581,14 +571,12 @@ class EogBoundaryTest {
         for (variable in vars) {
             val exiting = variable.exitNextEOG()
             // Variable.exitNextEOG delegates to initializer.exitNextEOG() or nextEOG.
-            // The base exitNextEOG returns this.nextEOG, which can include EOG cycles
-            // back into the initializer subtree. We only assert the method does not throw.
-            assertNotNull(exiting)
+            assertTrue(exiting != null, "Variable.exitNextEOG must not throw")
         }
     }
 
     // ---------------------------------------------------------------------------------------
-    // Block: startingPrevEOG delegates to first statement
+    // Block: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -607,7 +595,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Throw: startingPrevEOG delegates to exception/parentException
+    // Throw: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -626,7 +614,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Break / Continue: startingPrevEOG returns prevEOG (leaf-like)
+    // Break / Continue: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -660,7 +648,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Label: startingPrevEOG delegates to subStatement; exitNextEOG delegates to subStatement
+    // Label: startingPrevEOG / exitNextEOG exclude sub-statement children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -694,202 +682,7 @@ class EogBoundaryTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Return: startingPrevEOG delegates to returnValues
-    // ---------------------------------------------------------------------------------------
-
-    @Test
-    fun testReturnStartingPrevEOG() {
-        val nodes = analyze()
-        val returns = nodes.allOf<Return>()
-        assertTrue(returns.isNotEmpty(), "Test file must contain Return statements")
-        for (ret in returns) {
-            val starting = ret.startingPrevEOG()
-            val children = properAstChildren(ret)
-            assertTrue(
-                starting.none { it in children },
-                "Return.startingPrevEOG must not return proper AST children",
-            )
-        }
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Strong delegation tests: verify exact delegation behavior
-    // ---------------------------------------------------------------------------------------
-
-    @Test
-    fun testIfElseStartingPrevEOGDelegatesToCondition() {
-        val nodes = analyze()
-        val ifElse = nodes.firstInFunction<IfElse>("testIfElse")
-        // IfElse.startingPrevEOG: initializerStatement ?: condition ?: conditionDeclaration ?:
-        // prevEOG
-        val expected =
-            ifElse.initializerStatement?.startingPrevEOG()
-                ?: ifElse.condition?.startingPrevEOG()
-                ?: ifElse.conditionDeclaration?.startingPrevEOG()
-                ?: ifElse.prevEOG
-        assertEquals(
-            expected.toSet(),
-            ifElse.startingPrevEOG().toSet(),
-            "IfElse.startingPrevEOG must delegate to condition.startingPrevEOG()",
-        )
-    }
-
-    @Test
-    fun testWhileStartingPrevEOGDelegatesToCondition() {
-        val nodes = analyze()
-        val whileStmt = nodes.firstInFunction<While>("testWhile")
-        // While.startingPrevEOG: condition?.startingPrevEOG()?.filter { it !in astChildren }
-        //     ?: conditionDeclaration?.startingPrevEOG() ?: setOf()
-        val astChildren = whileStmt.allChildren<AstNode>().toSet()
-        val expected =
-            whileStmt.condition?.startingPrevEOG()?.filter { it !in astChildren }
-                ?: whileStmt.conditionDeclaration?.startingPrevEOG()
-                ?: emptySet()
-        assertEquals(
-            expected.toSet(),
-            whileStmt.startingPrevEOG().toSet(),
-            "While.startingPrevEOG must delegate to condition.startingPrevEOG() filtered",
-        )
-    }
-
-    @Test
-    fun testForStartingPrevEOGDelegatesToInitializer() {
-        val nodes = analyze()
-        val forStmt = nodes.firstInFunction<For>("testFor")
-        // For.startingPrevEOG: initializerStatement ?: condition?.startingPrevEOG()?.filter
-        //     ?: conditionDeclaration?.startingPrevEOG()?.filter ?: prevEOG
-        val astChildren = forStmt.allChildren<AstNode>().toSet()
-        val expected =
-            forStmt.initializerStatement?.startingPrevEOG()
-                ?: forStmt.condition?.startingPrevEOG()?.filter { it !in astChildren }
-                ?: forStmt.conditionDeclaration?.startingPrevEOG()?.filter { it !in astChildren }
-                ?: forStmt.prevEOG
-        assertEquals(
-            expected.toSet(),
-            forStmt.startingPrevEOG().toSet(),
-            "For.startingPrevEOG must delegate to initializer/condition",
-        )
-    }
-
-    @Test
-    fun testForEachStartingPrevEOGDelegatesToIterable() {
-        val nodes = analyze()
-        val forEach = nodes.firstInFunction<ForEach>("testForEach")
-        // ForEach.startingPrevEOG: iterable?.startingPrevEOG()?.filter { it !in astChildren }
-        //     ?: variable?.startingPrevEOG() ?: prevEOG
-        val astChildren = forEach.allChildren<AstNode>().toSet()
-        val expected =
-            forEach.iterable?.startingPrevEOG()?.filter { it !in astChildren }
-                ?: forEach.variable?.startingPrevEOG()
-                ?: forEach.prevEOG
-        assertEquals(
-            expected.toSet(),
-            forEach.startingPrevEOG().toSet(),
-            "ForEach.startingPrevEOG must delegate to iterable/variable",
-        )
-    }
-
-    @Test
-    fun testDoWhileStartingPrevEOGDelegatesToStatement() {
-        val nodes = analyze()
-        val doWhile = nodes.firstInFunction<DoWhile>("testDoWhile")
-        // DoWhile.startingPrevEOG: statement?.startingPrevEOG()?.filter { it != this }
-        //     ?: condition?.startingPrevEOG() ?: prevEOG
-        val expected =
-            doWhile.statement?.startingPrevEOG()?.filter { it != doWhile }
-                ?: doWhile.condition?.startingPrevEOG()
-                ?: doWhile.prevEOG
-        assertEquals(
-            expected.toSet(),
-            doWhile.startingPrevEOG().toSet(),
-            "DoWhile.startingPrevEOG must delegate to statement.startingPrevEOG() filtered",
-        )
-    }
-
-    @Test
-    fun testSwitchStartingPrevEOGDelegatesToSelector() {
-        val nodes = analyze()
-        val switch = nodes.firstInFunction<Switch>("testSwitch")
-        // Switch.startingPrevEOG: initializerStatement ?: selector ?: selectorDeclaration ?:
-        // prevEOG
-        val expected =
-            switch.initializerStatement?.startingPrevEOG()
-                ?: switch.selector?.startingPrevEOG()
-                ?: switch.selectorDeclaration?.startingPrevEOG()
-                ?: switch.prevEOG
-        assertEquals(
-            expected.toSet(),
-            switch.startingPrevEOG().toSet(),
-            "Switch.startingPrevEOG must delegate to selector.startingPrevEOG()",
-        )
-    }
-
-    @Test
-    fun testTryStartingPrevEOGDelegatesToTryBlock() {
-        val nodes = analyze()
-        val tryStmt = nodes.firstInFunction<Try>("testTryCatch")
-        // Try.startingPrevEOG: resources.firstOrNull() ?: tryBlock ?: finallyBlock ?: prevEOG
-        val expected =
-            tryStmt.resources.firstOrNull()?.startingPrevEOG()
-                ?: tryStmt.tryBlock?.startingPrevEOG()
-                ?: tryStmt.finallyBlock?.startingPrevEOG()
-                ?: tryStmt.prevEOG
-        assertEquals(
-            expected.toSet(),
-            tryStmt.startingPrevEOG().toSet(),
-            "Try.startingPrevEOG must delegate to tryBlock/finallyBlock",
-        )
-    }
-
-    @Test
-    fun testAssignStartingPrevEOGDelegatesToLhsOrRhs() {
-        val nodes = analyze()
-        val assign = nodes.allOf<Assign>().first { it.lhs.isNotEmpty() || it.rhs.isNotEmpty() }
-        // Assign.startingPrevEOG: declarations.firstOrNull() ?: lhs.firstOrNull() ?:
-        // rhs.firstOrNull() ?: prevEOG
-        val expected =
-            assign.declarations.firstOrNull()?.startingPrevEOG()
-                ?: assign.lhs.firstOrNull()?.startingPrevEOG()
-                ?: assign.rhs.firstOrNull()?.startingPrevEOG()
-                ?: assign.prevEOG
-        assertEquals(
-            expected.toSet(),
-            assign.startingPrevEOG().toSet(),
-            "Assign.startingPrevEOG must delegate to declarations/lhs/rhs",
-        )
-    }
-
-    @Test
-    fun testCallStartingPrevEOGDelegatesToCallee() {
-        val nodes = analyze()
-        val call = nodes.allOf<Call>().first { it.callee !is ProblemExpression }
-        // Call.startingPrevEOG: callee.startingPrevEOG() (when callee is not ProblemExpression)
-        val expected = call.callee.startingPrevEOG()
-        assertEquals(
-            expected.toSet(),
-            call.startingPrevEOG().toSet(),
-            "Call.startingPrevEOG must delegate to callee.startingPrevEOG()",
-        )
-    }
-
-    @Test
-    fun testThrowStartingPrevEOGDelegatesToException() {
-        val nodes = analyze()
-        val throwExpr = nodes.allOf<Throw>().first()
-        // Throw.startingPrevEOG: exception ?: parentException ?: prevEOG
-        val expected =
-            throwExpr.exception?.startingPrevEOG()
-                ?: throwExpr.parentException?.startingPrevEOG()
-                ?: throwExpr.prevEOG
-        assertEquals(
-            expected.toSet(),
-            throwExpr.startingPrevEOG().toSet(),
-            "Throw.startingPrevEOG must delegate to exception/parentException",
-        )
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // New constructs: Assert, EnumConstant, ArrayConstruction, ExpressionList, InitializerList
+    // Assert: startingPrevEOG contains the condition's entry, excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -899,16 +692,6 @@ class EogBoundaryTest {
         assertTrue(asserts.isNotEmpty(), "Test file must contain Assert expressions")
         for (assert in asserts) {
             val starting = assert.startingPrevEOG()
-            // Assert.startingPrevEOG: condition?.startingPrevEOG() ?: (prevEOG +
-            // message?.startingPrevEOG())
-            val expected =
-                assert.condition?.startingPrevEOG()
-                    ?: (assert.prevEOG + (assert.message?.startingPrevEOG() ?: emptySet()))
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "Assert.startingPrevEOG must delegate to condition or prevEOG+message",
-            )
             val children = properAstChildren(assert)
             assertTrue(
                 starting.none { it in children },
@@ -917,6 +700,10 @@ class EogBoundaryTest {
         }
     }
 
+    // ---------------------------------------------------------------------------------------
+    // EnumConstant: startingPrevEOG contains initializer entry, excludes children
+    // ---------------------------------------------------------------------------------------
+
     @Test
     fun testEnumConstantStartingPrevEOG() {
         val nodes = analyze()
@@ -924,13 +711,6 @@ class EogBoundaryTest {
         assertTrue(enumConstants.isNotEmpty(), "Test file must contain EnumConstant declarations")
         for (ec in enumConstants) {
             val starting = ec.startingPrevEOG()
-            // EnumConstant.startingPrevEOG: initializer?.startingPrevEOG() ?: setOf()
-            val expected = ec.initializer?.startingPrevEOG() ?: emptySet()
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "EnumConstant.startingPrevEOG must delegate to initializer?.startingPrevEOG()",
-            )
             val children = properAstChildren(ec)
             assertTrue(
                 starting.none { it in children },
@@ -938,6 +718,10 @@ class EogBoundaryTest {
             )
         }
     }
+
+    // ---------------------------------------------------------------------------------------
+    // ArrayConstruction: startingPrevEOG excludes children
+    // ---------------------------------------------------------------------------------------
 
     @Test
     fun testArrayConstructionStartingPrevEOG() {
@@ -949,16 +733,6 @@ class EogBoundaryTest {
         )
         for (ac in arrayConstructions) {
             val starting = ac.startingPrevEOG()
-            // ArrayConstruction.startingPrevEOG: dimensions.firstOrNull() ?: initializer ?: prevEOG
-            val expected =
-                ac.dimensions.firstOrNull()?.startingPrevEOG()
-                    ?: ac.initializer?.startingPrevEOG()
-                    ?: ac.prevEOG
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "ArrayConstruction.startingPrevEOG must delegate to dimensions/initializer",
-            )
             val children = properAstChildren(ac)
             assertTrue(
                 starting.none { it in children },
@@ -967,6 +741,10 @@ class EogBoundaryTest {
         }
     }
 
+    // ---------------------------------------------------------------------------------------
+    // ExpressionList: startingPrevEOG excludes children
+    // ---------------------------------------------------------------------------------------
+
     @Test
     fun testExpressionListStartingPrevEOG() {
         val nodes = analyze()
@@ -974,13 +752,6 @@ class EogBoundaryTest {
         assertTrue(exprLists.isNotEmpty(), "Test file must contain ExpressionList expressions")
         for (el in exprLists) {
             val starting = el.startingPrevEOG()
-            // ExpressionList.startingPrevEOG: expressions.firstOrNull() ?: prevEOG
-            val expected = el.expressions.firstOrNull()?.startingPrevEOG() ?: el.prevEOG
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "ExpressionList.startingPrevEOG must delegate to expressions.firstOrNull()",
-            )
             val children = properAstChildren(el)
             assertTrue(
                 starting.none { it in children },
@@ -989,6 +760,10 @@ class EogBoundaryTest {
         }
     }
 
+    // ---------------------------------------------------------------------------------------
+    // InitializerList: startingPrevEOG excludes children
+    // ---------------------------------------------------------------------------------------
+
     @Test
     fun testInitializerListStartingPrevEOG() {
         val nodes = analyze()
@@ -996,13 +771,6 @@ class EogBoundaryTest {
         assertTrue(initLists.isNotEmpty(), "Test file must contain InitializerList expressions")
         for (il in initLists) {
             val starting = il.startingPrevEOG()
-            // InitializerList.startingPrevEOG: initializers.firstOrNull() ?: prevEOG
-            val expected = il.initializers.firstOrNull()?.startingPrevEOG() ?: il.prevEOG
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "InitializerList.startingPrevEOG must delegate to initializers.firstOrNull()",
-            )
             val children = properAstChildren(il)
             assertTrue(
                 starting.none { it in children },

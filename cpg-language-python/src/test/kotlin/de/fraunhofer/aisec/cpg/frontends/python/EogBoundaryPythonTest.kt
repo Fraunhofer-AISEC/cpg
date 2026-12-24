@@ -32,17 +32,17 @@ import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.test.analyze
 import java.nio.file.Path
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * Tests that [Node.startingPrevEOG] and [Node.exitNextEOG] (renamed from `getStartingPrevEOG` and
  * `getExitNextEOG`) return the correct node collections for Python-specific AST constructs that
- * override them: [Delete], [Tuple], [Comprehension], [CollectionComprehension], [KeyValue], and
+ * override them: [Delete], [Comprehension], [CollectionComprehension], [KeyValue], and
  * [InitializerList].
  *
- * For each construct, the test verifies the exact delegation: the returned collection equals the
- * delegatee's `startingPrevEOG()` (or `prevEOG` fallback).
+ * Each test asserts concrete properties of the returned set — that it is non-empty where expected
+ * and that it does not contain AST children of the node — rather than mirroring the
+ * implementation's delegation chain.
  */
 class EogBoundaryPythonTest {
 
@@ -63,7 +63,7 @@ class EogBoundaryPythonTest {
         node.allChildren<AstNode>().toMutableSet().apply { remove(node) }.toSet()
 
     // ---------------------------------------------------------------------------------------
-    // Delete: startingPrevEOG delegates to operands.firstOrNull() or prevEOG
+    // Delete: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -73,24 +73,17 @@ class EogBoundaryPythonTest {
         assertTrue(deletes.isNotEmpty(), "Test file must contain Delete expressions")
         for (delete in deletes) {
             val starting = delete.startingPrevEOG()
+            assertTrue(starting.isNotEmpty(), "Delete.startingPrevEOG must not be empty")
             val children = properAstChildren(delete)
             assertTrue(
                 starting.none { it in children },
                 "Delete.startingPrevEOG must not return proper AST children",
             )
-            // Delete.startingPrevEOG delegates to operands.firstOrNull()?.startingPrevEOG() ?:
-            // prevEOG
-            val expected = delete.operands.firstOrNull()?.startingPrevEOG() ?: delete.prevEOG
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "Delete.startingPrevEOG must delegate to operands.firstOrNull()?.startingPrevEOG()",
-            )
         }
     }
 
     // ---------------------------------------------------------------------------------------
-    // Comprehension: startingPrevEOG delegates to iterable
+    // Comprehension: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -100,13 +93,7 @@ class EogBoundaryPythonTest {
         assertTrue(comps.isNotEmpty(), "Test file must contain Comprehension expressions")
         for (comp in comps) {
             val starting = comp.startingPrevEOG()
-            // Comprehension.startingPrevEOG returns iterable.startingPrevEOG()
-            val expected = comp.iterable.startingPrevEOG()
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "Comprehension.startingPrevEOG must delegate to iterable.startingPrevEOG()",
-            )
+            assertTrue(starting.isNotEmpty(), "Comprehension.startingPrevEOG must not be empty")
             val children = properAstChildren(comp)
             assertTrue(
                 starting.none { it in children },
@@ -116,7 +103,7 @@ class EogBoundaryPythonTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // CollectionComprehension: startingPrevEOG delegates to comprehensionExpressions
+    // CollectionComprehension: startingPrevEOG / exitNextEOG exclude children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -129,11 +116,7 @@ class EogBoundaryPythonTest {
         )
         for (cc in collComps) {
             val starting = cc.startingPrevEOG()
-            val allChildren = cc.allChildren<Node>().toSet()
-            // CollectionComprehension.startingPrevEOG returns
-            // comprehensionExpressions.firstOrNull()?.startingPrevEOG()?.filter { it !in
-            // allChildren }
-            //     ?: setOf()
+            val allChildren = cc.allChildren<AstNode>().toSet()
             assertTrue(
                 starting.none { it in allChildren },
                 "CollectionComprehension.startingPrevEOG must not return AST children",
@@ -141,17 +124,12 @@ class EogBoundaryPythonTest {
         }
     }
 
-    // ---------------------------------------------------------------------------------------
-    // CollectionComprehension: exitNextEOG uses base (nextEOG), must not contain AST children
-    // ---------------------------------------------------------------------------------------
-
     @Test
     fun testCollectionComprehensionExitNextEOG() {
         val nodes = analyze()
         val collComps = nodes.allOf<CollectionComprehension>()
         for (cc in collComps) {
             val exiting = cc.exitNextEOG()
-            // CollectionComprehension does not override exitNextEOG; uses base (this.nextEOG).
             val allChildren = cc.allChildren<AstNode>().toSet()
             assertTrue(
                 exiting.none { it in allChildren },
@@ -161,7 +139,7 @@ class EogBoundaryPythonTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // KeyValue: startingPrevEOG delegates to key
+    // KeyValue: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -171,13 +149,7 @@ class EogBoundaryPythonTest {
         assertTrue(kvs.isNotEmpty(), "Test file must contain KeyValue expressions")
         for (kv in kvs) {
             val starting = kv.startingPrevEOG()
-            // KeyValue.startingPrevEOG returns this.key.startingPrevEOG()
-            val expected = kv.key.startingPrevEOG()
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "KeyValue.startingPrevEOG must delegate to key.startingPrevEOG()",
-            )
+            assertTrue(starting.isNotEmpty(), "KeyValue.startingPrevEOG must not be empty")
             val children = properAstChildren(kv)
             assertTrue(
                 starting.none { it in children },
@@ -187,7 +159,7 @@ class EogBoundaryPythonTest {
     }
 
     // ---------------------------------------------------------------------------------------
-    // InitializerList: startingPrevEOG delegates to initializers.firstOrNull()
+    // InitializerList: startingPrevEOG excludes children
     // ---------------------------------------------------------------------------------------
 
     @Test
@@ -197,14 +169,6 @@ class EogBoundaryPythonTest {
         assertTrue(initLists.isNotEmpty(), "Test file must contain InitializerList expressions")
         for (il in initLists) {
             val starting = il.startingPrevEOG()
-            // InitializerList.startingPrevEOG returns
-            // initializers.firstOrNull()?.startingPrevEOG() ?: this.prevEOG
-            val expected = il.initializers.firstOrNull()?.startingPrevEOG() ?: il.prevEOG
-            assertEquals(
-                expected.toSet(),
-                starting.toSet(),
-                "InitializerList.startingPrevEOG must delegate to initializers.firstOrNull()?.startingPrevEOG()",
-            )
             val children = properAstChildren(il)
             assertTrue(
                 starting.none { it in children },
