@@ -47,7 +47,6 @@ import com.fasterxml.jackson.databind.deser.DeserializationProblemHandler
 import com.fasterxml.jackson.databind.deser.ResolvableDeserializer
 import com.fasterxml.jackson.databind.deser.SettableBeanProperty
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer
-import com.fasterxml.jackson.databind.jsontype.TypeSerializer
 import com.fasterxml.jackson.databind.module.SimpleKeyDeserializers
 import com.fasterxml.jackson.databind.module.SimpleModule
 import com.fasterxml.jackson.databind.module.SimpleSerializers
@@ -136,7 +135,7 @@ class NodeKeySerializer : JsonSerializer<Node>() {
 
 class NameKeySerializer : JsonSerializer<Name>() {
     override fun serialize(value: Name, gen: JsonGenerator, serializers: SerializerProvider) {
-        gen.writeFieldName(value.delimiter + " " + value.toString())
+        gen.writeFieldName("${value.delimiter} ${value}")
     }
 }
 
@@ -245,22 +244,9 @@ class NodeKeyDeserializers : SimpleKeyDeserializers() {
     }
 }
 
-class KClassSerializer : StdSerializer<Any>(Any::class.java) {
-    override fun serialize(value: Any, gen: JsonGenerator, provider: SerializerProvider) {
-        if (value is KClass<*>) {
-            gen.writeString(value.qualifiedName ?: value.simpleName ?: "unknown")
-        } else {
-            throw IllegalArgumentException("Unexpected type: ${value.javaClass}")
-        }
-    }
-
-    override fun serializeWithType(
-        value: Any,
-        gen: JsonGenerator,
-        serializers: SerializerProvider,
-        typeSer: TypeSerializer,
-    ) {
-        serialize(value, gen, serializers)
+class KClassSerializer : StdSerializer<KClass<*>>(KClass::class.java) {
+    override fun serialize(value: KClass<*>, gen: JsonGenerator, provider: SerializerProvider) {
+        gen.writeString(value.qualifiedName ?: value.simpleName ?: "unknown")
     }
 }
 
@@ -288,11 +274,9 @@ class KClassKeyDeserializer : KeyDeserializer() {
 class PairKeySerializer : JsonSerializer<Pair<*, *>>() {
     @Throws(IOException::class)
     override fun serialize(value: Pair<*, *>, gen: JsonGenerator, serializers: SerializerProvider) {
-        // Convert the pair to a string key (ensure uniqueness and reversibility)
         val first = (value.first as? KClass<*>)?.qualifiedName ?: value.first.toString()
         val second = (value.second as? KClass<*>)?.qualifiedName ?: value.second.toString()
-        val keyStr = "${first}|${second}"
-        gen.writeFieldName(keyStr)
+        gen.writeFieldName("$first|$second")
     }
 }
 
@@ -677,7 +661,6 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
             when (current) {
                 is Node -> nodes.add(current)
                 is Iterable<*> -> current.forEach { toUnwrapp.add(it) }
-                is Array<*> -> current.forEach { toUnwrapp.add(it) }
                 is Map<*, *> -> {
                     current.keys.forEach { toUnwrapp.add(it) }
                     current.values.forEach { toUnwrapp.add(it) }
@@ -967,16 +950,6 @@ private fun buildNodeViaSimplestConstructor(
                         p.type == java.lang.Integer::class.java -> 0
                     p.type == Long::class.javaPrimitiveType ||
                         p.type == java.lang.Long::class.java -> 0L
-                    p.type == Short::class.javaPrimitiveType ||
-                        p.type == java.lang.Short::class.java -> 0.toShort()
-                    p.type == Byte::class.javaPrimitiveType ||
-                        p.type == java.lang.Byte::class.java -> 0.toByte()
-                    p.type == Float::class.javaPrimitiveType ||
-                        p.type == java.lang.Float::class.java -> 0f
-                    p.type == Double::class.javaPrimitiveType ||
-                        p.type == java.lang.Double::class.java -> 0.0
-                    p.type == Char::class.javaPrimitiveType ||
-                        p.type == java.lang.Character::class.java -> '\u0000'
                     // Non-nullable Kotlin params that are Language-typed: pass UnknownLanguage.
                     Language::class.java.isAssignableFrom(p.type) ->
                         de.fraunhofer.aisec.cpg.frontends.UnknownLanguage
