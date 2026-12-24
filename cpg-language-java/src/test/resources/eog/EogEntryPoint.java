@@ -159,6 +159,42 @@ class EogEntryPoint {
         return x;
     }
 
+    public void testAssert(int x) {
+        assert x > 0 : "x must be positive";
+    }
+
+    public enum Color {
+        RED(0xFF0000),
+        GREEN(0x00FF00),
+        BLUE(0x0000FF);
+
+        final int rgb;
+
+        Color(int rgb) {
+            this.rgb = rgb;
+        }
+    }
+
+    public int testEnumConstant() {
+        return Color.RED.rgb;
+    }
+
+    public int testArrayConstruction() {
+        int[] a = new int[5];
+        int[] b = new int[]{1, 2, 3};
+        return a[0] + b[0];
+    }
+
+    public int testExpressionList() {
+        int i = 0, j = 0;
+        for (i = 0, j = 10; i < j; i++, j--) {
+            if (i == j) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     public void testLabel() {
         outer:
         for (int i = 0; i < 3; i++) {

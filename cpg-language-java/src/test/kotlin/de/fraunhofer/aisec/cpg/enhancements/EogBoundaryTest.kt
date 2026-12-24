@@ -28,6 +28,7 @@ package de.fraunhofer.aisec.cpg.enhancements
 import de.fraunhofer.aisec.cpg.frontends.java.JavaLanguage
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.AstNode
+import de.fraunhofer.aisec.cpg.graph.declarations.EnumConstant
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.expressions.*
@@ -707,6 +708,305 @@ class EogBoundaryTest {
             assertTrue(
                 starting.none { it in children },
                 "Return.startingPrevEOG must not return proper AST children",
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Strong delegation tests: verify exact delegation behavior
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun testIfElseStartingPrevEOGDelegatesToCondition() {
+        val nodes = analyze()
+        val ifElse = nodes.firstInFunction<IfElse>("testIfElse")
+        // IfElse.startingPrevEOG: initializerStatement ?: condition ?: conditionDeclaration ?:
+        // prevEOG
+        val expected =
+            ifElse.initializerStatement?.startingPrevEOG()
+                ?: ifElse.condition?.startingPrevEOG()
+                ?: ifElse.conditionDeclaration?.startingPrevEOG()
+                ?: ifElse.prevEOG
+        assertEquals(
+            expected.toSet(),
+            ifElse.startingPrevEOG().toSet(),
+            "IfElse.startingPrevEOG must delegate to condition.startingPrevEOG()",
+        )
+    }
+
+    @Test
+    fun testWhileStartingPrevEOGDelegatesToCondition() {
+        val nodes = analyze()
+        val whileStmt = nodes.firstInFunction<While>("testWhile")
+        // While.startingPrevEOG: condition?.startingPrevEOG()?.filter { it !in astChildren }
+        //     ?: conditionDeclaration?.startingPrevEOG() ?: setOf()
+        val astChildren = whileStmt.allChildren<AstNode>().toSet()
+        val expected =
+            whileStmt.condition?.startingPrevEOG()?.filter { it !in astChildren }
+                ?: whileStmt.conditionDeclaration?.startingPrevEOG()
+                ?: emptySet()
+        assertEquals(
+            expected.toSet(),
+            whileStmt.startingPrevEOG().toSet(),
+            "While.startingPrevEOG must delegate to condition.startingPrevEOG() filtered",
+        )
+    }
+
+    @Test
+    fun testForStartingPrevEOGDelegatesToInitializer() {
+        val nodes = analyze()
+        val forStmt = nodes.firstInFunction<For>("testFor")
+        // For.startingPrevEOG: initializerStatement ?: condition?.startingPrevEOG()?.filter
+        //     ?: conditionDeclaration?.startingPrevEOG()?.filter ?: prevEOG
+        val astChildren = forStmt.allChildren<AstNode>().toSet()
+        val expected =
+            forStmt.initializerStatement?.startingPrevEOG()
+                ?: forStmt.condition?.startingPrevEOG()?.filter { it !in astChildren }
+                ?: forStmt.conditionDeclaration?.startingPrevEOG()?.filter { it !in astChildren }
+                ?: forStmt.prevEOG
+        assertEquals(
+            expected.toSet(),
+            forStmt.startingPrevEOG().toSet(),
+            "For.startingPrevEOG must delegate to initializer/condition",
+        )
+    }
+
+    @Test
+    fun testForEachStartingPrevEOGDelegatesToIterable() {
+        val nodes = analyze()
+        val forEach = nodes.firstInFunction<ForEach>("testForEach")
+        // ForEach.startingPrevEOG: iterable?.startingPrevEOG()?.filter { it !in astChildren }
+        //     ?: variable?.startingPrevEOG() ?: prevEOG
+        val astChildren = forEach.allChildren<AstNode>().toSet()
+        val expected =
+            forEach.iterable?.startingPrevEOG()?.filter { it !in astChildren }
+                ?: forEach.variable?.startingPrevEOG()
+                ?: forEach.prevEOG
+        assertEquals(
+            expected.toSet(),
+            forEach.startingPrevEOG().toSet(),
+            "ForEach.startingPrevEOG must delegate to iterable/variable",
+        )
+    }
+
+    @Test
+    fun testDoWhileStartingPrevEOGDelegatesToStatement() {
+        val nodes = analyze()
+        val doWhile = nodes.firstInFunction<DoWhile>("testDoWhile")
+        // DoWhile.startingPrevEOG: statement?.startingPrevEOG()?.filter { it != this }
+        //     ?: condition?.startingPrevEOG() ?: prevEOG
+        val expected =
+            doWhile.statement?.startingPrevEOG()?.filter { it != doWhile }
+                ?: doWhile.condition?.startingPrevEOG()
+                ?: doWhile.prevEOG
+        assertEquals(
+            expected.toSet(),
+            doWhile.startingPrevEOG().toSet(),
+            "DoWhile.startingPrevEOG must delegate to statement.startingPrevEOG() filtered",
+        )
+    }
+
+    @Test
+    fun testSwitchStartingPrevEOGDelegatesToSelector() {
+        val nodes = analyze()
+        val switch = nodes.firstInFunction<Switch>("testSwitch")
+        // Switch.startingPrevEOG: initializerStatement ?: selector ?: selectorDeclaration ?:
+        // prevEOG
+        val expected =
+            switch.initializerStatement?.startingPrevEOG()
+                ?: switch.selector?.startingPrevEOG()
+                ?: switch.selectorDeclaration?.startingPrevEOG()
+                ?: switch.prevEOG
+        assertEquals(
+            expected.toSet(),
+            switch.startingPrevEOG().toSet(),
+            "Switch.startingPrevEOG must delegate to selector.startingPrevEOG()",
+        )
+    }
+
+    @Test
+    fun testTryStartingPrevEOGDelegatesToTryBlock() {
+        val nodes = analyze()
+        val tryStmt = nodes.firstInFunction<Try>("testTryCatch")
+        // Try.startingPrevEOG: resources.firstOrNull() ?: tryBlock ?: finallyBlock ?: prevEOG
+        val expected =
+            tryStmt.resources.firstOrNull()?.startingPrevEOG()
+                ?: tryStmt.tryBlock?.startingPrevEOG()
+                ?: tryStmt.finallyBlock?.startingPrevEOG()
+                ?: tryStmt.prevEOG
+        assertEquals(
+            expected.toSet(),
+            tryStmt.startingPrevEOG().toSet(),
+            "Try.startingPrevEOG must delegate to tryBlock/finallyBlock",
+        )
+    }
+
+    @Test
+    fun testAssignStartingPrevEOGDelegatesToLhsOrRhs() {
+        val nodes = analyze()
+        val assign = nodes.allOf<Assign>().first { it.lhs.isNotEmpty() || it.rhs.isNotEmpty() }
+        // Assign.startingPrevEOG: declarations.firstOrNull() ?: lhs.firstOrNull() ?:
+        // rhs.firstOrNull() ?: prevEOG
+        val expected =
+            assign.declarations.firstOrNull()?.startingPrevEOG()
+                ?: assign.lhs.firstOrNull()?.startingPrevEOG()
+                ?: assign.rhs.firstOrNull()?.startingPrevEOG()
+                ?: assign.prevEOG
+        assertEquals(
+            expected.toSet(),
+            assign.startingPrevEOG().toSet(),
+            "Assign.startingPrevEOG must delegate to declarations/lhs/rhs",
+        )
+    }
+
+    @Test
+    fun testCallStartingPrevEOGDelegatesToCallee() {
+        val nodes = analyze()
+        val call = nodes.allOf<Call>().first { it.callee !is ProblemExpression }
+        // Call.startingPrevEOG: callee.startingPrevEOG() (when callee is not ProblemExpression)
+        val expected = call.callee.startingPrevEOG()
+        assertEquals(
+            expected.toSet(),
+            call.startingPrevEOG().toSet(),
+            "Call.startingPrevEOG must delegate to callee.startingPrevEOG()",
+        )
+    }
+
+    @Test
+    fun testThrowStartingPrevEOGDelegatesToException() {
+        val nodes = analyze()
+        val throwExpr = nodes.allOf<Throw>().first()
+        // Throw.startingPrevEOG: exception ?: parentException ?: prevEOG
+        val expected =
+            throwExpr.exception?.startingPrevEOG()
+                ?: throwExpr.parentException?.startingPrevEOG()
+                ?: throwExpr.prevEOG
+        assertEquals(
+            expected.toSet(),
+            throwExpr.startingPrevEOG().toSet(),
+            "Throw.startingPrevEOG must delegate to exception/parentException",
+        )
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // New constructs: Assert, EnumConstant, ArrayConstruction, ExpressionList, InitializerList
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun testAssertStartingPrevEOG() {
+        val nodes = analyze()
+        val asserts = nodes.allOf<Assert>()
+        assertTrue(asserts.isNotEmpty(), "Test file must contain Assert expressions")
+        for (assert in asserts) {
+            val starting = assert.startingPrevEOG()
+            // Assert.startingPrevEOG: condition?.startingPrevEOG() ?: (prevEOG +
+            // message?.startingPrevEOG())
+            val expected =
+                assert.condition?.startingPrevEOG()
+                    ?: (assert.prevEOG + (assert.message?.startingPrevEOG() ?: emptySet()))
+            assertEquals(
+                expected.toSet(),
+                starting.toSet(),
+                "Assert.startingPrevEOG must delegate to condition or prevEOG+message",
+            )
+            val children = properAstChildren(assert)
+            assertTrue(
+                starting.none { it in children },
+                "Assert.startingPrevEOG must not return proper AST children",
+            )
+        }
+    }
+
+    @Test
+    fun testEnumConstantStartingPrevEOG() {
+        val nodes = analyze()
+        val enumConstants = nodes.allOf<EnumConstant>()
+        assertTrue(enumConstants.isNotEmpty(), "Test file must contain EnumConstant declarations")
+        for (ec in enumConstants) {
+            val starting = ec.startingPrevEOG()
+            // EnumConstant.startingPrevEOG: initializer?.startingPrevEOG() ?: setOf()
+            val expected = ec.initializer?.startingPrevEOG() ?: emptySet()
+            assertEquals(
+                expected.toSet(),
+                starting.toSet(),
+                "EnumConstant.startingPrevEOG must delegate to initializer?.startingPrevEOG()",
+            )
+            val children = properAstChildren(ec)
+            assertTrue(
+                starting.none { it in children },
+                "EnumConstant.startingPrevEOG must not return proper AST children",
+            )
+        }
+    }
+
+    @Test
+    fun testArrayConstructionStartingPrevEOG() {
+        val nodes = analyze()
+        val arrayConstructions = nodes.allOf<ArrayConstruction>()
+        assertTrue(
+            arrayConstructions.isNotEmpty(),
+            "Test file must contain ArrayConstruction expressions",
+        )
+        for (ac in arrayConstructions) {
+            val starting = ac.startingPrevEOG()
+            // ArrayConstruction.startingPrevEOG: dimensions.firstOrNull() ?: initializer ?: prevEOG
+            val expected =
+                ac.dimensions.firstOrNull()?.startingPrevEOG()
+                    ?: ac.initializer?.startingPrevEOG()
+                    ?: ac.prevEOG
+            assertEquals(
+                expected.toSet(),
+                starting.toSet(),
+                "ArrayConstruction.startingPrevEOG must delegate to dimensions/initializer",
+            )
+            val children = properAstChildren(ac)
+            assertTrue(
+                starting.none { it in children },
+                "ArrayConstruction.startingPrevEOG must not return proper AST children",
+            )
+        }
+    }
+
+    @Test
+    fun testExpressionListStartingPrevEOG() {
+        val nodes = analyze()
+        val exprLists = nodes.allOf<ExpressionList>()
+        assertTrue(exprLists.isNotEmpty(), "Test file must contain ExpressionList expressions")
+        for (el in exprLists) {
+            val starting = el.startingPrevEOG()
+            // ExpressionList.startingPrevEOG: expressions.firstOrNull() ?: prevEOG
+            val expected = el.expressions.firstOrNull()?.startingPrevEOG() ?: el.prevEOG
+            assertEquals(
+                expected.toSet(),
+                starting.toSet(),
+                "ExpressionList.startingPrevEOG must delegate to expressions.firstOrNull()",
+            )
+            val children = properAstChildren(el)
+            assertTrue(
+                starting.none { it in children },
+                "ExpressionList.startingPrevEOG must not return proper AST children",
+            )
+        }
+    }
+
+    @Test
+    fun testInitializerListStartingPrevEOG() {
+        val nodes = analyze()
+        val initLists = nodes.allOf<InitializerList>()
+        assertTrue(initLists.isNotEmpty(), "Test file must contain InitializerList expressions")
+        for (il in initLists) {
+            val starting = il.startingPrevEOG()
+            // InitializerList.startingPrevEOG: initializers.firstOrNull() ?: prevEOG
+            val expected = il.initializers.firstOrNull()?.startingPrevEOG() ?: il.prevEOG
+            assertEquals(
+                expected.toSet(),
+                starting.toSet(),
+                "InitializerList.startingPrevEOG must delegate to initializers.firstOrNull()",
+            )
+            val children = properAstChildren(il)
+            assertTrue(
+                starting.none { it in children },
+                "InitializerList.startingPrevEOG must not return proper AST children",
             )
         }
     }
