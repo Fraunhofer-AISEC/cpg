@@ -163,6 +163,10 @@ mcp.serverUrl = "http://localhost:8081/mcp"
   calls; not used for `gemini`) and `insecureTls = true` (accept any certificate for any host from
   that server, e.g. one signed by an internal CA - no chain validation, no hostname check; intended
   only for trusted internal networks, and a warning is logged).
+- Optional per client: `streaming` (default `true`). With `streaming = false`, chat requests to that
+  client ask for complete responses instead of streamed ones; tool calls, tool results, the agent
+  loop, the final answer and the task status work the same, but each answer's text arrives in one
+  event.
 
 ### Using it
 

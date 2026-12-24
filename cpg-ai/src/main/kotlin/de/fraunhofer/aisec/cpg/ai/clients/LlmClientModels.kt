@@ -33,9 +33,10 @@ import kotlinx.serialization.Serializable
 /**
  * A resolved LLM target for a chat request: a Koog [PromptExecutor] (already bound to a provider
  * and its credentials/base URL) together with the specific [LLModel] to use with it. Returned by
- * [LlmProviderConfig.clientFor].
+ * [LlmProviderConfig.clientFor]. [streaming] selects whether the chat requests this model with
+ * streamed or plain responses (see [ClientConfig.streaming]).
  */
-data class ChatLlm(val executor: PromptExecutor, val model: LLModel)
+data class ChatLlm(val executor: PromptExecutor, val model: LLModel, val streaming: Boolean = true)
 
 enum class ClientProvider {
     GEMINI,
@@ -66,6 +67,12 @@ data class ClientConfig(
      * for trusted internal networks. Only for OpenAI-compatible clients; off by default.
      */
     val insecureTls: Boolean = false,
+    /**
+     * Whether chat requests to this client stream their responses. On by default; turn it off for a
+     * server that answers plain requests correctly but breaks tool calls in streamed ones. The chat
+     * then requests complete responses and sends each answer's text once it has arrived.
+     */
+    val streaming: Boolean = true,
 )
 
 @Serializable data class LlmProviderWithModels(val name: String, val models: List<String>)
