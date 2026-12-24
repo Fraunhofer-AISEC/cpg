@@ -32,6 +32,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import com.fasterxml.jackson.annotation.PropertyAccessor
+import com.fasterxml.jackson.core.JacksonException
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.JsonParser
@@ -663,11 +664,13 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
             return@forEach
         }
         val value =
-            runCatching {
-                    prop.isAccessible = true
-                    prop.get(this)
-                }
-                .getOrNull()
+            try {
+                prop.isAccessible = true
+                prop.get(this)
+            } catch (e: IllegalAccessException) {
+                log.debug("Cannot access property {} on {}", prop.name, this::class.simpleName, e)
+                null
+            }
         val toUnwrapp = mutableListOf(value)
         while (toUnwrapp.isNotEmpty()) {
             val current = toUnwrapp.removeFirst()
@@ -1138,7 +1141,9 @@ private fun initOverlayNodeDelegates(instance: Node, type: Class<*>) {
             val delegate = edge.UnwrapDelegate<Node>()
             it.set(instance, delegate)
         }
-    } catch (e: Exception) {}
+    } catch (e: ReflectiveOperationException) {
+        log.debug("Failed to init overlay node delegates for {}", type.simpleName, e)
+    }
 }
 
 /** Populates scalar properties from [nodeJson] into [instance]; best-effort, never throws. */
@@ -1152,7 +1157,9 @@ private fun populateNode(
         objectMapper
             .readerForUpdating(instance)
             .readValue<Node>(objectMapper.treeAsTokens(nodeJson))
-    } catch (e: Exception) {}
+    } catch (e: JacksonException) {
+        log.debug("Failed to populate scalar properties for {}", type.simpleName, e)
+    }
 }
 
 /** Cached [sun.misc.Unsafe] accessor. */
@@ -1197,7 +1204,9 @@ private fun buildScope(
     // later.
     try {
         objectMapper.readerForUpdating(scope).readValue<Scope>(objectMapper.treeAsTokens(scopeJson))
-    } catch (e: Exception) {}
+    } catch (e: JacksonException) {
+        log.debug("Failed to populate scalar properties for scope {}", scope.name, e)
+    }
     return scope
 }
 
@@ -1531,7 +1540,15 @@ private fun relinkEdges(
                     } else if (container.none { it.end === target }) {
                         // Unwrapped view without an edge object: the target may already be linked
                         // via an edge's mirror container, so add it only once.
-                        container.add(target)
+                        //
+                        // Same NPE risk as above: the mirror's collection can be null for
+                        // Unsafe-allocated nodes, and handleOnAdd throws after the outgoing
+                        // edge is already inserted.
+                        try {
+                            container.add(target)
+                        } catch (e: NullPointerException) {
+                            log.debug("{} edge to {} failed (mirror null)", field.name, target.name)
+                        }
                     }
             }
         }
