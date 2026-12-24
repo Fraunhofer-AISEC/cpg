@@ -343,6 +343,9 @@ interface GoStandardLibrary : Library {
 
         class ArrayType(p: Pointer? = Pointer.NULL) : Expr(p) {
             val elt: Expr by lazy { INSTANCE.GetArrayTypeElt(this) }
+
+            /** The length expression of a fixed-size array (`[32]byte`), `null` for a slice. */
+            val len: Expr? by lazy { INSTANCE.GetArrayTypeLen(this) }
         }
 
         class ChanType(p: Pointer? = Pointer.NULL) : Expr(p) {
@@ -682,6 +685,8 @@ interface GoStandardLibrary : Library {
     fun GetUnaryExprX(unaryExpr: Ast.UnaryExpr): Ast.Expr
 
     fun GetArrayTypeElt(arrayType: Ast.ArrayType): Ast.Expr
+
+    fun GetArrayTypeLen(arrayType: Ast.ArrayType): Ast.Expr?
 
     fun GetChanTypeValue(chanType: Ast.ChanType): Ast.Expr
 

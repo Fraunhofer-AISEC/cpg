@@ -37,8 +37,11 @@ permissions:
 
 jobs:
   build:
-    timeout-minutes: 15
-    runs-on: [self-hosted, Linux, ARM64]
+    # Code from a fork must not run on the persistent self-hosted runner. It builds on a
+    # throwaway GitHub-hosted VM, which is slower, so it gets a longer timeout. Pushes, merge
+    # queue runs and PRs from this repository stay on the self-hosted runner.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 30 || 15 }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "Linux", "ARM64"]') }}
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -120,7 +123,7 @@ jobs:
         uses: codecov/test-results-action@v1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          os: linux-arm64
+          os: ${{ runner.arch == 'ARM64' && 'linux-arm64' || 'linux-x64' }}
       - name: Prepare test and coverage reports
         if: ${{ always() }}
         run: |
