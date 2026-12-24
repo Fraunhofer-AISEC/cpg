@@ -173,7 +173,10 @@ dependencies {
 //
 tasks.named<JacocoReport>("jacocoTestReport") {
     executionData.from(fileTree(layout.buildDirectory.dir("jacoco")).include("*.exec"))
-    // The integrationTest task may not exist in all projects (e.g. buildSrc).
-    tasks.findByName("integrationTest")?.let { dependsOn(it) }
+    // Use a lazy provider so the dependency is set even though the integrationTest task is
+    // registered lazily by the testing block above.
+    tasks.matching { it.name == "integrationTest" }.configureEach {
+        dependsOn(this)
+    }
 }
 

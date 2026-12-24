@@ -25,6 +25,7 @@
  */
 package de.fraunhofer.aisec.cpg.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import de.fraunhofer.aisec.cpg.TranslationConfiguration
 import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.frontends.TestLanguage
@@ -102,7 +103,7 @@ class JsonGraphExportTest {
 
             // Read back and verify it's valid JSON with nodes and edges arrays.
             val content = tmpFile.readText()
-            val mapper = com.fasterxml.jackson.databind.ObjectMapper()
+            val mapper = ObjectMapper()
             val tree = mapper.readTree(content)
             assertNotNull(tree.get("nodes"), "JSON must have a 'nodes' array")
             assertNotNull(tree.get("edges"), "JSON must have an 'edges' array")
@@ -133,15 +134,18 @@ class JsonGraphExportTest {
         val result = buildResult()
         val graph = result.createJsonGraph()
 
-        // Pick a node and verify its properties are scalars only (no Node, Edge, or collection
-        // values — those are relationships, not simple properties).
-        val node = graph.nodes.first()
-        for ((_, value) in node.properties) {
-            assertFalse(value is Node, "Property value must not be a Node (that's a relationship)")
-            assertFalse(
-                value is Collection<*>,
-                "Property value must not be a Collection (that's a relationship)",
-            )
+        // Check ALL nodes, not just the first.
+        for (node in graph.nodes) {
+            for ((_, value) in node.properties) {
+                assertFalse(
+                    value is Node,
+                    "Property value must not be a Node (that's a relationship)",
+                )
+                assertFalse(
+                    value is Collection<*>,
+                    "Property value must not be a Collection (that's a relationship)",
+                )
+            }
         }
     }
 
@@ -201,8 +205,11 @@ class JsonGraphExportTest {
         // properties() must not include relationship fields (edges, node references).
         // It should include scalar fields like "name", "isImplicit", etc.
         assertTrue(props.isNotEmpty(), "Node must have at least one simple property")
-        // "name" is a simple property on every Node.
         assertNotNull(props["name"], "Node must have a 'name' property")
+        // Verify that edge properties are excluded.
+        assertFalse("astEdges" in props, "astEdges must be a relationship, not a property")
+        assertFalse("nextDFGEdges" in props, "nextDFGEdges must be a relationship, not a property")
+        assertFalse("nextEOGEdges" in props, "nextEOGEdges must be a relationship, not a property")
     }
 
     @Test
@@ -228,12 +235,13 @@ class JsonGraphExportTest {
         val result = buildResult()
         val firstNode = result.allChildrenWithOverlays<Node>().first()
 
-        // For a property named "astEdges", the relationship name should strip "Edge" suffix.
         val rels = firstNode::class.schemaRelationships
-        // At least one relationship name should not contain "Edge" (it's stripped).
+        // The relationship name for "astEdges" must be "AST" (suffix stripped, upper-snake).
+        assertTrue("AST" in rels.keys, "astEdges must map to 'AST' relationship name")
+        // No relationship name should contain "Edge".
         assertTrue(
-            rels.keys.any { !it.contains("Edge") },
-            "Relationship names should have 'Edge' suffix stripped",
+            rels.keys.none { it.contains("Edge") },
+            "No relationship name should contain 'Edge' after stripping",
         )
     }
 }

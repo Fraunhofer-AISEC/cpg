@@ -25,6 +25,8 @@
  */
 package de.fraunhofer.aisec.cpg.persistence
 
+import com.fasterxml.jackson.databind.ObjectMapper
+import de.fraunhofer.aisec.cpg.TranslationManager
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg_vis_neo4j.Application
 import java.io.File
@@ -34,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.GraphDatabase
 import picocli.CommandLine
 
@@ -72,6 +75,14 @@ class ApplicationIntegrationTest {
         return app to exitCode
     }
 
+    /** Runs a [block] against a Neo4j session, closing the driver and session safely. */
+    private fun withSession(block: (org.neo4j.driver.Session) -> Unit) {
+        GraphDatabase.driver("bolt://localhost:7687", AuthTokens.basic("neo4j", "password")).use {
+            driver ->
+            driver.session().use { block(it) }
+        }
+    }
+
     /**
      * Basic: translate a C++ file and push to Neo4j (default behavior, no extra flags). Verifies
      * the exit code, the function count, and that the nodes actually landed in the database.
@@ -83,29 +94,15 @@ class ApplicationIntegrationTest {
 
         assertEquals(0, exitCode, "Application.call() should succeed")
 
-        // Query Neo4j to verify the graph was persisted.
-        GraphDatabase.driver(
-                "bolt://localhost:7687",
-                org.neo4j.driver.AuthTokens.basic("neo4j", "password"),
-            )
-            .use { driver ->
-                driver.session().use { session ->
-                    val funcCount =
-                        session
-                            .run("MATCH (n:Function) RETURN count(n) AS cnt")
-                            .single()
-                            .get("cnt")
-                            .asInt()
-                    assertTrue(funcCount > 0, "Neo4j should contain Function nodes")
+        withSession { session ->
+            val funcCount =
+                session.run("MATCH (n:Function) RETURN count(n) AS cnt").single().get("cnt").asInt()
+            assertTrue(funcCount > 0, "Neo4j should contain Function nodes")
 
-                    val nodeCount =
-                        session.run("MATCH (n) RETURN count(n) AS cnt").single().get("cnt").asInt()
-                    assertTrue(
-                        nodeCount > funcCount,
-                        "Neo4j should contain more nodes than just functions",
-                    )
-                }
-            }
+            val nodeCount =
+                session.run("MATCH (n) RETURN count(n) AS cnt").single().get("cnt").asInt()
+            assertTrue(nodeCount > funcCount, "Neo4j should contain more nodes than just functions")
+        }
     }
 
     /**
@@ -125,7 +122,6 @@ class ApplicationIntegrationTest {
         assertTrue(jsonFile.exists(), "Serialized JSON file should exist")
         assertTrue(jsonFile.length() > 1000, "Serialized JSON file should not be empty")
 
-        // Verify the JSON can be deserialized.
         val restored = deserializeFromJson(jsonFile.readText())
         assertNotNull(restored, "Deserialized result should not be null")
         assertTrue(restored.functions.isNotEmpty(), "Restored result should have functions")
@@ -141,39 +137,24 @@ class ApplicationIntegrationTest {
         val source = File(resourceDir, "client.cpp")
         val jsonFile = File(tempDir, "cpg.json")
 
-        // Step 1: Serialize (no Neo4j).
         val (_, exitCode1) =
             runApp(source.toString(), "--no-neo4j", "--serialize", jsonFile.toString())
         assertEquals(0, exitCode1)
 
-        // Step 2: Deserialize and push to Neo4j.
         val (_, exitCode2) = runApp(source.toString(), "--deserialize", jsonFile.toString())
         assertEquals(0, exitCode2, "Application.call() should succeed with --deserialize")
 
-        // Verify the deserialized graph was pushed to Neo4j.
-        GraphDatabase.driver(
-                "bolt://localhost:7687",
-                org.neo4j.driver.AuthTokens.basic("neo4j", "password"),
-            )
-            .use { driver ->
-                driver.session().use { session ->
-                    val funcCount =
-                        session
-                            .run("MATCH (n:Function) RETURN count(n) AS cnt")
-                            .single()
-                            .get("cnt")
-                            .asInt()
-                    assertTrue(
-                        funcCount > 0,
-                        "Neo4j should contain Function nodes from deserialized graph",
-                    )
-                }
-            }
+        withSession { session ->
+            val funcCount =
+                session.run("MATCH (n:Function) RETURN count(n) AS cnt").single().get("cnt").asInt()
+            assertTrue(funcCount > 0, "Neo4j should contain Function nodes from deserialized graph")
+        }
     }
 
     /**
      * Exports the CPG as a Neo4j-importable JSON graph (via `--export-json`) without pushing to
-     * Neo4j. Verifies the exported JSON file exists and has the expected structure.
+     * Neo4j. Verifies the exported JSON file exists and has the expected structure (nodes and
+     * relationships arrays).
      */
     @Test
     fun testExportJsonWithoutNeo4j() {
@@ -186,6 +167,18 @@ class ApplicationIntegrationTest {
         assertEquals(0, exitCode)
         assertTrue(exportFile.exists(), "Exported JSON file should exist")
         assertTrue(exportFile.length() > 0, "Exported JSON file should not be empty")
+
+        // Parse the exported JSON and assert it has nodes and relationships.
+        val mapper = ObjectMapper()
+        val tree = mapper.readTree(exportFile.readText())
+        val nodes = tree.get("nodes")
+        val edges = tree.get("edges")
+        assertNotNull(nodes, "Exported JSON must have a 'nodes' array")
+        assertNotNull(edges, "Exported JSON must have an 'edges' array")
+        assertTrue(nodes.isArray, "'nodes' must be an array")
+        assertTrue(edges.isArray, "'edges' must be an array")
+        assertTrue(nodes.size() > 0, "Exported JSON must contain at least one node")
+        assertTrue(edges.size() > 0, "Exported JSON must contain at least one edge")
     }
 
     /**
@@ -207,14 +200,8 @@ class ApplicationIntegrationTest {
                 "--no-neo4j",
             )
         val config = app.setupTranslationConfiguration()
-        val result =
-            de.fraunhofer.aisec.cpg.TranslationManager.builder()
-                .config(config)
-                .build()
-                .analyze()
-                .get()
+        val result = TranslationManager.builder().config(config).build().analyze().get()
 
-        // The included function should appear in the translation result when loadIncludes is on.
         val helperFunc = result.functions.firstOrNull { it.name.localName == "helper_function" }
         assertNotNull(
             helperFunc,
@@ -233,78 +220,88 @@ class ApplicationIntegrationTest {
 
         assertEquals(0, exitCode, "Application.call() should succeed for Python")
 
-        GraphDatabase.driver(
-                "bolt://localhost:7687",
-                org.neo4j.driver.AuthTokens.basic("neo4j", "password"),
-            )
-            .use { driver ->
-                driver.session().use { session ->
-                    val funcCount =
-                        session
-                            .run("MATCH (n:Function) RETURN count(n) AS cnt")
-                            .single()
-                            .get("cnt")
-                            .asInt()
-                    assertTrue(funcCount > 0, "Neo4j should contain Python Function nodes")
-                }
-            }
+        withSession { session ->
+            val funcCount =
+                session.run("MATCH (n:Function) RETURN count(n) AS cnt").single().get("cnt").asInt()
+            assertTrue(funcCount > 0, "Neo4j should contain Python Function nodes")
+        }
     }
 
     /**
-     * Translates a Java file and pushes to Neo4j, using `--no-purge-db` to avoid clearing existing
-     * data. Verifies the exit code and that nodes are present.
+     * Translates a Java file and pushes to Neo4j with `--no-purge-db`, then verifies that a marker
+     * node seeded before the push survives (proving the DB was not purged). A second run without
+     * `--no-purge-db` asserts the marker is gone.
      */
     @Test
     fun testJavaWithNoPurgeDb() {
         val source = File(resourceDir, "Implementor1.java")
-        val (_, exitCode) = runApp(source.toString(), "--no-purge-db")
 
+        // Seed a marker node.
+        withSession { session ->
+            session.run("MERGE (n:TestMarker {id: 'marker-no-purge'})").consume()
+        }
+
+        // Run with --no-purge-db: the marker must survive.
+        val (_, exitCode) = runApp(source.toString(), "--no-purge-db")
         assertEquals(0, exitCode)
+
+        withSession { session ->
+            val markerCount =
+                session
+                    .run("MATCH (n:TestMarker {id: 'marker-no-purge'}) RETURN count(n) AS cnt")
+                    .single()
+                    .get("cnt")
+                    .asInt()
+            assertEquals(1, markerCount, "Marker node must survive with --no-purge-db")
+        }
+
+        // Run without --no-purge-db (default): the marker must be gone.
+        val (_, exitCode2) = runApp(source.toString())
+        assertEquals(0, exitCode2)
+
+        withSession { session ->
+            val markerCount =
+                session
+                    .run("MATCH (n:TestMarker {id: 'marker-no-purge'}) RETURN count(n) AS cnt")
+                    .single()
+                    .get("cnt")
+                    .asInt()
+            assertEquals(0, markerCount, "Marker node must be purged without --no-purge-db")
+        }
     }
 
     /**
-     * Translates, serializes, deserializes, and then pushes the deserialized graph — all in one
+     * Translates, serializes, deserializes, and then pushes the deserialized graph — all via
      * `call()`. Uses `--serialize` to write JSON, then a second `call()` with `--deserialize` to
-     * read it back and push. Verifies the round-trip JSON file is valid and the database contains
-     * the expected nodes.
+     * read it back and push. Verifies the round-trip JSON file is valid and the database function
+     * count matches exactly.
      */
     @Test
     fun testSerializeDeserializeAndPushRoundTrip() {
         val source = File(resourceDir, "client.cpp")
         val jsonFile = File(tempDir, "roundtrip.json")
 
-        // Serialize (no Neo4j push).
         val (_, exitCode1) =
             runApp(source.toString(), "--no-neo4j", "--serialize", jsonFile.toString())
         assertEquals(0, exitCode1)
 
-        // Deserialize and push (purge the DB first so we get a clean count).
+        // Deserialize and push (DB is purged by default, so we get a clean count).
         val (_, exitCode2) = runApp(source.toString(), "--deserialize", jsonFile.toString())
         assertEquals(0, exitCode2)
 
-        // The function count in the deserialized graph should match the original translation.
         val restored = deserializeFromJson(jsonFile.readText())
         assertNotNull(restored)
         val origFuncCount = restored.functions.size
         assertTrue(origFuncCount > 0)
 
-        GraphDatabase.driver(
-                "bolt://localhost:7687",
-                org.neo4j.driver.AuthTokens.basic("neo4j", "password"),
+        withSession { session ->
+            val dbFuncCount =
+                session.run("MATCH (n:Function) RETURN count(n) AS cnt").single().get("cnt").asInt()
+            assertEquals(
+                origFuncCount,
+                dbFuncCount,
+                "DB function count should match the deserialized graph exactly",
             )
-            .use { driver ->
-                driver.session().use { session ->
-                    val dbFuncCount =
-                        session
-                            .run("MATCH (n:Function) RETURN count(n) AS cnt")
-                            .single()
-                            .get("cnt")
-                            .asInt()
-                    assertTrue(
-                        dbFuncCount >= origFuncCount,
-                        "DB should contain at least the $origFuncCount functions from the deserialized graph (got $dbFuncCount)",
-                    )
-                }
-            }
+        }
     }
 }
