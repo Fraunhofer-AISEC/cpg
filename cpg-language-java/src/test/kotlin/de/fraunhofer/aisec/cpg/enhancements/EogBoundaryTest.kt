@@ -159,6 +159,10 @@ class EogBoundaryTest {
         val nodes = analyze()
         val ifElse = nodes.firstInFunction<IfElse>("testIfElse")
         val exiting = ifElse.exitNextEOG()
+        assertTrue(exiting.isNotEmpty(), "IfElse.exitNextEOG must not be empty")
+        // exitNextEOG combines then+else exits; after both branches, the EOG flows to the
+        // return. The result may include the IfElse itself (EOG cycle) but must not include
+        // any node from inside the then/else blocks.
         val thenChildren = ifElse.thenStatement?.allChildren<AstNode>()?.toSet() ?: emptySet()
         val elseChildren = ifElse.elseStatement?.allChildren<AstNode>()?.toSet() ?: emptySet()
         assertTrue(
@@ -196,6 +200,13 @@ class EogBoundaryTest {
         val nodes = analyze()
         val whileStmt = nodes.firstInFunction<While>("testWhile")
         val exiting = whileStmt.exitNextEOG()
+        assertTrue(exiting.isNotEmpty(), "While.exitNextEOG must not be empty")
+        // After the while loop, the EOG flows to `return sum;`. The exit node is the
+        // Reference to `sum` (the return value), which is outside the loop body.
+        assertTrue(
+            exiting.any { it is Reference },
+            "While.exitNextEOG must contain a node outside the loop (the return value reference)",
+        )
         val bodyChildren = whileStmt.statement.allChildren<AstNode>().toSet()
         assertTrue(
             exiting.none { it in bodyChildren },
@@ -231,6 +242,13 @@ class EogBoundaryTest {
         val nodes = analyze()
         val forStmt = nodes.firstInFunction<For>("testFor")
         val exiting = forStmt.exitNextEOG()
+        assertTrue(exiting.isNotEmpty(), "For.exitNextEOG must not be empty")
+        // After the for loop, the EOG flows to `return sum;`. The exit node is the
+        // Reference to `sum` (the return value), which is outside the loop body.
+        assertTrue(
+            exiting.any { it is Reference },
+            "For.exitNextEOG must contain a node outside the loop (the return value reference)",
+        )
         val bodyChildren = forStmt.statement.allChildren<AstNode>().toSet()
         assertTrue(
             exiting.none { it in bodyChildren },
@@ -264,6 +282,13 @@ class EogBoundaryTest {
         val nodes = analyze()
         val doWhile = nodes.firstInFunction<DoWhile>("testDoWhile")
         val starting = doWhile.startingPrevEOG()
+        assertTrue(starting.isNotEmpty(), "DoWhile.startingPrevEOG must not be empty")
+        // DoWhile.startingPrevEOG delegates to statement.startingPrevEOG(), which resolves
+        // to the statement before the do-while: `int i = 0;`.
+        assertTrue(
+            starting.any { it is DeclarationStatement },
+            "DoWhile.startingPrevEOG must contain the declaration before the loop",
+        )
         val bodyChildren = doWhile.statement?.allChildren<AstNode>()?.toSet() ?: emptySet()
         assertTrue(
             starting.none { it in bodyChildren },
