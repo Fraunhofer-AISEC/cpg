@@ -25,6 +25,7 @@
  */
 package de.fraunhofer.aisec.cpg.passes.inference
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
@@ -75,7 +76,7 @@ class DFGFunctionSummaries {
     private constructor()
 
     /** Caches a mapping of the [FunctionDeclarationEntry] to a list of its [DFGEntry]. */
-    val functionToDFGEntryMap = mutableMapOf<FunctionDeclarationEntry, List<DFGEntry>>()
+    @JsonIgnore val functionToDFGEntryMap = mutableMapOf<FunctionDeclarationEntry, List<DFGEntry>>()
 
     /**
      * The entries of [functionToDFGEntryMap] that come from a [Profile], with their profile. They
@@ -439,18 +440,37 @@ class DFGFunctionSummaries {
     /**
      * This class summarizes a data flow entry. Consists of the [functionDeclaration] for which it
      * is relevant and a list [dataFlows] of data flow summaries.
+     *
+     * This is the same JSON shape the summary input files use (see [addEntries]), so the serialized
+     * form of the function summaries is human-readable and matches the input format.
+     *
+     * [profileName] records whether the entry came from a [Profile] (and which one), so the profile
+     * association can be restored on deserialization via [fromEntries].
      */
-    private data class DataflowEntry(
-        val functionDeclaration: FunctionDeclarationEntry,
-        val dataFlows: List<DFGEntry>,
+    data class DataflowEntry(
+        val functionDeclaration: FunctionDeclarationEntry = FunctionDeclarationEntry(),
+        val dataFlows: List<DFGEntry> = listOf(),
+        val profileName: String? = null,
     )
+
+    /**
+     * The serialized form of all parsed function summary entries. Used by
+     * [TranslationConfiguration] to round-trip the summaries without the original input files.
+     * Entries that came from a [Profile] carry its name in [DataflowEntry.profileName] so the
+     * profile association can be restored by [fromEntries].
+     */
+    val entries: List<DataflowEntry>
+        get() =
+            functionToDFGEntryMap.entries.map {
+                DataflowEntry(it.key, it.value, profileEntries[it.key]?.name)
+            }
 
     /** This class is used to identify the [Function] of interest for the specified flows. */
     data class FunctionDeclarationEntry(
         /** The FQN of the [Language] for which this flow is relevant. */
-        val language: String,
+        val language: String = "",
         /** The FQN of the [Function] or [Method]. */
-        val methodName: String,
+        val methodName: String = "",
         /**
          * The signature of the [Function]. We use a list of the FQN of the [Type]s of parameter.
          * This is optional and if not specified, we perform the matching only based on the
@@ -464,17 +484,17 @@ class DFGFunctionSummaries {
         /**
          * The start of the DFG edge. Can be a parameter (`paramX`, where X is a number), or `base`.
          */
-        val from: String,
+        val from: String = "",
         /**
          * The end of the DFG edge. Can be a parameter (`paramX`, where X is a number), `base`, or
          * the return value (`returnX`, where X is optional and a number indicating an index).
          */
-        val to: String,
+        val to: String = "",
         /**
          * A property which can give us more information. Currently, it's ignored, but it would make
          * sense to add e.g. partial flows based on PR 1421.
          */
-        val dfgType: String,
+        val dfgType: String = "",
     )
 
     companion object {
@@ -482,6 +502,35 @@ class DFGFunctionSummaries {
         fun fromFiles(files: List<File>): DFGFunctionSummaries {
             val dfgFunctionSummaries = DFGFunctionSummaries()
             files.forEach { dfgFunctionSummaries.addEntriesFromFile(it) }
+            return dfgFunctionSummaries
+        }
+
+        /**
+         * Rebuilds a [DFGFunctionSummaries] from previously serialized [entries] (see
+         * [DFGFunctionSummaries.entries]). Used during config deserialization to restore the parsed
+         * summaries without the original input files.
+         *
+         * The profile association is preserved: entries that carry a [DataflowEntry.profileName]
+         * are matched against [profiles] and restored in the [profileEntries] map, so the matching
+         * logic continues to skip profile entries for functions whose code is available.
+         *
+         * Entries whose [DataflowEntry.profileName] does not match any active profile are treated
+         * as plain (non-profile) entries — the profile may have been removed from the config.
+         */
+        fun fromEntries(
+            entries: List<DataflowEntry>,
+            profiles: List<Profile> = listOf(),
+        ): DFGFunctionSummaries {
+            val dfgFunctionSummaries = DFGFunctionSummaries()
+            val profilesByName = profiles.associateBy { it.name }
+            for (entry in entries) {
+                dfgFunctionSummaries.functionToDFGEntryMap[entry.functionDeclaration] =
+                    entry.dataFlows
+                val profile = entry.profileName?.let { profilesByName[it] }
+                if (profile != null) {
+                    dfgFunctionSummaries.profileEntries[entry.functionDeclaration] = profile
+                }
+            }
             return dfgFunctionSummaries
         }
 

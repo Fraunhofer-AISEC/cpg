@@ -25,6 +25,7 @@
  */
 package de.fraunhofer.aisec.cpg.graph
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import de.fraunhofer.aisec.cpg.frontends.NoLanguage
 import de.fraunhofer.aisec.cpg.graph.edges.overlay.OverlayEdge
 import de.fraunhofer.aisec.cpg.graph.edges.overlay.OverlaySingleEdge
@@ -53,7 +54,7 @@ abstract class OverlayNode() : Node() {
             onChange = this::propagateNodePropertiesFromUnderlyingNode,
         )
 
-    var underlyingNode by unwrapping(OverlayNode::underlyingNodeEdge)
+    @get:JsonIgnore var underlyingNode by unwrapping(OverlayNode::underlyingNodeEdge)
 
     /**
      * Propagates information from the [underlyingNode] into this [OverlayNode], when setting an
@@ -105,7 +106,7 @@ abstract class OverlayNode() : Node() {
         return Objects.hash(super.hashCode(), underlyingNode)
     }
 
-    override fun getStartingPrevEOG(): Collection<Node> {
+    override fun startingPrevEOG(): Collection<Node> {
         return setOf()
     }
 }

@@ -25,6 +25,7 @@
  */
 package de.fraunhofer.aisec.cpg.graph.declarations
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.edges.Edge.Companion.propertyEqualsList
 import de.fraunhofer.aisec.cpg.graph.edges.ast.astEdgesOf
@@ -179,8 +180,12 @@ open class Function :
      * *discards* the second one along with its write-sites, where the merge helper folds them into
      * the entry that is already there. The sets built for a dummy summary get around this by being
      * identity-based, because their per-parameter entries differ in nothing but `lastWrites`.
+     *
+     * Excluded from JSON serialization: it is a regenerable data-flow cache keyed by object
+     * identity. The same information is available as regular `prevFunctionSummaryDFG`/
+     * `nextFunctionSummaryDFG` edges and is recomputed when passes re-run.
      */
-    var functionSummary = ConcurrentIdentityHashMap<Node, MutableSet<FSEntry>>()
+    @get:JsonIgnore var functionSummary = ConcurrentIdentityHashMap<Node, MutableSet<FSEntry>>()
 
     /** Returns true, if this function has a [body] statement. */
     fun hasBody(): Boolean {
@@ -320,11 +325,11 @@ open class Function :
         addAssignedTypes(returnFuncTypes)
     }
 
-    override fun getStartingPrevEOG(): Collection<Node> {
+    override fun startingPrevEOG(): Collection<Node> {
         return setOf()
     }
 
-    override fun getExitNextEOG(): Collection<Node> {
+    override fun exitNextEOG(): Collection<Node> {
         return setOf()
     }
 

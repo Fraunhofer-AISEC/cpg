@@ -25,6 +25,11 @@
  */
 package de.fraunhofer.aisec.cpg
 
+import com.fasterxml.jackson.annotation.JsonIdentityInfo
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonMerge
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import de.fraunhofer.aisec.cpg.TranslationManager.AdditionalSource
 import de.fraunhofer.aisec.cpg.TranslationManager.Companion.log
 import de.fraunhofer.aisec.cpg.frontends.Language
@@ -43,29 +48,30 @@ import java.util.IdentityHashMap
  * translation process.
  */
 @DoNotPersist
+@JsonIdentityInfo(generator = ObjectIdGenerators.UUIDGenerator::class, property = "@id")
 open class TranslationContext(
+
     /** The configuration for this translation. */
-    val config: TranslationConfiguration = TranslationConfiguration.builder().build(),
+    @JsonMerge val config: TranslationConfiguration = TranslationConfiguration.builder().build(),
 
     /**
      * The type manager is responsible for managing type information. Currently, we have one
      * instance of a [TypeManager] for the overall [TranslationResult].
      */
     val typeManager: TypeManager = TypeManager(),
-
+) : ContextProvider {
     /**
      * Some frontends need access to the current [Component] we are currently processing. Note: for
      * the [TranslationResult.finalCtx] this may either be null or the last component analyzed.
      */
-    var currentComponent: Component? = null,
-) : ContextProvider {
+    var currentComponent: Component? = null
     /**
      * The scope manager which comprises the complete translation result. In case of sequential
      * parsing, this scope manager is passed to the individual frontends one after another. In case
      * of sequential parsing, individual scope managers will be passed to each language frontend
      * (through individual contexts) and then finally merged into a final one.
      */
-    val scopeManager: ScopeManager = ScopeManager(this)
+    var scopeManager: ScopeManager = ScopeManager(this)
 
     /** Backing store of [callNameOccurrences], populated lazily, one entry per [Component]. */
     private val componentCallNameOccurrences = IdentityHashMap<Component, Map<Name, Int>>()
@@ -201,6 +207,7 @@ open class TranslationContext(
             return mostSpecific.firstOrNull()
         }
 
+    @get:JsonIgnore
     override val ctx: TranslationContext
         get() = this
 
@@ -215,5 +222,22 @@ open class TranslationContext(
      */
     internal object EmptyTranslationContext : TranslationContext()
 
-    val executedFrontends = mutableSetOf<LanguageFrontend<*, *>>()
+    /**
+     * The set of language frontends that were executed during translation. These hold parsing state
+     * (handlers, dialects, AST caches) that is not graph metadata and cannot be round-tripped
+     * through JSON (some frontends depend on third-party parser libraries such as Eclipse CDT).
+     * Instead, only the frontend's [Language] is persisted (see [executedFrontendLanguages]) and
+     * the frontend is reinstantiated on deserialization via [Language.newFrontend].
+     */
+    @get:JsonIgnore val executedFrontends = mutableSetOf<LanguageFrontend<*, *>>()
+
+    /**
+     * The [Language] nodes of [executedFrontends], serialized as `@id` references so the frontends
+     * can be reinstantiated on deserialization. Each [Language] is already a [Node] in the graph,
+     * so Jackson emits a bare object-id string rather than a full object. The read path resolves
+     * these ids and calls [Language.newFrontend] (see [relinkTranslationContext]).
+     */
+    @get:JsonProperty("executedFrontendLanguages")
+    val executedFrontendLanguages: List<Language<*>>
+        get() = executedFrontends.map { it.language }
 }

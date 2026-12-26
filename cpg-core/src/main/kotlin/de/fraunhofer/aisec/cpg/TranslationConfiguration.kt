@@ -27,6 +27,7 @@ package de.fraunhofer.aisec.cpg
 
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import com.fasterxml.jackson.databind.annotation.JsonSerialize
 import de.fraunhofer.aisec.cpg.TranslationContext.EmptyTranslationContext
 import de.fraunhofer.aisec.cpg.TranslationResult.Companion.DEFAULT_APPLICATION_NAME
@@ -59,6 +60,7 @@ import org.slf4j.LoggerFactory
  * translation.
  */
 @DoNotPersist
+@JsonDeserialize(builder = TranslationConfiguration.Builder::class)
 class TranslationConfiguration
 private constructor(
     /** Definition of additional symbols, mostly useful for C++. */
@@ -102,8 +104,8 @@ private constructor(
      * files will be excluded from being parsed and processed in the CPG. The blocklist entries
      * always take priority over those in the whitelist.
      */
-    val includeBlocklist: List<Path>,
-    passes: List<List<KClass<out Pass<out Node>>>>,
+    @JsonIgnore val includeBlocklist: List<Path>,
+    registeredPasses: List<List<KClass<out Pass<out Node>>>>,
     /**
      * This map offers the possibility to replace certain passes for specific languages with other
      * passes. It can either be filled with the [Builder.replacePass] or by using the [ReplacePass]
@@ -112,8 +114,12 @@ private constructor(
     @JsonIgnore
     val replacedPasses:
         Map<Pair<KClass<out Pass<out Node>>, KClass<out Language<*>>>, KClass<out Pass<out Node>>>,
-    /** This list contains the files with function summaries which should be considered. */
-    val functionSummaries: DFGFunctionSummaries,
+    /**
+     * The parsed function summaries. This is runtime state built from input files (see
+     * [Builder.registerFunctionSummaries]); it is excluded from JSON directly. The parsed entries
+     * are serialized separately via [functionSummaryEntries] and rebuilt on deserialization.
+     */
+    @JsonIgnore val functionSummaries: DFGFunctionSummaries,
     /** The [Profile]s that are active for this configuration. */
     @JsonIgnore val profiles: List<Profile>,
     languages: Set<KClass<out Language<*>>>,
@@ -208,14 +214,24 @@ private constructor(
             return registeredPasses.flatten()
         }
 
+    /**
+     * The parsed function summary entries, in the same JSON shape the summary input files use (see
+     * [DFGFunctionSummaries.DataflowEntry]). Serialized instead of [functionSummaries] (which is a
+     * runtime object) so the summaries round-trip without the original input files. Deserialized
+     * back through the [Builder] and rebuilt via [DFGFunctionSummaries.fromEntries].
+     */
+    @get:JsonProperty("functionSummaryEntries")
+    val functionSummaryEntries: List<DFGFunctionSummaries.DataflowEntry>
+        get() = functionSummaries.entries
+
     /** This sub configuration object holds all information about inference and smart-guessing. */
     val inferenceConfiguration: InferenceConfiguration
-    val passConfigurations: Map<KClass<out Pass<*>>, PassConfiguration>
+    @JsonIgnore val passConfigurations: Map<KClass<out Pass<*>>, PassConfiguration>
     val frontendConfigurations:
         Map<KClass<out LanguageFrontend<*, *>>, FrontendConfiguration<out LanguageFrontend<*, *>>>
 
     init {
-        this.registeredPasses = passes
+        this.registeredPasses = registeredPasses
         this.languages = languages
         // Make sure to init this AFTER sourceLocations has been set
         this.codeInNodes = codeInNodes
@@ -232,6 +248,7 @@ private constructor(
     }
 
     /** Returns a list of all analyzed files. */
+    @get:JsonIgnore
     val sourceLocations: List<File>
         get() {
             val sourceLocations: MutableList<File> = ArrayList()
@@ -266,10 +283,11 @@ private constructor(
         private val includePaths = mutableListOf<Path>()
         private val includeWhitelist = mutableListOf<Path>()
         private val includeBlocklist = mutableListOf<Path>()
-        private val passes = mutableListOf<KClass<out Pass<*>>>()
+        private val registeredPasses = mutableListOf<KClass<out Pass<*>>>()
         private val replacedPasses =
             mutableMapOf<Pair<KClass<out Pass<*>>, KClass<out Language<*>>>, KClass<out Pass<*>>>()
         private val functionSummaries = mutableListOf<File>()
+        private val functionSummaryEntries = mutableListOf<DFGFunctionSummaries.DataflowEntry>()
         private val profiles = mutableListOf<Profile>()
         private var codeInNodes = true
         private var processAnnotations = false
@@ -461,7 +479,7 @@ private constructor(
 
         /** Register an additional [Pass]. */
         fun registerPass(passType: KClass<out Pass<*>>): Builder {
-            passes.add(passType)
+            registeredPasses.add(passType)
             return this
         }
 
@@ -483,7 +501,7 @@ private constructor(
         }
 
         fun registerFunctionSummaries(vararg functionSummary: File): Builder {
-            this.functionSummaries.addAll(functionSummary)
+            functionSummary.forEach { this.functionSummaries.add(it) }
             return this
         }
 
@@ -828,6 +846,15 @@ private constructor(
             registerReplacedPasses()
             // Explicitly activated profiles come last, so their types and summaries win.
             val activeProfiles = (defaultProfiles() + profiles).distinct()
+            // If deserialized entries are available, restore the summaries directly instead of
+            // re-reading input files (which may not exist on the target machine). The active
+            // profiles are passed so the profile association can be reconstructed.
+            val dfgSummaries =
+                if (functionSummaryEntries.isNotEmpty()) {
+                    DFGFunctionSummaries.fromEntries(functionSummaryEntries, activeProfiles)
+                } else {
+                    DFGFunctionSummaries.fromProfilesAndFiles(activeProfiles, functionSummaries)
+                }
             return TranslationConfiguration(
                 symbols,
                 softwareComponents,
@@ -840,7 +867,7 @@ private constructor(
                 includeBlocklist,
                 orderPasses(),
                 replacedPasses,
-                DFGFunctionSummaries.fromProfilesAndFiles(activeProfiles, functionSummaries),
+                dfgSummaries,
                 activeProfiles,
                 languages,
                 codeInNodes,
@@ -865,10 +892,10 @@ private constructor(
         /** This function reorders passes in order to meet their dependency requirements. */
         @Throws(ConfigurationException::class)
         private fun orderPasses(): List<List<KClass<out Pass<*>>>> {
-            log.info("Passes before enforcing order: {}", passes.map { it.simpleName })
-            val orderingHelper = PassOrderingHelper(passes)
+            log.info("Passes before enforcing order: {}", registeredPasses.map { it.simpleName })
+            val orderingHelper = PassOrderingHelper(registeredPasses)
             log.info(
-                "The following mermaid graph represents the pass dependencies: \n${buildMermaid(passes)}"
+                "The following mermaid graph represents the pass dependencies: \n${buildMermaid(registeredPasses)}"
             )
 
             return orderingHelper.order()
