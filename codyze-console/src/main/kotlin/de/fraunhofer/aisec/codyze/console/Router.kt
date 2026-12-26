@@ -459,11 +459,7 @@ private suspend inline fun <reified T : Any> RoutingContext.respondForTranslatio
 }
 
 /** Chat and MCP routes — only registered when [ChatService] is available. */
-/**
- * The routes of the AI chat. [onToolsRan] is called after requests that ran tools, which can change
- * the graph, e.g. by adding concepts.
- */
-fun Route.chatRoutes(chatService: ChatService, onToolsRan: () -> Unit = {}) {
+fun Route.chatRoutes(chatService: ChatService) {
     route("/api/chat") {
         post {
             val request = call.receive<ChatRequestJSON>()
@@ -486,8 +482,6 @@ fun Route.chatRoutes(chatService: ChatService, onToolsRan: () -> Unit = {}) {
                         write("data: ERROR: ${e.message}\n\n")
                         flush()
                     } catch (ignored: Exception) {}
-                } finally {
-                    onToolsRan()
                 }
             }
         }
@@ -517,7 +511,6 @@ fun Route.chatRoutes(chatService: ChatService, onToolsRan: () -> Unit = {}) {
                 call.parameters["toolName"] ?: return@post call.respond(HttpStatusCode.BadRequest)
             val body = call.receive<JsonObject>()
             val result = chatService.callTool(toolName, body)
-            onToolsRan()
             call.respond(result)
         }
 

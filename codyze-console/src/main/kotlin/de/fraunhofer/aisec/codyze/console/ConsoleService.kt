@@ -92,7 +92,7 @@ class ConsoleService {
     @Volatile private var nodeIndex: Map<Uuid, Node>? = null
 
     // Cached statement graphs keyed by (enclosingStatement.id, direction, hops); cleared on
-    // reanalysis, when concepts are added and after a chat, whose tools can add concepts
+    // reanalysis and when concepts are added
     private val sliceCache =
         ConcurrentHashMap<Triple<Uuid, SliceDirection, Int>, StatementGraphJSON>()
 
@@ -300,8 +300,6 @@ class ConsoleService {
                 .toMap()
         )
     }
-
-    fun clearSliceCache() = sliceCache.clear()
 
     /**
      * Returns the graph of statements of the slice of the program dependence graph around the node
