@@ -128,7 +128,7 @@ fun Application.configureRouting(service: ConsoleService, chatService: ChatServi
         // Chat routes are only reachable when an LLM provider is configured (see
         // ChatService.createIfConfigExist), so chatService won't be null.
         if (chatService != null) {
-            chatRoutes(chatService)
+            chatRoutes(chatService, service::clearSliceCache)
         }
         frontendRoutes()
     }

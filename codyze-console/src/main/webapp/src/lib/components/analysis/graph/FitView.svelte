@@ -9,6 +9,8 @@
 
   $effect(() => {
     void trigger;
-    tick().then(() => fitView({ padding: 0.12, maxZoom: 1, duration: 200 }));
+    // The minimap and the controls cover the bottom of the view
+    const padding = { x: 0.12, top: 0.12, bottom: '120px' } as const;
+    tick().then(() => fitView({ padding, maxZoom: 1, duration: 200 }));
   });
 </script>

@@ -435,15 +435,15 @@
       {
         id: 'graph-backward',
         category: 'Graph',
-        label: `PDG: What affects this?${slicePreview(sliceCounts?.backward)}`,
-        disabledReason: noSelection ?? graphDisabledReason(sliceCounts?.backward),
+        label: `PDG: What affects this?${slicePreview(sliceCounts, 'backward')}`,
+        disabledReason: noSelection ?? graphDisabledReason(sliceCounts, 'backward'),
         run: () => details && graph.show(details.node.id, 'BACKWARD')
       },
       {
         id: 'graph-forward',
         category: 'Graph',
-        label: `PDG: What does this affect?${slicePreview(sliceCounts?.forward)}`,
-        disabledReason: noSelection ?? graphDisabledReason(sliceCounts?.forward),
+        label: `PDG: What does this affect?${slicePreview(sliceCounts, 'forward')}`,
+        disabledReason: noSelection ?? graphDisabledReason(sliceCounts, 'forward'),
         run: () => details && graph.show(details.node.id, 'FORWARD')
       },
       {
@@ -645,17 +645,28 @@
       .catch(() => {});
   });
 
-  function slicePreview(count: number | undefined): string {
-    return count === undefined
-      ? ''
-      : count > 0
-        ? ` · ${count} ${count === 1 ? 'statement' : 'statements'}`
-        : '';
+  /** What the graph of a direction contains, e.g. `3 statements`, or `undefined` if nothing. */
+  function sliceSize(
+    counts: SliceCountsJSON | null,
+    direction: 'backward' | 'forward'
+  ): string | undefined {
+    if (!counts) return undefined;
+    const count = counts[direction];
+    if (count > 0) return `${count} ${count === 1 ? 'statement' : 'statements'}`;
+    return counts[`${direction}Outside`] > 0 ? 'outside only' : undefined;
   }
 
-  function graphDisabledReason(count: number | undefined): string | undefined {
+  function slicePreview(counts: SliceCountsJSON | null, direction: 'backward' | 'forward') {
+    const size = sliceSize(counts, direction);
+    return size ? ` · ${size}` : '';
+  }
+
+  function graphDisabledReason(
+    counts: SliceCountsJSON | null,
+    direction: 'backward' | 'forward'
+  ): string | undefined {
     if (!dependenceGraphs) return 'No PDG in this analysis';
-    return count === 0 ? 'None in this function' : undefined;
+    return counts && !sliceSize(counts, direction) ? 'None in this function' : undefined;
   }
 
   // The statement of the slice a node belongs to: the statement itself, or the innermost one that
@@ -751,24 +762,18 @@
   const codeMenuItems = $derived.by((): ContextMenuItem[] => {
     if (!codeMenu) return [];
     const { details, counts } = codeMenu;
-    const size = (count: number | undefined) =>
-      count === undefined
-        ? undefined
-        : count > 0
-          ? `${count} ${count === 1 ? 'statement' : 'statements'}`
-          : undefined;
     const hasCallees = details.callTargets.length > 0 || details.callees.length > 0;
     return [
       {
         label: 'PDG: What affects this?',
-        hint: size(counts?.backward),
-        disabledReason: graphDisabledReason(counts?.backward),
+        hint: sliceSize(counts, 'backward'),
+        disabledReason: graphDisabledReason(counts, 'backward'),
         run: () => graph.show(details.node.id, 'BACKWARD')
       },
       {
         label: 'PDG: What does this affect?',
-        hint: size(counts?.forward),
-        disabledReason: graphDisabledReason(counts?.forward),
+        hint: sliceSize(counts, 'forward'),
+        disabledReason: graphDisabledReason(counts, 'forward'),
         run: () => graph.show(details.node.id, 'FORWARD')
       },
       {

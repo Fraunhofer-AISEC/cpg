@@ -26,7 +26,9 @@
 package de.fraunhofer.aisec.cpg.serialization
 
 import de.fraunhofer.aisec.cpg.graph.*
+import de.fraunhofer.aisec.cpg.graph.declarations.Field
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
+import de.fraunhofer.aisec.cpg.graph.declarations.Method
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ControlDependence
@@ -38,6 +40,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
 import de.fraunhofer.aisec.cpg.graph.expressions.Label
 import de.fraunhofer.aisec.cpg.graph.expressions.Loop
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberAccess
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.expressions.Switch
 import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized
@@ -158,8 +161,15 @@ fun Node.isBodyOf(parent: Node): Boolean =
         else -> false
     }
 
+/**
+ * The function a node is in. An overlay, e.g. a concept, is not part of the AST and is where its
+ * underlying node is.
+ */
 private val Node.sliceFunction: Function?
-    get() = this as? Function ?: firstParentOrNull<Function>()
+    get() {
+        val node = (this as? OverlayNode)?.underlyingNode ?: this
+        return node as? Function ?: node.firstParentOrNull<Function>()
+    }
 
 /** The name a value has at [node], e.g. of the variable it is read from or written to. */
 private fun valueName(node: Node): Name? =
@@ -260,6 +270,34 @@ private class SliceCollector(
             else -> true
         }
 
+    /**
+     * Whether [next], reached backward from [node], is a declaration that says nothing about the
+     * value at [node]:
+     * - an analyzed function invoked there: the call is followed into it. A function without a body
+     *   stays, it is where the slice leaves the analyzed code.
+     * - a field without an initial value, accessed on a variable other than the receiver: the
+     *   dependence on that variable covers it.
+     */
+    private fun isUninformative(node: Node, next: Node): Boolean {
+        if (direction != SliceDirection.BACKWARD || next in nodes) return false
+        return when (next) {
+            is Function -> {
+                val call = node as? Call ?: (node.astParent as? Call)?.takeIf { it.callee === node }
+                call != null &&
+                    call.invokes.any { it === next } &&
+                    (next.definition ?: next).hasBody()
+            }
+            is Field -> {
+                val base = (node as? MemberAccess)?.base as? Reference
+                val value = base?.takeIf { it !is MemberAccess }?.refersTo as? ValueDeclaration
+                value != null &&
+                    (value.astParent as? Method)?.receiver !== value &&
+                    next.initializer == null
+            }
+            else -> false
+        }
+    }
+
     /** Adds the dependence between [current] and [next], oriented in the direction of the slice. */
     private fun addDependence(
         current: Node,
@@ -309,6 +347,17 @@ private class SliceCollector(
             for ((next, edge, context) in steps) {
                 val type = (edge as? ProgramDependence)?.dependence ?: DependenceType.DATA
                 if (state.origin == null && !follows(state.node, type)) continue
+                if (isUninformative(state.node, next)) continue
+                // The function of the slice as the target of its return values: the returns are in
+                // the slice already
+                if (
+                    direction == SliceDirection.FORWARD &&
+                        next === function &&
+                        next !in nodes &&
+                        context.callStack.isEmpty()
+                ) {
+                    continue
+                }
                 addDependence(
                     state.node,
                     next,

@@ -118,6 +118,17 @@ class WorkbenchDemoIntegrationTest {
             "edges: ${backward.edges}",
         )
         assertTrue(getKey.external, "get_key should be marked as external")
+        // encrypt is analyzed, so it is not shown as a place where the slice leaves the function
+        val stubs = backward.nodes.filter { it.kind == StatementKind.STUB }
+        assertTrue(
+            stubs.none { it.node.code.startsWith("void encrypt") || "int encrypt" in it.node.code },
+            "stubs: ${stubs.map { it.node.code }}",
+        )
+        // Concepts belong to the statement they are attached to, and fields say nothing
+        assertTrue(
+            stubs.none { it.node.code.startsWith("get_key(") || it.node.code == "secure" },
+            "stubs: ${stubs.map { it.node.code }}",
+        )
         // The initializer of a variable is part of its declaration, not a statement of its own
         val keyLine = regionOf(mainFile, "char *key = get_key(&cfg)").startLine
         val atKeyLine =

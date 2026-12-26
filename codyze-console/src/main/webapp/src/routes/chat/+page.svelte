@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clearGraphCache } from '$lib/graph';
   import type { PageProps } from './$types';
   import type {
     ChatMessage,
@@ -273,6 +274,7 @@
             timestamp: new Date()
           }
         ];
+        clearGraphCache();
         isLoading = false;
         streamingContent = '';
       },
@@ -301,6 +303,8 @@
             }
           ];
         }
+        // The tools of the agent can add concepts, which changes the graphs
+        clearGraphCache();
         isLoading = false;
         streamingContent = '';
         streamingReasoning = '';

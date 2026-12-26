@@ -403,7 +403,7 @@ class StatementGraphTest {
         }
 
     @Test
-    fun testSliceCountsIncludesBoundaryStubs(): Unit =
+    fun testSliceCountsSeparateStubsFromStatements(): Unit =
         with(frontend) {
             val param = newParameter("p").apply { location = lines(5) }
             val callee =
@@ -431,8 +431,10 @@ class StatementGraphTest {
 
             addDataDependence(callerArg, param)
 
-            val counts = sliceCounts(param, hops = 2)
-            assertEquals(1, counts.backward)
+            val counts = sliceCounts { statementGraph(param, it, hops = 2) }
+            assertEquals(0, counts.backward)
+            assertEquals(1, counts.backwardOutside)
             assertEquals(0, counts.forward)
+            assertEquals(0, counts.forwardOutside)
         }
 }

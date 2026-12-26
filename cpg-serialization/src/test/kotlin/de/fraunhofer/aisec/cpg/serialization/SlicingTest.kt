@@ -31,6 +31,7 @@ import de.fraunhofer.aisec.cpg.frontends.singleTranslationUnit
 import de.fraunhofer.aisec.cpg.frontends.testFrontend
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.Node
+import de.fraunhofer.aisec.cpg.graph.OverlayNode
 import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextIn
 import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextOut
 import de.fraunhofer.aisec.cpg.graph.edges.flows.ContextSensitiveDataflow
@@ -570,6 +571,141 @@ class SlicingTest {
         }
 
     /**
+     * The dependence of a call on the function it invokes is left out if that function is analyzed,
+     * and kept if it has no body.
+     *
+     * ```
+     * fun analyzed() {}
+     * fun external()               // no body
+     * fun main() {
+     *   analyzed()                 // slice backward from each call
+     *   external()
+     * }
+     * ```
+     */
+    @Test
+    fun testBackwardSliceOnlyKeepsCalledFunctionsWithoutBody(): Unit =
+        with(frontend) {
+            val analyzed = newFunction("analyzed").apply { body = newBlock() }
+            val external = newFunction("external")
+            val analyzedCall = newCall(newReference("analyzed")).apply { invokeEdges += analyzed }
+            val externalCall = newCall(newReference("external")).apply { invokeEdges += external }
+            val main =
+                newFunction("main").apply {
+                    body =
+                        newBlock().apply {
+                            statements += analyzedCall
+                            statements += externalCall
+                        }
+                }
+            newTranslationUnit("test").apply {
+                declarations += analyzed
+                declarations += external
+                declarations += main
+            }
+            dataFlow(analyzed, analyzedCall.callee)
+            dataFlow(analyzedCall.callee, analyzedCall)
+            dataFlow(external, externalCall.callee)
+            dataFlow(externalCall.callee, externalCall)
+
+            val analyzedSlice = analyzedCall.slice(SliceDirection.BACKWARD)
+            assertTrue(analyzedSlice.boundary.isEmpty())
+            assertTrue(analyzed !in analyzedSlice.nodes)
+
+            val externalSlice = externalCall.slice(SliceDirection.BACKWARD)
+            assertEquals(setOf<Node>(external), externalSlice.boundary)
+        }
+
+    /**
+     * An overlay is part of the function of its underlying node, and a function is not affected by
+     * what it returns.
+     *
+     * ```
+     * fun f() {
+     *   val x = 1        // an overlay of x affects the use of x
+     *   return x
+     * }
+     * ```
+     */
+    @Test
+    fun testSliceWithOverlayAndReturn(): Unit =
+        with(frontend) {
+            val x = newVariable("x")
+            val use = newReference("x").apply { refersTo = x }
+            val returnStatement = newReturn().apply { returnValues = mutableListOf(use) }
+            val f =
+                newFunction("f").apply {
+                    body =
+                        newBlock().apply {
+                            statements += newDeclarationStatement().apply { declarations += x }
+                            statements += returnStatement
+                        }
+                }
+            newTranslationUnit("test").apply { declarations += f }
+            val overlay = TestOverlay().apply { underlyingNode = x }
+            dataFlow(overlay, use)
+            dataFlow(use, returnStatement)
+            dataFlow(returnStatement, f)
+
+            val backward = use.slice(SliceDirection.BACKWARD)
+            assertTrue(overlay in backward.nodes)
+            assertTrue(backward.boundary.isEmpty())
+
+            val forward = use.slice(SliceDirection.FORWARD)
+            assertTrue(returnStatement in forward.nodes)
+            assertTrue(f !in forward.nodes)
+        }
+
+    /**
+     * A field without an initial value is left out if it is accessed on a variable, which the slice
+     * depends on anyway.
+     *
+     * ```
+     * struct S { int plain; int initialized = 1; };
+     * fun f(S s) {
+     *   s.plain            // slice backward from each access
+     *   s.initialized
+     * }
+     * ```
+     */
+    @Test
+    fun testBackwardSliceSkipsFieldsWithoutInitialValue(): Unit =
+        with(frontend) {
+            val plain = newField("plain")
+            val initialized = newField("initialized").apply { initializer = newLiteral(1) }
+            val s = newParameter("s")
+            fun access(name: String) =
+                newMemberAccess(name, newReference("s").apply { refersTo = s })
+            val plainAccess = access("plain")
+            val initializedAccess = access("initialized")
+            val f =
+                newFunction("f").apply {
+                    parameters += s
+                    body =
+                        newBlock().apply {
+                            statements += plainAccess
+                            statements += initializedAccess
+                        }
+                }
+            newTranslationUnit("test").apply {
+                declarations +=
+                    newRecord("S", "struct").apply {
+                        fields += plain
+                        fields += initialized
+                    }
+                declarations += f
+            }
+            dataFlow(plain, plainAccess)
+            dataFlow(initialized, initializedAccess)
+
+            assertTrue(plainAccess.slice(SliceDirection.BACKWARD).boundary.isEmpty())
+            assertEquals(
+                setOf<Node>(initialized),
+                initializedAccess.slice(SliceDirection.BACKWARD).boundary,
+            )
+        }
+
+    /**
      * The slice stops and is truncated when the traversal has used up its budget of states.
      *
      * ```
@@ -638,3 +774,6 @@ class SlicingTest {
             assertFalse(json.truncated)
         }
 }
+
+/** An overlay without a meaning of its own. */
+private class TestOverlay : OverlayNode()

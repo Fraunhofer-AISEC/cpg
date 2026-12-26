@@ -92,7 +92,7 @@ class ConsoleService {
     @Volatile private var nodeIndex: Map<Uuid, Node>? = null
 
     // Cached statement graphs keyed by (enclosingStatement.id, direction, hops); cleared on
-    // reanalysis and when concepts are added
+    // reanalysis, when concepts are added and after a chat, whose tools can add concepts
     private val sliceCache =
         ConcurrentHashMap<Triple<Uuid, SliceDirection, Int>, StatementGraphJSON>()
 
@@ -301,6 +301,8 @@ class ConsoleService {
         )
     }
 
+    fun clearSliceCache() = sliceCache.clear()
+
     /**
      * Returns the graph of statements of the slice of the program dependence graph around the node
      * with the given ID (see [statementGraph]), or `null` if there is no such node. Results are
@@ -322,17 +324,11 @@ class ConsoleService {
     fun getSliceCounts(nodeId: String, hops: Int): SliceCountsJSON? {
         val node = findNode(nodeId) ?: return null
         val statement = node.enclosingStatement()
-        fun count(direction: SliceDirection) =
-            sliceCache
-                .computeIfAbsent(Triple(statement.id, direction, hops)) {
-                    statementGraph(statement, direction, hops)
-                }
-                .nodes
-                .size - 1
-        return SliceCountsJSON(
-            backward = count(SliceDirection.BACKWARD),
-            forward = count(SliceDirection.FORWARD),
-        )
+        return sliceCounts { direction ->
+            sliceCache.computeIfAbsent(Triple(statement.id, direction, hops)) {
+                statementGraph(statement, direction, hops)
+            }
+        }
     }
 
     /** Returns the node (or overlay) with the given ID, using [nodeIndex]. */

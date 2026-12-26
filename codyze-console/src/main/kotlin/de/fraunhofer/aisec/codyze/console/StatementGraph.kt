@@ -26,6 +26,7 @@
 package de.fraunhofer.aisec.codyze.console
 
 import de.fraunhofer.aisec.cpg.graph.*
+import de.fraunhofer.aisec.cpg.graph.OverlayNode
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.Operation
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
@@ -89,10 +90,11 @@ private fun Node.isStatementIn(parent: Node): Boolean =
  * statement whose subtree contains it without a statement in between: the condition of an if or a
  * loop (and the initializer and iteration of a for loop) belongs to it, while its body consists of
  * statements of their own. Likewise, a variable and its initializer belong to the statement that
- * declares it, and the parameters of a function to the function, its header.
+ * declares it, and the parameters of a function to the function, its header. An overlay, e.g. a
+ * concept, belongs to the statement of its underlying node.
  */
 fun Node.enclosingStatement(): Node {
-    var current: Node = this
+    var current: Node = (this as? OverlayNode)?.underlyingNode ?: this
     while (true) {
         val parent = current.astParent ?: return current
         when {
@@ -348,11 +350,16 @@ private class StatementDependence(
 fun statementGraph(root: Node, direction: SliceDirection, hops: Int): StatementGraphJSON =
     root.enclosingStatement().slice(direction).toStatementGraph(hops)
 
-/** The number of statements in the graphs of [root] in each direction, without its own. */
-fun sliceCounts(root: Node, hops: Int): SliceCountsJSON {
-    fun count(direction: SliceDirection) = statementGraph(root, direction, hops).nodes.size - 1
+/** The counts of the graphs of both directions. [graph] provides the graph of a direction. */
+fun sliceCounts(graph: (SliceDirection) -> StatementGraphJSON): SliceCountsJSON {
+    val backward = graph(SliceDirection.BACKWARD).nodes
+    val forward = graph(SliceDirection.FORWARD).nodes
+    fun List<StatementJSON>.statements() = count { it.kind != StatementKind.STUB } - 1
+    fun List<StatementJSON>.outside() = count { it.kind == StatementKind.STUB }
     return SliceCountsJSON(
-        backward = count(SliceDirection.BACKWARD),
-        forward = count(SliceDirection.FORWARD),
+        backward = backward.statements(),
+        forward = forward.statements(),
+        backwardOutside = backward.outside(),
+        forwardOutside = forward.outside(),
     )
 }

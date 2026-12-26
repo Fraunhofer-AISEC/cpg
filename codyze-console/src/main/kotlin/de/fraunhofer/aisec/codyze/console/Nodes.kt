@@ -814,5 +814,14 @@ data class StatementGraphJSON(
     val truncated: Boolean,
 )
 
-/** How many statements around a statement are affected by it or affect it, without itself. */
-@Serializable data class SliceCountsJSON(val backward: Int, val forward: Int)
+/**
+ * How many statements around a statement affect it ([backward]) or are affected by it ([forward]),
+ * without itself, and how many places outside of its function the slice leads to in each direction.
+ */
+@Serializable
+data class SliceCountsJSON(
+    val backward: Int,
+    val forward: Int,
+    val backwardOutside: Int,
+    val forwardOutside: Int,
+)

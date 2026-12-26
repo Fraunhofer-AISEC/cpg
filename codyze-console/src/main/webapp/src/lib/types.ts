@@ -531,8 +531,13 @@ export interface StatementGraphJSON {
   truncated: boolean;
 }
 
-/** How many statements around a statement are affected by it or affect it. */
+/**
+ * How many statements around a statement affect it or are affected by it, and how many places
+ * outside of its function its slice leads to in each direction.
+ */
 export interface SliceCountsJSON {
   backward: number;
   forward: number;
+  backwardOutside: number;
+  forwardOutside: number;
 }

@@ -617,6 +617,6 @@ class ApplicationTest {
         // Slice counts succeed for a known node
         val counts = client.get("/api/nodes/${open.id}/slice-counts?hops=2")
         assertEquals(HttpStatusCode.OK, counts.status)
-        assertEquals(SliceCountsJSON(backward = 0, forward = 0), counts.body<SliceCountsJSON>())
+        assertEquals(SliceCountsJSON(0, 0, 0, 0), counts.body<SliceCountsJSON>())
     }
 }
