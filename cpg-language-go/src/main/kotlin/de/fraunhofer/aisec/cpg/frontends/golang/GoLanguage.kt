@@ -143,6 +143,28 @@ open class GoLanguage :
             "unsafe.IntegerType" to ObjectType("unsafe.IntegerType", listOf(), false, this),
         )
 
+    /**
+     * Interfaces, maps, channels and function values refer to other memory (slices already are
+     * [PointerType]s, see [GoLanguageFrontend.typeOf]): an `io.Reader` that is passed to `io.Copy`
+     * is read from, not copied. A named type (e.g. `type Handler func(int)`) has the semantics of
+     * its underlying type.
+     */
+    override fun hasReferenceSemantics(type: Type): Boolean {
+        val underlying = type.underlyingType
+        // isInterface, isMap and isChannel check the named type's own record and name, not those
+        // of its underlying type
+        if (underlying != null && underlying !== type && hasReferenceSemantics(underlying)) {
+            return true
+        }
+        return type.isInterface ||
+            type.isMap ||
+            type.isChannel ||
+            type is FunctionType ||
+            // Anonymous interfaces (see GoLanguageFrontend.typeOf) and the built-in interfaces
+            type.name.localName.startsWith(ANONYMOUS_INTERFACE_PREFIX) ||
+            type.name.toString() in builtinInterfaces
+    }
+
     override fun tryCast(
         type: Type,
         targetType: Type,
@@ -321,6 +343,9 @@ open class GoLanguage :
     }
 
     companion object {
+        /** The built-in interfaces, which are plain [ObjectType]s without an interface record. */
+        private val builtinInterfaces = setOf("any", "error")
+
         /**
          * Maps a Go identifier onto the canonical [Visibility]. Go has no access-control keywords:
          * the visibility of a declaration is derived solely from the casing of its identifier (see

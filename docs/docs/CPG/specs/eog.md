@@ -447,11 +447,15 @@ flowchart LR
 ## Break
 The execution continues after a node associated to a `Breakable` scope, e.g. `While`or `Switch`. This is not necessarily the closest enclosing node of this type, the `Break` may contain a label specifying the exact outer node.
 
+If a `Break` carries a value, its `expr` is evaluated before the `Break`. A `Break` with `isYield = true` targets the nearest enclosing switch expression, skipping intervening loops, switch statements and `try` blocks.
+
 Scheme:
 ```mermaid
 flowchart LR
   classDef outer fill:#fff,stroke:#ddd,stroke-dasharray:5 5;
-  prev:::outer --EOG--> parent
+  prev:::outer --EOG--> child["expr"]
+  child --EOG--> parent
+  prev --without expr--> parent
   parent(["Break"]) --EOG--> nextAfterBreakableContext:::outer
 ```
 
@@ -795,7 +799,11 @@ flowchart LR
 ```
 
 ## Switch
-This is a switch statement where the evaluation of a `selector` decides the entry point in a large block of code. `Cases` serve as entry points and `Breaks` are needed to prevent all cases after the entry to be evaluated.
+This is a switch statement or expression where the evaluation of a `selector` decides the entry point in a large block of code. `Cases` serve as entry points and `Breaks` prevent fallthrough to subsequent cases.
+
+For arms that do not allow fallthrough, frontends must end each arm with an exit, adding an implicit `Break` if needed.
+
+For a `Switch` with `usedAsExpression = true`, the EOG assumes all cases are covered and adds no path for an unmatched `selector`. Frontends must model such a path explicitly if the language permits it, for example with a `Default`.
 
 Note: The `selector` may be enclosed in a declaration. In this case, the EOG will not contain a selector but rather a declaration of a variable where the `initializer` serves as switch selector. Uses of one or the other are currently mutually exclusive.
 

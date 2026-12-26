@@ -32,9 +32,20 @@ import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
 import de.fraunhofer.aisec.cpg.graph.edges.edges
 import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
 import de.fraunhofer.aisec.cpg.graph.scopes.Scope
+import de.fraunhofer.aisec.cpg.passes.Pass
+import de.fraunhofer.aisec.cpg.passes.SymbolResolver
+import de.fraunhofer.aisec.cpg.passes.inference.DFGFunctionSummaries
+import de.fraunhofer.aisec.cpg.project.Architecture
+import de.fraunhofer.aisec.cpg.project.OperatingSystem
+import de.fraunhofer.aisec.cpg.project.TargetEnvironment
 import de.fraunhofer.aisec.cpg.test.GraphExamples
+import java.io.File
+import java.nio.file.Path
+import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -168,6 +179,222 @@ class JacksonSerializerTest {
             scopesWithGlobal(original),
             scopesWithGlobal(restored),
             "The restored scope tree should preserve the parent chains reaching a global scope.",
+        )
+    }
+
+    /**
+     * The [TranslationConfiguration] is serialized via [TranslationResult.finalCtx] and read back
+     * through its [TranslationConfiguration.Builder]. This verifies that non-default config values
+     * survive the round trip and that a usable, non-null [TranslationManager] carrying the restored
+     * config is rebuilt on deserialization — a prerequisite for continuing translation (e.g. via
+     * [TranslationManager.addSource]) on a deserialized result.
+     */
+    @Test
+    fun testRoundTripPreservesConfigAndRebuildsManager() {
+        val config =
+            TranslationConfiguration.builder()
+                .registerLanguage<TestLanguage>()
+                .failOnError(true)
+                .loadIncludes(true)
+                .codeInNodes(false)
+                .build()
+        val original = GraphExamples.getShortcutClass(config)
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredConfig = restored.finalCtx.config
+
+        assertEquals(true, restoredConfig.failOnError)
+        assertEquals(true, restoredConfig.loadIncludes)
+        assertEquals(false, restoredConfig.codeInNodes)
+
+        assertNotNull(restored.translationManager, "translationManager must not be null")
+        assertFalse(
+            restored.translationManager.isCancelled(),
+            "a freshly built manager must not be cancelled",
+        )
+        assertEquals(
+            restoredConfig,
+            restored.translationManager.config,
+            "the restored manager must carry the restored config",
+        )
+    }
+
+    /**
+     * Function summaries registered via
+     * [TranslationConfiguration.Builder.registerFunctionSummaries] are parsed into a
+     * [DFGFunctionSummaries] cache. This verifies that the parsed entries survive the round trip:
+     * the config is serialized with its [functionSummaryEntries] and rebuilt on deserialization via
+     * [DFGFunctionSummaries.fromEntries], without the original input files.
+     */
+    @Test
+    fun testRoundTripPreservesFunctionSummaries() {
+        val config =
+            TranslationConfiguration.builder()
+                .registerLanguage<TestLanguage>()
+                .registerFunctionSummaries(File("src/test/resources/function-dfg.json"))
+                .build()
+        val originalEntries = config.functionSummaries.entries
+        assertTrue(originalEntries.isNotEmpty(), "The test data should contain summaries.")
+
+        val original = GraphExamples.getShortcutClass(config)
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredEntries = restored.finalCtx.config.functionSummaries.entries
+
+        assertEquals(
+            originalEntries.size,
+            restoredEntries.size,
+            "The restored config should contain the same number of summary entries.",
+        )
+        assertEquals(
+            originalEntries.toSet(),
+            restoredEntries.toSet(),
+            "The restored function summary entries should match the original ones.",
+        )
+    }
+
+    // -------------------------------------------------------------------------------------------
+    // Config field round-trip: Path, Regex, KClass, Uuid
+    // -------------------------------------------------------------------------------------------
+
+    /**
+     * [TranslationConfiguration] fields of type [Path] ([includePaths], [includeWhitelist]) and the
+     * [TargetEnvironment.sysroot] must survive the round trip. This exercises [PathSerializer] /
+     * [PathDeserializer].
+     */
+    @Test
+    fun testRoundTripPreservesPaths() {
+        val config =
+            TranslationConfiguration.builder()
+                .registerLanguage<TestLanguage>()
+                .includePath("/usr/include")
+                .includePath("/opt/local/include")
+                .includeWhitelist("/usr/include/stdio.h")
+                .targetEnvironment(
+                    TargetEnvironment(
+                        os = OperatingSystem.LINUX,
+                        architecture = Architecture.X86_64,
+                        env = emptyMap(),
+                        sysroot = Path.of("/sysroot"),
+                    )
+                )
+                .build()
+        val original = GraphExamples.getShortcutClass(config)
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredConfig = restored.finalCtx.config
+
+        assertEquals(
+            listOf(Path.of("/usr/include"), Path.of("/opt/local/include")),
+            restoredConfig.includePaths,
+            "includePaths must survive the round trip",
+        )
+        assertEquals(
+            listOf(Path.of("/usr/include/stdio.h")),
+            restoredConfig.includeWhitelist,
+            "includeWhitelist must survive the round trip",
+        )
+        assertEquals(
+            Path.of("/sysroot"),
+            restoredConfig.targetEnvironment.sysroot,
+            "sysroot must survive the round trip",
+        )
+    }
+
+    /**
+     * [TranslationConfiguration.exclusionPatternsByRegex] must survive the round trip. This
+     * exercises [RegexSerializer] / [RegexDeserializer].
+     */
+    @Test
+    fun testRoundTripPreservesRegexPatterns() {
+        val config =
+            TranslationConfiguration.builder()
+                .registerLanguage<TestLanguage>()
+                .exclusionPatterns(Regex("^test_.*"), Regex(".*\\.tmp$"))
+                .build()
+        val original = GraphExamples.getShortcutClass(config)
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredConfig = restored.finalCtx.config
+
+        assertEquals(
+            listOf("^test_.*", ".*\\.tmp$"),
+            restoredConfig.exclusionPatternsByRegex.map { it.pattern },
+            "Regex patterns must survive the round trip",
+        )
+    }
+
+    /**
+     * [TranslationConfiguration.flatRegisteredPasses] is a `List<KClass<out Pass<*>>>` serialized
+     * via [KClassSerializer] and deserialized via [KClassDeserializer]. This verifies that the pass
+     * class list survives the round trip.
+     */
+    @Test
+    fun testRoundTripPreservesRegisteredPasses() {
+        val config =
+            TranslationConfiguration.builder()
+                .registerLanguage<TestLanguage>()
+                .defaultPasses()
+                .build()
+        val originalPasses = config.flatRegisteredPasses
+        assertTrue(originalPasses.isNotEmpty(), "Default passes should be non-empty")
+
+        val original = GraphExamples.getShortcutClass(config)
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredPasses = restored.finalCtx.config.flatRegisteredPasses
+
+        assertEquals(
+            originalPasses.map { it.qualifiedName },
+            restoredPasses.map { it.qualifiedName },
+            "Registered pass classes must survive the round trip",
+        )
+    }
+
+    /**
+     * [TranslationResult.dirtyNodes] is an `IdentityHashMap<Node, MutableList<KClass<out
+     * Pass<*>>>>`. This test verifies that node keys are resolved via [resolveNodeMap] and KClass
+     * values via [KClassDeserializer], covering both paths.
+     */
+    @Test
+    fun testRoundTripDirtyNodesKClassValues() {
+        val original = GraphExamples.getShortcutClass(minimalConfig())
+        val dirtyNode = original.allChildrenWithOverlays<Node>().first()
+        original.markDirty(dirtyNode, SymbolResolver::class)
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredNode =
+            restored.allChildrenWithOverlays<Node>().first { node: Node ->
+                node.name.toString() == dirtyNode.name.toString()
+            }
+
+        assertEquals(1, restored.dirtyNodes.size, "dirtyNodes must have exactly one key")
+        assertTrue(restored.dirtyNodes.containsKey(restoredNode), "dirty node must be a key")
+        val restoredPasses = restored.dirtyNodes[restoredNode]
+        assertEquals(
+            listOf<KClass<out Pass<*>>>(SymbolResolver::class),
+            restoredPasses?.toList(),
+            "KClass dirty-pass values must survive the round trip",
+        )
+    }
+
+    /**
+     * [Node.id] is a computed [Uuid] derived from [Node.hashCode] and the parent's id. It is
+     * serialized as a JSON object (`READ_ONLY` access), but on deserialization it is recomputed
+     * from the graph structure rather than read from the JSON. This test verifies that the
+     * recomputed ids match the originals, confirming the graph structure is faithfully restored.
+     */
+    @Test
+    fun testRoundTripPreservesNodeIds() {
+        val original = GraphExamples.getShortcutClass(minimalConfig())
+        val restored = deserializeFromJson(serializeToJson(original))
+
+        val origIds = original.allChildrenWithOverlays<Node>().map { it.id.toString() }.toSet()
+        val restIds = restored.allChildrenWithOverlays<Node>().map { it.id.toString() }.toSet()
+
+        assertEquals(
+            origIds,
+            restIds,
+            "Node Uuid ids must match after round trip (recomputed from structure)",
         )
     }
 }

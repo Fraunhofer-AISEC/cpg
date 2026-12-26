@@ -60,18 +60,55 @@ class TranslationResult
 @JvmOverloads
 constructor(
     /**
-     * A reference to our [TranslationManager]. Exposed so that callers holding only a
-     * [TranslationResult] can still reach [TranslationManager.addSource] without separately keeping
-     * track of the [TranslationManager] that produced it.
-     */
-    @DoNotPersist @get:JsonIgnore val translationManager: TranslationManager? = null,
-    /**
      * The final [TranslationContext] of this translation result. Currently, for parallel
      * processing, we are creating one translation context for each parsed file (containing a
      * dedicated [ScopeManager] each). This property will contain the final, merged context.
      */
-    var finalCtx: TranslationContext = TranslationContext(),
+    var finalCtx: TranslationContext = TranslationContext()
 ) : AstNode(), StatisticsHolder, ContextProvider {
+    /**
+     * Backing field for [translationManager]. Null until the manager is set (via the secondary
+     * constructor or by the deserializer) or lazily created on first access.
+     */
+    @field:JsonIgnore private var _translationManager: TranslationManager? = null
+
+    /**
+     * A reference to our [TranslationManager]. Exposed so that callers holding only a
+     * [TranslationResult] can still reach [TranslationManager.addSource] without separately keeping
+     * track of the [TranslationManager] that produced it.
+     *
+     * Lazily initialized and thread-safe: if accessed before being set — e.g. during
+     * deserialization, before Phase 5 of [de.fraunhofer.aisec.cpg.persistence.deserializeFromJson]
+     * sets it — a fresh manager is created on first access (under `synchronized`), built from
+     * [finalCtx.config] so it matches the result's own config, and cached. For a normally analyzed
+     * result the manager is set by [TranslationManager.analyze]. For a deserialized result it is
+     * rebuilt from the restored [TranslationConfiguration] (serialized via [finalCtx]). The field
+     * is excluded from JSON itself — the manager is runtime state.
+     *
+     * Note: [isCancelled] reads the backing field directly and does not trigger lazy creation, so
+     * checking cancellation on an un-set result returns `false` without side effects.
+     */
+    @DoNotPersist
+    @get:JsonIgnore
+    var translationManager: TranslationManager
+        get() =
+            synchronized(this) {
+                _translationManager
+                    ?: TranslationManager.builder().config(finalCtx.config).build().also {
+                        _translationManager = it
+                    }
+            }
+        set(value) {
+            _translationManager = value
+        }
+
+    /** Secondary constructor that sets the [translationManager] and [finalCtx]. */
+    constructor(
+        translationManager: TranslationManager,
+        finalCtx: TranslationContext,
+    ) : this(finalCtx) {
+        this.translationManager = translationManager
+    }
 
     @JsonMerge @Relationship("COMPONENTS") val componentEdges = astEdgesOf<Component>()
     /**
@@ -116,7 +153,7 @@ constructor(
 
     @get:JsonIgnore
     val isCancelled: Boolean
-        get() = translationManager?.isCancelled() ?: false
+        get() = _translationManager?.isCancelled() ?: false
 
     /**
      * True if this [TranslationResult] was produced by a [TranslationManager.analyze] run with

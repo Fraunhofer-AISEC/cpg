@@ -61,6 +61,7 @@ import de.fraunhofer.aisec.cpg.passes.BasicBlockCollectorPass
 import de.fraunhofer.aisec.cpg.passes.ControlDependenceGraphPass
 import de.fraunhofer.aisec.cpg.passes.ControlFlowSensitiveDFGPass
 import de.fraunhofer.aisec.cpg.passes.DFGPass
+import de.fraunhofer.aisec.cpg.passes.DFGPass.Companion.sourceArgumentsFor
 import de.fraunhofer.aisec.cpg.passes.EvaluationOrderGraphPass
 import de.fraunhofer.aisec.cpg.passes.ImportResolver
 import de.fraunhofer.aisec.cpg.passes.Pass
@@ -998,14 +999,15 @@ private fun tearDownUnresolvedCallDfgEdges(call: Call) {
  * Mirrors and attaches exactly the edges
  * [de.fraunhofer.aisec.cpg.passes.DFGPass.connectInferredCallArguments] adds for [call] based on
  * [candidate]'s [Function.functionSummary]: the reverse arg <- candidate-parameter edge (or, for a
- * receiver parameter, the reverse call.base <- candidate.receiver edge), the `arg.access` flip to
+ * receiver parameter, the reverse call.base <- candidate.receiver edge), the arg <- source-argument
+ * edge for a value-level entry (see [sourceArgumentsFor]), the `arg.access` flip to
  * [AccessValues.READWRITE], and the write-back edge for a by-reference argument that is itself a
  * [Reference]. The ADD-direction counterpart of [tearDownFunctionSummaryDerivedDfgEdges]; see
  * [attachStandardDfgEdges]'s doc for why this is currently unreachable in practice (only ever
  * called for an [Function.isInferred] candidate, which [reconcileCalls] never produces).
  */
 private fun attachFunctionSummaryDerivedDfgEdges(candidate: Function, call: Call) {
-    for ((param, _) in candidate.functionSummary) {
+    for ((param, entries) in candidate.functionSummary) {
         if (param === (candidate as? Method)?.receiver) {
             (call as? MemberCall)
                 ?.base
@@ -1020,6 +1022,13 @@ private fun attachFunctionSummaryDerivedDfgEdges(candidate: Function, call: Call
                 param,
                 callingContexts = listOf(CallingContextOut(mutableListOf(call))),
             )
+            sourceArgumentsFor(call, param, entries).forEach { (srcArg, granularity) ->
+                arg.prevDFGEdges.addContextSensitive(
+                    srcArg,
+                    granularity = granularity,
+                    callingContexts = listOf(CallingContextOut(mutableListOf(call))),
+                )
+            }
             arg.access = AccessValues.READWRITE
             (arg as? Reference)?.refersTo?.let { arg.nextDFGEdges += it }
         }
@@ -1106,23 +1115,25 @@ private fun tearDownStandardDfgEdges(stub: Function, call: Call) {
  * Mirrors and undoes exactly the edges
  * [de.fraunhofer.aisec.cpg.passes.DFGPass.connectInferredCallArguments] adds for [call] based on
  * [stub]'s [Function.functionSummary]: the reverse arg <- stub-parameter edge (or, for a receiver
- * parameter, the reverse call.base <- stub.receiver edge). Only ever called once [stub] is fully
- * orphaned (see the caller), since some other call sharing the same stub could otherwise still
- * depend on these edges. Deliberately does not attempt to revert the `arg.access =
- * AccessValues.READWRITE` flip or the `arg.refersTo`-derived write-back edge that
- * `connectInferredCallArguments` also adds for by-reference parameters -- those encode "this
- * argument's underlying variable was (possibly) written by the call" and cannot be soundly reverted
- * without knowing whether some other, still-valid data flow also justifies them; leaving them in
- * place is a conservative over-approximation, not a dangling/leaked edge.
+ * parameter, the reverse call.base <- stub.receiver edge), and the arg <- source-argument edge for
+ * a value-level entry (see [sourceArgumentsFor]). Only ever called once [stub] is fully orphaned
+ * (see the caller), since some other call sharing the same stub could otherwise still depend on
+ * these edges. Deliberately does not attempt to revert the `arg.access = AccessValues.READWRITE`
+ * flip or the `arg.refersTo`-derived write-back edge that `connectInferredCallArguments` also adds
+ * for by-reference parameters -- those encode "this argument's underlying variable was (possibly)
+ * written by the call" and cannot be soundly reverted without knowing whether some other,
+ * still-valid data flow also justifies them; leaving them in place is a conservative
+ * over-approximation, not a dangling/leaked edge.
  */
 private fun tearDownFunctionSummaryDerivedDfgEdges(stub: Function, call: Call) {
-    for ((param, _) in stub.functionSummary) {
+    for ((param, entries) in stub.functionSummary) {
         if (param === (stub as? Method)?.receiver) {
             (call as? MemberCall)?.base?.prevDFGEdges?.removeIf { it.start === param }
         } else if (param is Parameter) {
-            call.arguments.getOrNull(param.argumentIndex)?.prevDFGEdges?.removeIf {
-                it.start === param
-            }
+            val arg = call.arguments.getOrNull(param.argumentIndex) ?: continue
+            arg.prevDFGEdges.removeIf { it.start === param }
+            val srcArgs = sourceArgumentsFor(call, param, entries).map { it.first }.toSet()
+            arg.prevDFGEdges.removeIf { it.start in srcArgs }
         }
     }
 }

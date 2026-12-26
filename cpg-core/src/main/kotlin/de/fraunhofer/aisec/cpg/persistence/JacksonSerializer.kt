@@ -32,6 +32,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import com.fasterxml.jackson.annotation.PropertyAccessor
+import com.fasterxml.jackson.core.JacksonException
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.JsonParser
@@ -46,9 +47,6 @@ import com.fasterxml.jackson.databind.deser.DeserializationProblemHandler
 import com.fasterxml.jackson.databind.deser.ResolvableDeserializer
 import com.fasterxml.jackson.databind.deser.SettableBeanProperty
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer
-import com.fasterxml.jackson.databind.introspect.AnnotatedMember
-import com.fasterxml.jackson.databind.introspect.NopAnnotationIntrospector
-import com.fasterxml.jackson.databind.jsontype.TypeSerializer
 import com.fasterxml.jackson.databind.module.SimpleKeyDeserializers
 import com.fasterxml.jackson.databind.module.SimpleModule
 import com.fasterxml.jackson.databind.module.SimpleSerializers
@@ -60,6 +58,7 @@ import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import de.fraunhofer.aisec.cpg.ExecutionPlan
 import de.fraunhofer.aisec.cpg.ScopeManager
 import de.fraunhofer.aisec.cpg.TranslationContext
+import de.fraunhofer.aisec.cpg.TranslationManager
 import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.TypeManager
 import de.fraunhofer.aisec.cpg.frontends.Language
@@ -68,12 +67,26 @@ import de.fraunhofer.aisec.cpg.graph.Component
 import de.fraunhofer.aisec.cpg.graph.Name
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.OverlayNode
+import de.fraunhofer.aisec.cpg.graph.PointerAccess
 import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
+import de.fraunhofer.aisec.cpg.graph.declarations.Field as DeclarationField
 import de.fraunhofer.aisec.cpg.graph.edges.Edge
 import de.fraunhofer.aisec.cpg.graph.edges.collections.EdgeCollection
 import de.fraunhofer.aisec.cpg.graph.edges.collections.EdgeSingletonList
 import de.fraunhofer.aisec.cpg.graph.edges.edges
+import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContext
+import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextIn
+import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextOut
+import de.fraunhofer.aisec.cpg.graph.edges.flows.ContextSensitiveDataflow
+import de.fraunhofer.aisec.cpg.graph.edges.flows.FieldDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.FullDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.Granularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.IndexedDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.PartialDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.PointerDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.edges.flows.StringIndexedDataflowGranularity
 import de.fraunhofer.aisec.cpg.graph.edges.overlay.OverlaySingleEdge
+import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.parseName
 import de.fraunhofer.aisec.cpg.graph.scopes.GlobalScope
 import de.fraunhofer.aisec.cpg.graph.scopes.NameScope
@@ -87,12 +100,13 @@ import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import java.io.IOException
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
+import java.nio.file.Path
 import java.util.IdentityHashMap
 import kotlin.reflect.KClass
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
-import kotlin.uuid.Uuid
+import kotlin.reflect.jvm.javaGetter
 
 /**
  * CPG graphs can be nested very deeply (think of long call/EOG chains), so we raise Jackson's
@@ -103,8 +117,8 @@ private const val MAX_NESTING_DEPTH = 10_000
 /**
  * Serializes a [Node] used as a map key (e.g. a key of [TranslationResult.dirtyNodes]) as the same
  * `@id` string that [serializeToJson] emits for node *references* everywhere else. This keeps the
- * two in parity: the matching [NodeKeyDeserializer] resolves the id back to the built instance
- * through the [NodeRegistry].
+ * two in parity: [resolveNodeMap] resolves the id back to the built instance through the
+ * [NodeRegistry] during phase 2 relinking.
  *
  * We obtain the id from the [SerializerProvider]'s object-id machinery (the same one that
  * [de.fraunhofer.aisec.cpg.graph.Node]'s `@JsonIdentityInfo` uses for the `@id` property) rather
@@ -122,17 +136,7 @@ class NodeKeySerializer : JsonSerializer<Node>() {
 
 class NameKeySerializer : JsonSerializer<Name>() {
     override fun serialize(value: Name, gen: JsonGenerator, serializers: SerializerProvider) {
-        // Convert key object to string — customize your format here
-        gen.writeFieldName(value.delimiter + " " + value.toString())
-    }
-}
-
-class NameKeyDeserializer : KeyDeserializer() {
-    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any {
-        val fqnName = key.substringAfter(" ")
-        val delimiter = key.substringBefore(" ")
-        // Parse string back into MyKey
-        return parseName(fqnName, delimiter)
+        gen.writeFieldName("${value.delimiter} ${value}")
     }
 }
 
@@ -151,6 +155,39 @@ class NameSerializer : JsonSerializer<Name>() {
         gen.writeStringField(NameConverter.FIELD_NAME_DELIMITER, value.delimiter)
         gen.writeEndObject()
     }
+}
+
+/**
+ * Serializes a [java.nio.file.Path] as its string form. Jackson has no built-in [Path] handling,
+ * and [Path] is an interface it cannot instantiate. Several [TranslationConfiguration] fields (e.g.
+ * `includePaths`, `includeWhitelist`, [de.fraunhofer.aisec.cpg.project.TargetEnvironment]'s
+ * `sysroot`) use [Path], so without this the config could not round-trip.
+ */
+class PathSerializer : StdSerializer<Path>(Path::class.java) {
+    override fun serialize(value: Path, gen: JsonGenerator, provider: SerializerProvider) {
+        gen.writeString(value.toString())
+    }
+}
+
+class PathDeserializer : StdDeserializer<Path>(Path::class.java) {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Path =
+        java.nio.file.Paths.get(p.valueAsString)
+}
+
+/**
+ * Serializes a [Regex] as its pattern string so the [TranslationConfiguration]'s
+ * `exclusionPatternsByRegex` round-trips. Regex options (e.g. [RegexOption.IGNORE_CASE]) are not
+ * preserved; callers that need them should express the option inline in the pattern instead.
+ */
+class RegexSerializer : StdSerializer<Regex>(Regex::class.java) {
+    override fun serialize(value: Regex, gen: JsonGenerator, provider: SerializerProvider) {
+        gen.writeString(value.pattern)
+    }
+}
+
+class RegexDeserializer : StdDeserializer<Regex>(Regex::class.java) {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Regex =
+        Regex(p.valueAsString)
 }
 
 /**
@@ -173,16 +210,6 @@ class NodeRegistry {
 }
 
 /**
- * Resolves a [Node] used as a map key from its serialized `@id`. If the id is unknown (e.g. a
- * regenerable cache that referenced a node we did not restore), it keeps deserialization alive by
- * returning the raw id string instead of failing.
- */
-class NodeKeyDeserializer(private val registry: NodeRegistry) : KeyDeserializer() {
-    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any =
-        registry.lookup(key) ?: key
-}
-
-/**
  * A last-resort [KeyDeserializer] for map-key types that we do not model explicitly. It simply
  * hands the raw key string back.
  *
@@ -197,7 +224,7 @@ class TolerantKeyDeserializer : KeyDeserializer() {
     override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = key
 }
 
-class NodeKeyDeserializers(private val registry: NodeRegistry) : SimpleKeyDeserializers() {
+class NodeKeyDeserializers : SimpleKeyDeserializers() {
     override fun findKeyDeserializer(
         type: JavaType,
         config: DeserializationConfig,
@@ -205,8 +232,11 @@ class NodeKeyDeserializers(private val registry: NodeRegistry) : SimpleKeyDeseri
     ): KeyDeserializer {
         val raw = type.rawClass
         return when {
-            Node::class.java.isAssignableFrom(raw) -> NodeKeyDeserializer(registry)
-            Name::class.java.isAssignableFrom(raw) -> NameKeyDeserializer()
+            // Node and Name map keys are handled manually by resolveNodeMap in phase 2,
+            // not by Jackson's map key deserialization. We register TolerantKeyDeserializer
+            // here so Jackson can build map deserializers without hard-failing.
+            Node::class.java.isAssignableFrom(raw) -> TolerantKeyDeserializer()
+            Name::class.java.isAssignableFrom(raw) -> TolerantKeyDeserializer()
             Pair::class.java.isAssignableFrom(raw) -> PairKeyDeserializer()
             KClass::class.java.isAssignableFrom(raw) -> KClassKeyDeserializer()
             // Any other (unmodeled) key type: keep deserialization alive instead of hard-failing.
@@ -215,23 +245,9 @@ class NodeKeyDeserializers(private val registry: NodeRegistry) : SimpleKeyDeseri
     }
 }
 
-class KClassSerializer : StdSerializer<Any>(Any::class.java) {
-    override fun serialize(value: Any, gen: JsonGenerator, provider: SerializerProvider) {
-        if (value is KClass<*>) {
-            gen.writeString(value.qualifiedName ?: value.simpleName ?: "unknown")
-        } else {
-            throw IllegalArgumentException("Unexpected type: ${value.javaClass}")
-        }
-    }
-
-    override fun serializeWithType(
-        value: Any,
-        gen: JsonGenerator,
-        serializers: SerializerProvider,
-        typeSer: TypeSerializer,
-    ) {
-        serialize(value, gen, serializers)
-        // super.serializeWithType(value, gen, serializers, typeSer)
+class KClassSerializer : StdSerializer<KClass<*>>(KClass::class.java) {
+    override fun serialize(value: KClass<*>, gen: JsonGenerator, provider: SerializerProvider) {
+        gen.writeString(value.qualifiedName ?: value.simpleName ?: "unknown")
     }
 }
 
@@ -251,23 +267,17 @@ class KClassKeySerializer : JsonSerializer<KClass<*>>() {
 
 class KClassKeyDeserializer : KeyDeserializer() {
     @Throws(IOException::class)
-    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any {
-
-        val kclass = Class.forName(key).kotlin
-
-        return kclass
-    }
+    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any =
+        Class.forName(key).kotlin
 }
 
 // KClass<*>
 class PairKeySerializer : JsonSerializer<Pair<*, *>>() {
     @Throws(IOException::class)
     override fun serialize(value: Pair<*, *>, gen: JsonGenerator, serializers: SerializerProvider) {
-        // Convert the pair to a string key (ensure uniqueness and reversibility)
         val first = (value.first as? KClass<*>)?.qualifiedName ?: value.first.toString()
         val second = (value.second as? KClass<*>)?.qualifiedName ?: value.second.toString()
-        val keyStr = "${first}|${second}"
-        gen.writeFieldName(keyStr)
+        gen.writeFieldName("$first|$second")
     }
 }
 
@@ -374,16 +384,6 @@ private fun isNodeReachable(type: JavaType): Boolean {
     return isNodeReachable(ct)
 }
 
-class UuidDeserializer : StdDeserializer<Uuid>(Uuid::class.java) {
-    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Uuid {
-        val uuid = p.codec.readTree<JacksonNode>(p)
-        return Uuid.fromLongs(
-            uuid.get("mostSignificantBits").asLong(),
-            uuid.get("leastSignificantBits").asLong(),
-        ) // or Uuid(text), depending on version
-    }
-}
-
 /**
  * Explicitly deactivating the default behavior to only store references that is annotated in the
  * class header for [Node] and [Edge]. This leads to the nodes and edges in the set being explicitly
@@ -423,6 +423,8 @@ private fun writeModule(): SimpleModule =
         )
 
         addSerializer(Name::class.java, NameSerializer())
+        addSerializer(Path::class.java, PathSerializer())
+        addSerializer(Regex::class.java, RegexSerializer())
 
         addKeySerializer(Name::class.java, NameKeySerializer())
         addKeySerializer(Node::class.java, NodeKeySerializer())
@@ -484,10 +486,11 @@ private fun readModule(registry: NodeRegistry): SimpleModule =
 
         addDeserializer(Name::class.java, NameConverter())
         addDeserializer(KClass::class.java, KClassDeserializer())
-        addDeserializer(Uuid::class.java, UuidDeserializer())
         addDeserializer(PhysicalLocation::class.java, LocationConverter.LocationDeserializer())
+        addDeserializer(Path::class.java, PathDeserializer())
+        addDeserializer(Regex::class.java, RegexDeserializer())
 
-        setKeyDeserializers(NodeKeyDeserializers(registry))
+        setKeyDeserializers(NodeKeyDeserializers())
     }
 
 /**
@@ -543,23 +546,6 @@ private class IdentitySerializerProvider : DefaultSerializerProvider {
         IdentitySerializerProvider(this, cacheProvider)
 
     override fun _createObjectIdMap(): MutableMap<Any?, WritableObjectId> = IdentityHashMap()
-}
-
-/**
- * A Jackson [AnnotationIntrospector] that treats CPG's [DoNotPersist] annotation as if it were
- * [JsonIgnore]. This prevents regenerable caches (e.g. [Scope.objectTypeCache], [Scope.symbols])
- * and other `@DoNotPersist` properties from being serialized. Without this, `explore()` would
- * follow these properties and pull in nodes from other [TranslationResult] instances via shared
- * nodes (e.g. [UnknownType], whose companion cache keys on [Language.equals()], which treats two
- * same-class Language instances as equal).
- */
-private class DoNotPersistIntrospector : NopAnnotationIntrospector() {
-    override fun hasIgnoreMarker(m: AnnotatedMember?): Boolean {
-        if (m == null) return false
-        // Check for @DoNotPersist on the member or its declaring class.
-        return m.hasAnnotation(DoNotPersist::class.java) ||
-            m.declaringClass?.isAnnotationPresent(DoNotPersist::class.java) == true
-    }
 }
 
 fun serializeToJson(translationResult: TranslationResult): String {
@@ -625,40 +611,32 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
     // edges in those collections would be silently skipped.
     val kClass = this::class as KClass<Node>
     kClass.memberProperties.forEach { prop ->
-        // Skip properties annotated with @JsonIdentityReference(alwaysAsId = true): these are
-        // always serialized as bare @id references, so the referenced nodes do not need to be
-        // discovered through this path. Following them would traverse back-references (e.g.
-        // Scope.astNode) that can cross TranslationResult boundaries via shared nodes (e.g.
-        // UnknownType, whose companion cache keys on Language.equals(), which treats two
-        // same-class Language instances as equal).
-        //
-        // We must check the Java getter because Kotlin's KProperty.annotations does not expose
-        // Jackson annotations placed on the getter via @get:...
+        // We must check both the Java field and the Java getter because Kotlin's
+        // KProperty.annotations does not expose Jackson annotations placed via @get:...
         val javaField = prop.javaField
-        // Skip properties annotated with @JsonIgnore or @DoNotPersist: they are not serialized
-        // (the DoNotPersistIntrospector treats @DoNotPersist as @JsonIgnore), so following them
-        // in explore() would pull in nodes through non-serializable paths (e.g. methods,
-        // calledBy, objectTypeCache, symbols) that can cross TranslationResult boundaries via
-        // shared nodes (e.g. UnknownType, whose companion cache keys on Language.equals()).
-        if (javaField?.isAnnotationPresent(JsonIgnore::class.java) == true) {
-            return@forEach
-        }
-        if (javaField?.isAnnotationPresent(DoNotPersist::class.java) == true) {
-            return@forEach
-        }
-        // Skip properties annotated with @JsonIdentityReference(alwaysAsId = true): these are
-        // always serialized as bare @id references, so the referenced nodes do not need to be
-        // discovered through this path. Following them would traverse back-references (e.g.
-        // Scope.astNode) that can cross TranslationResult boundaries via shared nodes (e.g.
-        // UnknownType, whose companion cache keys on Language.equals(), which treats two
-        // same-class Language instances as equal).
+        val javaGetter = prop.javaGetter
+
+        // Skip @JsonIgnore properties: they are not serialized, so following them would pull
+        // in nodes through non-serializable paths that can cross TranslationResult boundaries
+        // (e.g. objectTypeCache, whose cached ObjectType instances may be shared across results).
         //
-        // We must check the Java field because Kotlin's KProperty.annotations does not expose
-        // Jackson annotations placed on the property or field.
-        val skipProperty =
-            javaField?.isAnnotationPresent(JsonIdentityReference::class.java) == true &&
-                javaField.getAnnotation(JsonIdentityReference::class.java).alwaysAsId
-        if (skipProperty) {
+        // @DoNotPersist is Neo4j-only (see Common.kt) and has no effect on JSON serialization.
+        if (
+            javaField?.isAnnotationPresent(JsonIgnore::class.java) == true ||
+                javaGetter?.isAnnotationPresent(JsonIgnore::class.java) == true
+        ) {
+            return@forEach
+        }
+
+        // Skip @JsonIdentityReference(alwaysAsId = true): always serialized as bare @id
+        // references, so the referenced nodes are discovered through other paths. Following
+        // them would traverse back-references (e.g. Scope.astNode) that can cross
+        // TranslationResult boundaries via shared nodes.
+        val alwaysAsId =
+            (javaField?.getAnnotation(JsonIdentityReference::class.java)
+                    ?: javaGetter?.getAnnotation(JsonIdentityReference::class.java))
+                ?.alwaysAsId == true
+        if (alwaysAsId) {
             return@forEach
         }
         // Skip the 'scope' property on Type nodes: some types (e.g. UnknownType) are cached
@@ -670,11 +648,12 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
         if (this is de.fraunhofer.aisec.cpg.graph.types.Type && prop.name == "scope") {
             return@forEach
         }
-        prop.isAccessible = true
         val value =
             try {
+                prop.isAccessible = true
                 prop.get(this)
-            } catch (_: Exception) {
+            } catch (e: IllegalAccessException) {
+                log.debug("Cannot access property {} on {}", prop.name, this::class.simpleName, e)
                 null
             }
         val toUnwrapp = mutableListOf(value)
@@ -683,7 +662,6 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
             when (current) {
                 is Node -> nodes.add(current)
                 is Iterable<*> -> current.forEach { toUnwrapp.add(it) }
-                is Array<*> -> current.forEach { toUnwrapp.add(it) }
                 is Map<*, *> -> {
                     current.keys.forEach { toUnwrapp.add(it) }
                     current.values.forEach { toUnwrapp.add(it) }
@@ -908,6 +886,16 @@ fun deserializeFromJson(json: String): TranslationResult {
         relinkTranslationContext(result, resultJson, registry, objectMapper)
     }
 
+    // Phase 5: build a fresh [TranslationManager] from the restored [TranslationConfiguration].
+    // The manager itself is runtime state and is not serialized (see [TranslationResult]'s
+    // `translationManager`), but the config it would be built from is serialized via `finalCtx`.
+    // Restoring a usable manager lets callers invoke [TranslationManager.addSource] on a
+    // deserialized result, e.g. to continue translation in additional steps.
+    val restoredConfig = result.finalCtx?.config
+    if (restoredConfig != null) {
+        result.translationManager = TranslationManager.builder().config(restoredConfig).build()
+    }
+
     return result
 }
 
@@ -980,16 +968,6 @@ private fun buildNodeViaSimplestConstructor(
                         p.type == java.lang.Integer::class.java -> 0
                     p.type == Long::class.javaPrimitiveType ||
                         p.type == java.lang.Long::class.java -> 0L
-                    p.type == Short::class.javaPrimitiveType ||
-                        p.type == java.lang.Short::class.java -> 0.toShort()
-                    p.type == Byte::class.javaPrimitiveType ||
-                        p.type == java.lang.Byte::class.java -> 0.toByte()
-                    p.type == Float::class.javaPrimitiveType ||
-                        p.type == java.lang.Float::class.java -> 0f
-                    p.type == Double::class.javaPrimitiveType ||
-                        p.type == java.lang.Double::class.java -> 0.0
-                    p.type == Char::class.javaPrimitiveType ||
-                        p.type == java.lang.Character::class.java -> '\u0000'
                     // Non-nullable Kotlin params that are Language-typed: pass UnknownLanguage.
                     Language::class.java.isAssignableFrom(p.type) ->
                         de.fraunhofer.aisec.cpg.frontends.UnknownLanguage
@@ -1154,8 +1132,8 @@ private fun initOverlayNodeDelegates(instance: Node, type: Class<*>) {
             val delegate = edge.UnwrapDelegate<Node>()
             it.set(instance, delegate)
         }
-    } catch (e: Exception) {
-        log.debug("Could not init OverlayNode delegates for {}: {}", type.simpleName, e.message)
+    } catch (e: ReflectiveOperationException) {
+        log.debug("Failed to init overlay node delegates for {}", type.simpleName, e)
     }
 }
 
@@ -1170,8 +1148,8 @@ private fun populateNode(
         objectMapper
             .readerForUpdating(instance)
             .readValue<Node>(objectMapper.treeAsTokens(nodeJson))
-    } catch (e: Exception) {
-        log.debug("Could not populate all properties of {}: {}", type.simpleName, e.message)
+    } catch (e: JacksonException) {
+        log.debug("Failed to populate scalar properties for {}", type.simpleName, e)
     }
 }
 
@@ -1217,8 +1195,8 @@ private fun buildScope(
     // later.
     try {
         objectMapper.readerForUpdating(scope).readValue<Scope>(objectMapper.treeAsTokens(scopeJson))
-    } catch (e: Exception) {
-        log.debug("Could not populate all properties of {}: {}", type.simpleName, e.message)
+    } catch (e: JacksonException) {
+        log.debug("Failed to populate scalar properties for scope {}", scope.name, e)
     }
     return scope
 }
@@ -1464,12 +1442,9 @@ private fun initNullableEdgeContainer(field: Field, node: Node): EdgeCollection<
 private class EdgeDescriptor(val endId: String, val edgeJson: JacksonNode?)
 
 /**
- * Rebuilds the outgoing edges of a single [node] from its serialized [nodeJson]. For every outgoing
- * edge-container field (mirroring [SubgraphWalker.getAllEdgeFields]) we resolve the edges to
- * recreate (see [edgeDescriptorsFor]) and re-add each target to the container, which recreates the
- * correctly-typed edge, then copy the edge's own scalar properties onto it (see
- * [applyEdgeProperties]). Only outgoing containers are processed: their incoming mirror containers
- * are populated automatically when the outgoing side is re-added.
+ * Rebuilds outgoing edges of [node] from [nodeJson]. For each edge-container field, resolves
+ * targets (see [edgeDescriptorsFor]), re-adds them to recreate correctly-typed edges, and copies
+ * edge properties via [applyEdgeProperties]. Incoming mirrors are populated automatically.
  */
 private fun relinkEdges(
     node: Node,
@@ -1486,14 +1461,10 @@ private fun relinkEdges(
         field.isAccessible = true
         var container = field.get(node) as? EdgeCollection<Node, *>
         if (container == null) {
-            // The field is a nullable edge container (e.g. _memoryAddressEdges) that was not
-            // initialized during construction. Try to trigger the lazy getter by invoking the
-            // corresponding property getter method (e.g. getMemoryAddressEdges), which
-            // initializes the backing field.
+            // Nullable container (e.g. _memoryAddressEdges) — try lazy getter, then direct init.
             container = triggerLazyEdgeGetter(node, field.name)
             if (container == null) {
-                // If the getter didn't work (e.g. Call.templateArgumentEdges is not lazy but
-                // just null), try instantiating the container directly.
+                // Not lazy (e.g. Call.templateArgumentEdges) — instantiate directly.
                 if (edgeDescriptorsFor(field.name, nodeJson, edgesById).isEmpty()) continue
                 container = initNullableEdgeContainer(field, node) ?: continue
                 try {
@@ -1516,7 +1487,7 @@ private fun relinkEdges(
                     @Suppress("UNCHECKED_CAST")
                     (container as EdgeSingletonList<Node, Node?, Edge<Node>>).resetTo(target)
                     descriptor.edgeJson?.let {
-                        applyEdgeProperties(container.firstOrNull(), it, objectMapper)
+                        applyEdgeProperties(container.firstOrNull(), it, objectMapper, registry)
                     }
                 }
                 else ->
@@ -1530,28 +1501,44 @@ private fun relinkEdges(
                         // edge into THIS container before invoking handleOnAdd, so a NPE from the
                         // mirror does not lose the outgoing edge.
                         try {
-                            @Suppress("UNCHECKED_CAST")
-                            (container as EdgeCollection<Node, Edge<Node>>).add(target) {
-                                applyEdgeProperties(this, descriptor.edgeJson, objectMapper)
+                            @Suppress("UNCHECKED_CAST") val edgeJson = descriptor.edgeJson
+                            val isContextSensitive = edgeJson.has("callingContexts")
+                            if (isContextSensitive) {
+                                // CSDFG edges: override init to construct
+                                // ContextSensitiveDataflow with parsed calling contexts.
+                                val callingContexts =
+                                    parseCallingContexts(edgeJson.get("callingContexts"), registry)
+                                (container as EdgeCollection<Node, Edge<Node>>).add(
+                                    target,
+                                    init = { start, end ->
+                                        ContextSensitiveDataflow(
+                                            start,
+                                            end,
+                                            callingContexts = callingContexts,
+                                        )
+                                    },
+                                ) {
+                                    applyEdgeProperties(this, edgeJson, objectMapper, registry)
+                                }
+                            } else {
+                                (container as EdgeCollection<Node, Edge<Node>>).add(target) {
+                                    applyEdgeProperties(this, edgeJson, objectMapper, registry)
+                                }
                             }
                         } catch (e: NullPointerException) {
-                            log.debug(
-                                "Mirror of {} edge to {} failed (target may be Unsafe-allocated); outgoing edge preserved",
-                                field.name,
-                                target.name,
-                            )
+                            log.debug("{} edge to {} failed", field.name, target.name)
                         }
                     } else if (container.none { it.end === target }) {
                         // Unwrapped view without an edge object: the target may already be linked
                         // via an edge's mirror container, so add it only once.
+                        //
+                        // Same NPE risk as above: the mirror's collection can be null for
+                        // Unsafe-allocated nodes, and handleOnAdd throws after the outgoing
+                        // edge is already inserted.
                         try {
                             container.add(target)
                         } catch (e: NullPointerException) {
-                            log.debug(
-                                "Mirror of {} edge to {} failed (target may be Unsafe-allocated); outgoing edge preserved",
-                                field.name,
-                                target.name,
-                            )
+                            log.debug("{} edge to {} failed (mirror null)", field.name, target.name)
                         }
                     }
             }
@@ -1560,35 +1547,44 @@ private fun relinkEdges(
 }
 
 /**
- * The serialized keys that describe an edge's *structure* rather than a plain scalar property, plus
- * the complex node-referencing properties we do not (yet) restore. [applyEdgeProperties] skips
- * these so that only simple, settable scalar properties are copied.
+ * Structural edge keys skipped by [applyEdgeProperties]. Complex node-referencing properties
+ * (`granularity`, `callingContexts`) are handled by [parseGranularity] / [parseCallingContexts].
  */
 private val EDGE_STRUCTURAL_KEYS =
-    setOf(
-        "@id",
-        "start",
-        "end",
-        "labels",
-        "assumptions",
-        "overlaying",
-        "granularity",
-        "callingContext",
-    )
+    setOf("@id", "start", "end", "labels", "assumptions", "overlaying")
 
 /**
- * Copies the scalar properties of a recreated [edge] from its serialized [edgeJson] (e.g. the EOG
- * `branch`/`unreachable`/`scc`, or an edge `index`/`name`). Structural keys and the complex
- * node-referencing properties (`granularity`, `callingContext`) are skipped, as are immutable
- * (`val`) properties that are fixed at construction — these keep their default. Every assignment is
- * best-effort: a property we cannot convert or set is skipped rather than failing the whole read.
+ * Copies scalar properties from [edgeJson] onto [edge] (e.g. EOG `branch`, edge `index`).
+ * `granularity` and `callingContexts` are handled separately because they contain node references
+ * resolved via [registry]. Best-effort: unconvertible properties are skipped.
  */
-private fun applyEdgeProperties(edge: Edge<*>?, edgeJson: JacksonNode, objectMapper: ObjectMapper) {
+private fun applyEdgeProperties(
+    edge: Edge<*>?,
+    edgeJson: JacksonNode,
+    objectMapper: ObjectMapper,
+    registry: NodeRegistry,
+) {
     if (edge == null) return
     val fieldsByName = allFieldsByName(edge.javaClass)
     edgeJson.fields().forEach { (key, valueNode) ->
         if (key in EDGE_STRUCTURAL_KEYS || valueNode.isNull) return@forEach
         val field = fieldsByName[key] ?: return@forEach
+
+        // granularity: sealed interface with node references — handled separately.
+        if (key == "granularity" && field.type == Granularity::class.java) {
+            val granularity = parseGranularity(valueNode, registry)
+            if (granularity != null) {
+                field.isAccessible = true
+                field.set(edge, granularity)
+            } else {
+                log.warn("Could not restore granularity on {} edge, defaulting to Full", edge)
+            }
+            return@forEach
+        }
+
+        // callingContexts is set at construction in [relinkEdges]; skip here.
+        if (key == "callingContexts") return@forEach
+
         if (Modifier.isFinal(field.modifiers)) return@forEach
         try {
             field.isAccessible = true
@@ -1611,15 +1607,96 @@ private fun allFieldsByName(type: Class<*>): Map<String, Field> {
 }
 
 /**
- * Resolves the edges to recreate for the container named [fieldName], from the serialized
- * [nodeJson]. There are two ways a container shows up in the JSON:
- * 1. A *public* edge container is serialized under its own field name as an array of edge ids; we
- *    look each up in [edgesById] to recover both its target and its properties.
- * 2. A *private* edge container (e.g. [de.fraunhofer.aisec.cpg.graph.expressions.Call]'s
- *    `calleeEdge`) is not serialized at all — but its public unwrapped view is (e.g. `callee`), and
- *    holds the target node ids directly (no edge object). We derive that view's name by stripping
- *    the `Edge`/`Edges` suffix (re-pluralizing for collections, mirroring the `unwrapping` naming
- *    convention).
+ * Parses a serialized [Granularity] using the `@type` discriminator. Node references (e.g.
+ * [FieldDataflowGranularity.partialTarget]) are resolved via [registry]. Returns `null` on failure.
+ */
+private fun parseGranularity(granJson: JacksonNode, registry: NodeRegistry): Granularity? {
+    if (!granJson.isObject) return null
+    val type = granJson.get("@type")?.asText() ?: return FullDataflowGranularity
+    return when (type) {
+        "FullDataflowGranularity" -> FullDataflowGranularity
+        "PointerDataflowGranularity" -> {
+            val target = granJson.get("pointerTarget")?.asText() ?: return null
+            PointerDataflowGranularity(PointerAccess.valueOf(target))
+        }
+        "FieldDataflowGranularity" -> {
+            val id = granJson.get("partialTarget")?.asText() ?: return null
+            val field = registry.lookup(id)
+            if (field is DeclarationField) {
+                FieldDataflowGranularity(field)
+            } else {
+                log.warn("Could not resolve FieldDataflowGranularity target {}", id)
+                null
+            }
+        }
+        "IndexedDataflowGranularity" -> {
+            val num = granJson.get("partialTarget")
+            if (num?.isNumber == true) IndexedDataflowGranularity(num.numberValue()) else null
+        }
+        "StringIndexedDataflowGranularity" -> {
+            val str = granJson.get("partialTarget")?.asText() ?: return null
+            StringIndexedDataflowGranularity(str)
+        }
+        "PartialDataflowGranularity" -> {
+            // Generic base type — partialTarget can be a node reference or a scalar.
+            val target = granJson.get("partialTarget") ?: return null
+            if (target.isTextual) {
+                val node = registry.lookup(target.asText())
+                if (node != null) {
+                    PartialDataflowGranularity(node)
+                } else {
+                    PartialDataflowGranularity(target.asText())
+                }
+            } else if (target.isNumber) {
+                PartialDataflowGranularity(target.numberValue())
+            } else {
+                null
+            }
+        }
+        else -> {
+            log.warn("Unknown granularity type '{}', defaulting to Full", type)
+            FullDataflowGranularity
+        }
+    }
+}
+
+/**
+ * Parses `callingContexts` JSON into [List<CallingContext>]. `@type` distinguishes In/Out; [Call]
+ * node ids are resolved via [registry].
+ */
+private fun parseCallingContexts(
+    ctxArray: JacksonNode,
+    registry: NodeRegistry,
+): List<CallingContext> {
+    if (!ctxArray.isArray) return emptyList()
+    return ctxArray.mapNotNull { ctxJson ->
+        val type = ctxJson.get("@type")?.asText() ?: return@mapNotNull null
+        val calls =
+            ctxJson
+                .get("calls")
+                ?.mapNotNull { callId ->
+                    val node = registry.lookup(callId.asText())
+                    if (node == null) {
+                        log.warn("Could not resolve Call {} in callingContext", callId.asText())
+                    }
+                    node as? Call
+                }
+                ?.toMutableList() ?: mutableListOf()
+        when (type) {
+            "CallingContextIn" -> CallingContextIn(calls)
+            "CallingContextOut" -> CallingContextOut(calls)
+            else -> {
+                log.warn("Unknown callingContext type '{}'", type)
+                null
+            }
+        }
+    }
+}
+
+/**
+ * Resolves edges to recreate for the container [fieldName]. Public containers are serialized as
+ * arrays of edge ids (case 1); private containers are serialized via their unwrapped view, holding
+ * target node ids directly without an edge object (case 2).
  */
 private fun edgeDescriptorsFor(
     fieldName: String,
@@ -1636,9 +1713,8 @@ private fun edgeDescriptorsFor(
         }
     }
 
-    // Case 2: fall back to the unwrapped node-reference view of a non-serialized (private)
-    // container. Strip any leading underscore before computing the unwrapped name so that e.g.
-    // `_memoryAddressEdges` → `memoryAddresses` (not `_memoryAddresss`).
+    // Case 2: private container — derive its unwrapped view name.
+    // Strip leading underscore: `_memoryAddressEdges` → `memoryAddresses`.
     val stripped = fieldName.removePrefix("_")
     val unwrappedName =
         when {

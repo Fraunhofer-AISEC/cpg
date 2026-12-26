@@ -36,6 +36,7 @@ import de.fraunhofer.aisec.cpg.frontends.ruby.RubyLanguage
 import de.fraunhofer.aisec.cpg.frontends.typescript.TypeScriptLanguage
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
+import de.fraunhofer.aisec.cpg.graph.edges.astEdges
 import de.fraunhofer.aisec.cpg.graph.functions
 import java.io.File
 import kotlin.test.Test
@@ -78,16 +79,29 @@ class SerializationRoundTripTest {
     private fun assertBasicRoundTrip(original: TranslationResult, restored: TranslationResult) {
         val origNodes = original.allChildrenWithOverlays<Node>().size
         val restNodes = restored.allChildrenWithOverlays<Node>().size
-        // Allow a small difference for nodes that may be skipped during deserialization.
-        assertTrue(
-            restNodes >= origNodes - 5,
-            "Restored node count ($restNodes) should be close to original ($origNodes)",
+        assertEquals(
+            origNodes,
+            restNodes,
+            "Graph node count must be identical after round-trip (original=$origNodes, restored=$restNodes)",
         )
 
         // Functions should survive the round trip.
         val origFuncs = original.functions.map { it.name.toString() }.toSet()
         val restFuncs = restored.functions.map { it.name.toString() }.toSet()
         assertEquals(origFuncs, restFuncs, "Function names should match after round trip")
+
+        // Edge counts (AST, EOG, DFG) must survive the round trip.
+        val origAst = original.allChildrenWithOverlays<Node>().sumOf { it.astEdges.size }
+        val restAst = restored.allChildrenWithOverlays<Node>().sumOf { it.astEdges.size }
+        assertEquals(origAst, restAst, "AST edge count must match")
+
+        val origEog = original.allChildrenWithOverlays<Node>().sumOf { it.nextEOGEdges.size }
+        val restEog = restored.allChildrenWithOverlays<Node>().sumOf { it.nextEOGEdges.size }
+        assertEquals(origEog, restEog, "EOG edge count must match")
+
+        val origDfg = original.allChildrenWithOverlays<Node>().sumOf { it.nextDFGEdges.size }
+        val restDfg = restored.allChildrenWithOverlays<Node>().sumOf { it.nextDFGEdges.size }
+        assertEquals(origDfg, restDfg, "DFG edge count must match")
 
         // Context/managers should be restored.
         val ctx = restored.finalCtx
