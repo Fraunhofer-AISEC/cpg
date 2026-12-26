@@ -72,10 +72,12 @@ import de.fraunhofer.aisec.cpg.helpers.identitySetOf
  * @property branch For a control dependence, the branch of the condition ([from]) that [to] is
  *   executed in: `true` or `false`. `null` for a data dependence, or if the control dependence is
  *   not tied to exactly one branch.
- * @property through For a summary of a dependence through a called function: the call it goes
- *   through, e.g. from an argument through the parameter and the return value of the function to
- *   the call. The dependences inside of the called function are part of the slice as well, with
- *   [through] being `null`.
+ * @property through The call this dependence summarizes, or `null` for an ordinary dependence. When
+ *   the slice follows a call into the called function and back, it adds one summary dependence that
+ *   skips the inside of the function. In `y = f(x)`, for example, it goes from the argument `x` to
+ *   the call `f(x)`, with [through] being that call. The individual dependences inside `f` (from
+ *   `x` to the parameter, to the return value, back to the call) are in the slice as well, as
+ *   ordinary dependences.
  */
 class SliceDependence(
     val from: Node,
