@@ -1,4 +1,5 @@
 import type { NodeDetailsJSON, NodeJSON } from '$lib/types';
+import { endpoints } from '$lib/api';
 
 // Node details do not change during a session (except for added concepts), so requests are shared
 const cache = new Map<string, Promise<NodeDetailsJSON | null>>();
@@ -16,7 +17,7 @@ async function fetchDetails(url: string): Promise<NodeDetailsJSON | null> {
 export function getNodeDetails(nodeId: string): Promise<NodeDetailsJSON | null> {
   let request = cache.get(nodeId);
   if (!request) {
-    request = fetchDetails(`/api/node/${nodeId}`);
+    request = fetchDetails(endpoints.node(nodeId));
     request.catch(() => cache.delete(nodeId));
     cache.set(nodeId, request);
   }

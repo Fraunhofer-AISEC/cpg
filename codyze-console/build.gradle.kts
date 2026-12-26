@@ -50,17 +50,23 @@ dependencies {
     implementation(libs.bundles.jline)
 
     // Testing
+    testImplementation(testFixtures(projects.cpgCore))
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.content.negotiation)
     integrationTestImplementation(libs.ktor.server.test.host)
     integrationTestImplementation(libs.ktor.client.content.negotiation)
     integrationTestImplementation(libs.ktor.serialization.kotlinx.json)
+    // The JSON models the console responds with (e.g. NodeJSON) are defined in cpg-serialization,
+    // which is only an implementation dependency of the console
+    integrationTestImplementation(projects.cpgSerialization)
     // We depend on the Python frontend for the integration tests, but the frontend is only
     // available if enabled.
     // If it's not available, the integration tests fail (which is ok). But if we would directly
     // reference the project here, the build system would fail any task since it will not find a
     // non-enabled project.
     findProject(":cpg-language-python")?.also { integrationTestImplementation(it) }
+    // The workbench demo (src/integrationTest/resources) is a C project
+    findProject(":cpg-language-cxx")?.also { integrationTestImplementation(it) }
 }
 
 node {
