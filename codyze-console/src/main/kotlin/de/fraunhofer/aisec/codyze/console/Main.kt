@@ -62,11 +62,10 @@ private suspend fun ConsoleService.initChatService(): ChatService? {
 
     return try {
         log.info("Starting MCP server with streamable HTTP on port {}...", 8081)
-        val mcpServer = configureDefaultServer()
         runHttpMcpServerUsingKtorPlugin(
             port = 8081,
             host = DEFAULT_MCP_HOST,
-            server = mcpServer,
+            server = configureDefaultServer(),
             wait = false,
         )
 
@@ -76,20 +75,6 @@ private suspend fun ConsoleService.initChatService(): ChatService? {
         }
         chatService.connect()
         log.info("MCP client connected")
-
-        // Close the MCP server and client before the Ktor plugin's cleanup runs, so the
-        // transport transitions cleanly through Operational → ShuttingDown → Stopped.
-        // Without this, the plugin's cleanup calls Server.close() on a transport that is
-        // already in ShutdownFailed (because the HTTP connection was already torn down),
-        // which throws IllegalStateException.
-        Runtime.getRuntime()
-            .addShutdownHook(
-                Thread {
-                    runCatching { runBlocking { mcpServer.close() } }
-                    runCatching { chatService.close() }
-                }
-            )
-
         chatService
     } catch (e: Exception) {
         // Starting the MCP server (e.g. port already in use) or connecting to it (e.g. connection

@@ -75,7 +75,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
@@ -890,12 +889,11 @@ class ChatService(
     }
 
     /**
-     * Closes the [httpClient], [llmProviderConfig], and the MCP [mcp] client this service was given
-     * (and with it every executor built for its chats). A host that shares one [LlmProviderConfig]
-     * between several services closes it through the last of them.
+     * Closes the [httpClient] and [llmProviderConfig] this service was given (and with it every
+     * executor built for its chats). A host that shares one [LlmProviderConfig] between several
+     * services closes it through the last of them.
      */
     fun close() {
-        runBlocking { runCatching { mcp.close() } }
         httpClient.close()
         llmProviderConfig.close()
     }
