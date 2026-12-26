@@ -193,7 +193,7 @@ class DeclarationHandler(lang: CXXLanguageFrontend) :
 
         // Since this is a definition, the body should always be there, but we need to make sure in
         // case of parsing errors.
-        if (ctx.body != null) {
+        if (ctx.body != null && !frontend.frontendConfiguration.doNotParseBody(declaration)) {
             // Let the statement handler take care of the function body. The outcome should (always)
             // be a compound statement, holding all other statements.
             val bodyStatement = frontend.statementHandler.handle(ctx.body)
