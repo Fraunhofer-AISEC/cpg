@@ -352,13 +352,36 @@ fun executePassesSequentially(
             continue
         }
 
+        // Check if the caller requested a stop *before* this pass occurrence. Unlike cancellation,
+        // this is a graceful stop: isCancelled is NOT set, the pass does NOT run, and the result
+        // can be serialized and resumed later via
+        // [de.fraunhofer.aisec.cpg.TranslationManager.resume]. The step stays PENDING so a resume
+        // re-evaluates it.
+        val sp = ctx.config.stopPoint
+        if (
+            sp is StopPoint.BeforePass &&
+                step.passClassName == sp.pass.java.name &&
+                plan.executedCount(step.pass) + 1 == sp.occurrence
+        ) {
+            TranslationManager.log.info(
+                "Translation stopped at requested point: before pass {} (occurrence {})",
+                sp.pass.simpleName,
+                sp.occurrence,
+            )
+            break
+        }
+
         // Execute it
         step.state = StepState.RUNNING
         executePass(pass, ctx, result, executedFrontends, callbacks)
         step.state = StepState.DONE
 
         // After each pass execution, identify "dirty" nodes and identify which passes
-        // should be run afterward
+        // should be run afterward. This must happen *before* the stop-after-pass check below:
+        // dirty re-injections are appended as PENDING PassSteps to the (persistable) plan, so they
+        // survive serialization and are re-evaluated on resume. If we broke before this, the
+        // dirty entries (which are @DoNotPersist) would be lost on serialize, and passes that
+        // should have been re-scheduled would silently be skipped after resume.
         val scheduledPasses = result.dirtyNodes.values.flatten()
         for (scheduledPass in scheduledPasses) {
             // If the pass is already in the queue, ignore it
@@ -373,6 +396,25 @@ fun executePassesSequentially(
             val dirtyStep = PassStep(scheduledPass.java.name)
             plan.passSteps.add(dirtyStep)
             queue.addFirst(dirtyStep)
+        }
+
+        // Check if the caller requested a stop *after* this pass occurrence. Unlike cancellation,
+        // this is a graceful stop: isCancelled is NOT set, so the result can be serialized and
+        // resumed later via [de.fraunhofer.aisec.cpg.TranslationManager.resume]. This check is
+        // intentionally placed *after* dirty-node processing so that dirty re-injections are
+        // already recorded as PENDING steps in the plan and survive serialization.
+        val spAfter = ctx.config.stopPoint
+        if (
+            spAfter is StopPoint.AfterPass &&
+                step.passClassName == spAfter.pass.java.name &&
+                plan.executedCount(step.pass) == spAfter.occurrence
+        ) {
+            TranslationManager.log.info(
+                "Translation stopped at requested point: after pass {} (occurrence {})",
+                spAfter.pass.simpleName,
+                spAfter.occurrence,
+            )
+            break
         }
 
         if (result.isCancelled) {

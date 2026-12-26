@@ -30,6 +30,9 @@ import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.passes.Pass
 import java.io.File
 import kotlin.reflect.KClass
+import org.slf4j.LoggerFactory
+
+private val log = LoggerFactory.getLogger("de.fraunhofer.aisec.cpg.ExecutionPlan")
 
 /**
  * State of a single [PassStep] within an [ExecutionPlan].
@@ -79,7 +82,18 @@ class PassStep {
     val pass: KClass<out Pass<out Node>>
         get() {
             @Suppress("UNCHECKED_CAST")
-            return Class.forName(passClassName).kotlin as KClass<out Pass<out Node>>
+            return try {
+                Class.forName(passClassName).kotlin as KClass<out Pass<out Node>>
+            } catch (e: ClassNotFoundException) {
+                log.warn(
+                    "Could not find pass class {} on the classpath; returning {} as a placeholder",
+                    passClassName,
+                    Pass::class.java.name,
+                    e,
+                )
+                @Suppress("UNCHECKED_CAST")
+                Pass::class as KClass<out Pass<out Node>>
+            }
         }
 
     /** True if there is still work to do for this step. */

@@ -150,6 +150,8 @@ private constructor(
      * constraints (Go). Defaults to the environment of the current host.
      */
     val targetEnvironment: TargetEnvironment,
+    /** Persistable holder for the [StopPoint], if any. `null` means no stop point. */
+    var stopPointHolder: StopPointHolder? = null,
 ) {
     /** This list contains all languages which we want to translate. */
     @JsonIgnore val languages: Set<KClass<out Language<*>>>
@@ -229,6 +231,11 @@ private constructor(
     @JsonIgnore val passConfigurations: Map<KClass<out Pass<*>>, PassConfiguration>
     val frontendConfigurations:
         Map<KClass<out LanguageFrontend<*, *>>, FrontendConfiguration<out LanguageFrontend<*, *>>>
+
+    /** The typed [StopPoint], or `null` if no stop point is configured. */
+    @get:JsonIgnore
+    val stopPoint: StopPoint?
+        get() = stopPointHolder?.stopPoint
 
     init {
         this.registeredPasses = registeredPasses
@@ -314,6 +321,33 @@ private constructor(
         private val exclusionPatternsByString = mutableListOf<String>()
         private var disableTypeObserver = false
         private var targetEnvironment = TargetEnvironment.host()
+        private var stopPointHolder: StopPointHolder? = null
+
+        /**
+         * Sets a [StopPoint] at which translation will stop *after* a frontend component or *after*
+         * a pass occurrence. Use [stopBefore] to stop *before* a pass executes. The result is
+         * returned early without cancellation and can be resumed via [TranslationManager.resume].
+         *
+         * @throws IllegalArgumentException if [point] is a [StopPoint.BeforePass] — use
+         *   [stopBefore] for that.
+         */
+        fun stopAfter(point: StopPoint): Builder {
+            require(point !is StopPoint.BeforePass) {
+                "Use stopBefore() for a BeforePass stop point, not stopAfter()."
+            }
+            this.stopPointHolder = StopPointHolder(point)
+            return this
+        }
+
+        /**
+         * Sets a [StopPoint] at which translation will stop *before* a pass is about to execute.
+         * The pass itself does not run; the result reflects the graph state just before [pass]
+         * would have executed, and can be serialized and resumed via [TranslationManager.resume].
+         */
+        fun stopBefore(point: StopPoint.BeforePass): Builder {
+            this.stopPointHolder = StopPointHolder(point)
+            return this
+        }
 
         fun symbols(symbols: Map<String, String>): Builder {
             this.symbols = symbols
@@ -886,6 +920,7 @@ private constructor(
                 exclusionPatternsByRegex,
                 disableTypeObserver,
                 targetEnvironment,
+                stopPointHolder,
             )
         }
 

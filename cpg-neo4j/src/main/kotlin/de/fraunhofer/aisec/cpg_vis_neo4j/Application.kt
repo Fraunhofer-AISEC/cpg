@@ -269,16 +269,61 @@ class Application : Callable<Int> {
     )
     private var deserializeFrom: File? = null
 
+    @CommandLine.Option(
+        names = ["--stop-before-pass"],
+        description =
+            [
+                "Stop translation *before* the given pass executes and return the (serializable) result early. " +
+                    "Give either the pass simple name (e.g. DFGPass) or its fully-qualified class name. " +
+                    "Use --serialize to save the partial graph; resume later with --deserialize. " +
+                    "Mutually exclusive with --stop-after-pass and --stop-after-frontend."
+            ],
+    )
+    private var stopBeforePass: String? = null
+
+    @CommandLine.Option(
+        names = ["--stop-after-pass"],
+        description =
+            [
+                "Stop translation *after* the given pass has executed and return the (serializable) result early. " +
+                    "Give either the pass simple name (e.g. DFGPass) or its fully-qualified class name. " +
+                    "Use --serialize to save the partial graph; resume later with --deserialize. " +
+                    "Mutually exclusive with --stop-before-pass and --stop-after-frontend."
+            ],
+    )
+    private var stopAfterPass: String? = null
+
+    @CommandLine.Option(
+        names = ["--stop-after-frontend"],
+        description =
+            [
+                "Stop translation after the frontend/parsing phase has completed and return the (serializable) " +
+                    "result early, before any pass runs. Optionally specify a component name to stop after that " +
+                    "component is parsed. Use --serialize to save the partial graph; resume later with --deserialize. " +
+                    "Mutually exclusive with --stop-before-pass and --stop-after-pass."
+            ],
+    )
+    private var stopAfterFrontend: String? = null
+
     private var passClassList =
         listOf(
             TypeHierarchyResolver::class,
             SymbolResolver::class,
+            ImportResolver::class,
             DFGPass::class,
+            DynamicInvokeResolver::class,
             EvaluationOrderGraphPass::class,
             TypeResolver::class,
+            PointsToPass::class,
             ControlFlowSensitiveDFGPass::class,
+            ResolveCallAmbiguityPass::class,
+            ResolveMemberAmbiguityPass::class,
+            BasicBlockCollectorPass::class,
+            SccPass::class,
             ControlDependenceGraphPass::class,
             ProgramDependenceGraphPass::class,
+            NonLocalVariablesIdentificationPass::class,
+            PrepareSerialization::class,
         )
     private var passClassMap = passClassList.associateBy { it.simpleName }
 
@@ -432,8 +477,75 @@ class Application : Callable<Int> {
                         InferenceConfiguration.builder().inferRecords(true).build()
                     )
                 }
+
+                // Wire the stop point (if any) from the CLI options.
+                resolveStopPoint()?.let { sp ->
+                    when (sp) {
+                        is StopPoint.BeforePass -> {
+                            builder.stopBefore(sp)
+                            log.info("Translation will stop before pass {}", sp.pass.simpleName)
+                        }
+                        is StopPoint.AfterPass -> {
+                            builder.stopAfter(sp)
+                            log.info("Translation will stop after pass {}", sp.pass.simpleName)
+                        }
+                        is StopPoint.AfterFrontend -> {
+                            builder.stopAfter(sp)
+                            log.info(
+                                "Translation will stop after frontend phase{}",
+                                sp.componentName?.let { " (component: $it)" } ?: "",
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /**
+     * Resolves a pass name (either a simple name like `DFGPass` or a fully-qualified class name) to
+     * its [KClass]. Throws a [ConfigurationException] if the pass is unknown or not on the
+     * classpath.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun resolvePassClass(name: String): KClass<out Pass<*>> {
+        if (name.contains(".")) {
+            return try {
+                Class.forName(name).kotlin as KClass<out Pass<*>>
+            } catch (e: ClassNotFoundException) {
+                throw ConfigurationException("Unknown pass: $name (class not found on classpath)")
+            }
+        }
+        return passClassMap[name]
+            ?: throw ConfigurationException(
+                "Unknown pass: $name. Use --list-passes to see available passes."
+            )
+    }
+
+    /**
+     * Resolves the [StopPoint] from the --stop-before-pass / --stop-after-pass /
+     * --stop-after-frontend CLI options, or `null` if none was given. Only one may be set; if
+     * multiple are given, a [ConfigurationException] is thrown.
+     */
+    private fun resolveStopPoint(): StopPoint? {
+        val setOptions = listOfNotNull(stopBeforePass, stopAfterPass, stopAfterFrontend)
+        if (setOptions.size > 1) {
+            throw ConfigurationException(
+                "Only one of --stop-before-pass, --stop-after-pass, --stop-after-frontend may be set at a time."
+            )
+        }
+        stopBeforePass?.let {
+            return StopPoint.BeforePass(resolvePassClass(it))
+        }
+        stopAfterPass?.let {
+            return StopPoint.AfterPass(resolvePassClass(it))
+        }
+        stopAfterFrontend?.let {
+            // "" means the whole frontend phase; a non-empty value is the component name.
+            val componentName = it.takeIf { it.isNotEmpty() && it != "all" }
+            return StopPoint.AfterFrontend(componentName)
+        }
+        return null
     }
 
     /** Builds the [TranslationConfiguration] derived from [setupProject]. */
@@ -482,7 +594,16 @@ class Application : Callable<Int> {
         val deserializeFrom = deserializeFrom
         val translationResult =
             if (deserializeFrom != null) {
-                deserializeFromJson(deserializeFrom.readText())
+                val restored = deserializeFromJson(deserializeFrom.readText())
+                // If a stop point is set alongside --deserialize, resume from the snapshot and
+                // stop at the requested point. Without a stop point, the deserialized result is
+                // used as-is (the caller just wants to export/push an existing graph).
+                val stopPoint = resolveStopPoint()
+                if (stopPoint != null) {
+                    restored.translationManager.resume(restored, stopPoint)
+                } else {
+                    restored
+                }
             } else {
                 val result =
                     TranslationManager.builder()
