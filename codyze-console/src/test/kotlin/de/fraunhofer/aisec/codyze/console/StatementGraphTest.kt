@@ -137,6 +137,10 @@ class StatementGraphTest {
                             statements += newProblemExpression().apply { location = lines(47) }
                         }
                 }
+            val ternaryStmt =
+                newConditional(ref("ready", 56), ref("yes", 57), ref("no", 58)).apply {
+                    location = lines(56, 58)
+                }
             val fn =
                 newFunction("f").apply {
                     location = lines(1, 60)
@@ -147,6 +151,7 @@ class StatementGraphTest {
                             statements += doStmt
                             statements += tryStmt
                             statements += syncStmt
+                            statements += ternaryStmt
                         }
                 }
             newTranslationUnit("test.c").apply { declarations += fn }
@@ -157,7 +162,7 @@ class StatementGraphTest {
                     criterion = setOf(param),
                     direction = SliceDirection.FORWARD,
                     function = fn,
-                    nodes = setOf(param, ifCond, doCond, tryStmt, syncLock),
+                    nodes = setOf(param, ifCond, doCond, tryStmt, syncLock, ternaryStmt),
                     calleeNodes = emptySet(),
                     boundary = emptySet(),
                     dependences =
@@ -194,6 +199,14 @@ class StatementGraphTest {
                                 null,
                                 null,
                             ),
+                            SliceDependence(
+                                param,
+                                ternaryStmt,
+                                DependenceType.DATA,
+                                Name("p"),
+                                null,
+                                null,
+                            ),
                         ),
                     truncated = false,
                 )
@@ -207,6 +220,7 @@ class StatementGraphTest {
             assertEquals(20, byId.getValue(doStmt.id).endLine)
             assertEquals(30, byId.getValue(tryStmt.id).endLine)
             assertEquals(46, byId.getValue(syncStmt.id).endLine)
+            assertEquals(58, byId.getValue(ternaryStmt.id).endLine)
             assertFalse(
                 byId.getValue(syncStmt.id).warning,
                 "Synchronized card should not inherit ProblemNode warnings from its body",

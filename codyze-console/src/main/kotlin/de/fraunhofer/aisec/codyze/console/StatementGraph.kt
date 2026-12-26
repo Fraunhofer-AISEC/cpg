@@ -37,9 +37,11 @@ import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
+import de.fraunhofer.aisec.cpg.graph.expressions.Conditional
 import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile
 import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
+import de.fraunhofer.aisec.cpg.graph.expressions.ShortCircuitOperator
 import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized
 import de.fraunhofer.aisec.cpg.graph.expressions.Try
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
@@ -129,6 +131,8 @@ private fun Node.toStatementJSON(
         when {
             this is DoWhile || this is Function || this is Try -> node.startLine
             this is Synchronized -> expression?.location?.region?.endLine
+            // They branch, but have no body to leave out of the highlight
+            this is ShortCircuitOperator || this is Conditional -> location?.region?.endLine
             isBranching -> (this as? BranchingNode)?.branchedBy?.location?.region?.endLine
             else -> location?.region?.endLine
         }
