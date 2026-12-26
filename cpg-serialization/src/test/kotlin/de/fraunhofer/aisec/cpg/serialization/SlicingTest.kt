@@ -48,6 +48,7 @@ import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import de.fraunhofer.aisec.cpg.sarif.Region
 import java.net.URI
 import kotlin.test.*
+import kotlin.test.assertFalse
 
 class SlicingTest {
     private val frontend = TestLanguageFrontend()
@@ -748,6 +749,39 @@ class SlicingTest {
 
             val forward = access.slice(SliceDirection.FORWARD, interprocedural = true)
             assertTrue(f in forward.nodes)
+        }
+
+    /**
+     * A function whose value flows from a call of itself does not lead to ever deeper call stacks:
+     * ```
+     * fun f() {
+     *   return f()
+     * }
+     * ```
+     */
+    @Test
+    fun testInterproceduralSliceBoundsTheCallStack(): Unit =
+        with(frontend) {
+            val callee = newReference("f")
+            val call = newCall(callee)
+            val returnStatement = newReturn().apply { returnValues = mutableListOf(call) }
+            val f =
+                newFunction("f").apply { body = newBlock().apply { statements += returnStatement } }
+            callee.refersTo = f
+            newTranslationUnit("test").apply { declarations += f }
+            dataFlow(f, callee)
+            dataFlow(callee, call)
+            dataFlow(call, returnStatement)
+            dataFlow(returnStatement, f)
+            // A node without a location counts as outside of the analyzed code
+            listOf(callee, call, returnStatement, f).forEach {
+                it.location = PhysicalLocation(URI("test.c"), Region(1, 1, 1, 2))
+            }
+
+            val slice =
+                call.slice(SliceDirection.BACKWARD, interprocedural = true, maxStates = 1_000)
+            assertTrue(f in slice.nodes)
+            assertFalse(slice.truncated)
         }
 
     /**

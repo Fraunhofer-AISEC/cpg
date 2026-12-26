@@ -233,7 +233,7 @@ private class SliceCollector(
     val direction: SliceDirection,
     val graph: DependenceGraph = DependenceGraph.PDG,
     val interprocedural: Boolean = false,
-    maxCallDepth: Int,
+    private val maxCallDepth: Int,
     val maxStates: Int,
 ) {
     val function = root.sliceFunction
@@ -419,6 +419,11 @@ private class SliceCollector(
                     if (direction == SliceDirection.BACKWARD) {
                         (state.node as? Function)?.usageEdges.orEmpty().mapNotNull { edge ->
                             val call = edge.end.astParent as? Call ?: return@mapNotNull null
+                            // This step does not go through the scope, which checks the depth
+                            // for the steps along the dependences
+                            if (state.context.callStack.depth >= maxCallDepth) {
+                                return@mapNotNull null
+                            }
                             val nextCtx = state.context.clone().also { it.callStack.push(call) }
                             edge.end to nextCtx
                         }
