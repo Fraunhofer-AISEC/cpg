@@ -68,6 +68,9 @@ import kotlinx.coroutines.withContext
 
 private const val AD_HOC_PROJECT_NAME = "ad-hoc"
 
+/** Upper bound for the nodes of the paths that are shown as a graph. */
+private const val MAX_PATH_NODES = 500
+
 /**
  * Service class for the console. This class is responsible for managing the translation process and
  * storing the results.
@@ -346,11 +349,33 @@ class ConsoleService {
 
     /**
      * Returns the paths a tool found as a graph of their statements, in the format of a PDG slice.
-     * Nodes that do not exist (any more) are left out of their path.
+     * Nodes that do not exist (any more) are left out of their path. Only the first
+     * [MAX_PATH_NODES] nodes of the paths are considered.
      */
     fun getPathsGraph(paths: NodePaths): StatementGraphJSON {
-        val nodes = paths.paths.map { path -> path.mapNotNull { findNode(it.nodeId) } }
-        return pathsGraph(nodes.filter { it.isNotEmpty() }, paths.kind)
+        var budget = MAX_PATH_NODES
+        val kept =
+            paths.paths.map { path ->
+                // A path that does not fit keeps its end, where it leads to
+                path.takeLast(budget).also { budget -= it.size }
+            }
+        val found = findNodes(kept.flatten().map { it.nodeId })
+        return pathsGraph(
+            kept.map { path -> path.mapNotNull { found[it.nodeId] } }.filter { it.isNotEmpty() },
+            paths.kind,
+            truncated = paths.truncated || paths.paths.sumOf { it.size } > MAX_PATH_NODES,
+        )
+    }
+
+    /**
+     * Returns the nodes (or overlays) with the given IDs that exist, by ID. Rebuilds [nodeIndex] at
+     * most once, however many IDs are unknown (see [findNode]).
+     */
+    private fun findNodes(nodeIds: Collection<String>): Map<String, Node> {
+        val ids = nodeIds.distinct().mapNotNull { id -> Uuid.parseOrNull(id)?.let { id to it } }
+        var index = nodeIndex
+        if (index == null || ids.any { it.second !in index }) index = buildNodeIndex()
+        return ids.mapNotNull { (id, uuid) -> index?.get(uuid)?.let { id to it } }.toMap()
     }
 
     /** Returns the node (or overlay) with the given ID, using [nodeIndex]. */

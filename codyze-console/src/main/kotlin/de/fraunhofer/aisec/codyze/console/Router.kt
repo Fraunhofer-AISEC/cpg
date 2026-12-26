@@ -317,7 +317,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
                 val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
                 val interprocedural =
                     interproceduralScope(call.parameters["scope"])
-                        ?: return@get call.respond(HttpStatusCode.BadRequest)
+                        ?: return@get call.respond(HttpStatusCode.BadRequest, INVALID_SCOPE)
                 val slice = service.getSlice(id, direction, hops, graph, interprocedural)
                 if (slice != null) {
                     call.respond(slice)
@@ -333,7 +333,7 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
             val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
             val interprocedural =
                 interproceduralScope(call.parameters["scope"])
-                    ?: return@get call.respond(HttpStatusCode.BadRequest)
+                    ?: return@get call.respond(HttpStatusCode.BadRequest, INVALID_SCOPE)
             val counts = service.getSliceCounts(id, hops, interprocedural)
             if (counts != null) {
                 call.respond(counts)
@@ -574,6 +574,8 @@ fun KClass<*>.getConstructorArguments(): ConceptInfo {
         } ?: listOf(),
     )
 }
+
+private val INVALID_SCOPE = mapOf("error" to "scope must be 'interprocedural' or 'intraprocedural'")
 
 /**
  * Whether the `scope` parameter of a slice asks for an interprocedural one, null if it is invalid.

@@ -388,7 +388,11 @@ private fun valueName(node: Node): String? =
  * stubs. The root is the end of the first path, and the depth of a statement is its distance from
  * the end of its path.
  */
-fun pathsGraph(paths: List<List<Node>>, kind: String): StatementGraphJSON {
+fun pathsGraph(
+    paths: List<List<Node>>,
+    kind: String,
+    truncated: Boolean = false,
+): StatementGraphJSON {
     val statements = linkedMapOf<Uuid, Node>()
     val depths = mutableMapOf<Uuid, Int>()
     val edges = linkedMapOf<Pair<Uuid, Uuid>, StatementDependenceJSON>()
@@ -440,6 +444,6 @@ fun pathsGraph(paths: List<List<Node>>, kind: String): StatementGraphJSON {
                 it.toStatementJSON(nodeKind, depths.getValue(it.id), 0)
             },
         edges = edges.values.toList(),
-        truncated = false,
+        truncated = truncated,
     )
 }

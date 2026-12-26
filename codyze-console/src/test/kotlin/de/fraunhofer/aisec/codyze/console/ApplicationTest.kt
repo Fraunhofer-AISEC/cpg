@@ -614,6 +614,11 @@ class ApplicationTest {
         assertEquals(HttpStatusCode.OK, highHops.status)
         assertEquals(3, highHops.body<StatementGraphJSON>().hops)
 
+        // An unknown scope is rejected with the reason
+        val badScope = client.get("/api/nodes/${open.id}/pdg?direction=backward&scope=x")
+        assertEquals(HttpStatusCode.BadRequest, badScope.status)
+        assertTrue("scope" in badScope.bodyAsText())
+
         // Slice counts succeed for a known node
         val counts = client.get("/api/nodes/${open.id}/slice-counts?hops=2")
         assertEquals(HttpStatusCode.OK, counts.status)

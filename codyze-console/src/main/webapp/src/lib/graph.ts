@@ -168,7 +168,7 @@ export function describeDependences(slice: StatementGraphJSON, id: string): stri
  * [paths] is the result of the tool as it returned it.
  */
 export async function getPathsGraph(paths: NodePathsJSON): Promise<StatementGraphJSON> {
-  const res = await fetch('/api/graph/from-paths', {
+  const res = await fetch(endpoints.graphFromPaths, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(paths)

@@ -49,9 +49,11 @@ import io.ktor.server.testing.*
 import kotlin.io.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 import kotlinx.serialization.json.Json
 
 /**
@@ -201,15 +203,29 @@ class WorkbenchDemoIntegrationTest {
                     description = "where the key goes to",
                     start = info(getKey),
                     paths = listOf(listOf(info(getKey), info(encrypt))),
-                    truncated = false,
+                    truncated = true,
                 )
             )
         assertEquals(2, graph.nodes.size, "nodes: ${graph.nodes.map { it.node.code }}")
+        assertTrue(graph.truncated, "the paths are not complete")
         val root = graph.nodes.single { it.node.id == graph.root }
         assertTrue("encrypt" in root.node.code, "root: ${root.node.code}")
         val edge = graph.edges.single()
         assertEquals(DependenceType.DATA, edge.kind)
         assertEquals(root.node.id, edge.to)
+
+        // Unknown nodes are left out of their path, and only the end of a too long path is kept
+        fun paths(vararg nodes: NodeInfo) =
+            NodePaths("dataflow", "test", nodes.first(), listOf(nodes.toList()), truncated = false)
+        val unknown = info(getKey).copy(nodeId = Uuid.random().toString())
+        val malformed = info(getKey).copy(nodeId = "not-an-id")
+        val partial = api.pathsGraph(paths(unknown, info(getKey), malformed, info(encrypt)))
+        assertEquals(2, partial.nodes.size, "nodes: ${partial.nodes.map { it.node.code }}")
+        assertFalse(partial.truncated)
+        val long = List(500) { info(getKey) } + info(encrypt)
+        val shortened = api.pathsGraph(paths(*long.toTypedArray()))
+        assertTrue(shortened.truncated, "the path is longer than what is shown")
+        assertTrue(shortened.nodes.any { it.node.id == shortened.root })
 
         // The data and the control dependences of the call of encrypt, each on their own
         val dfg = api.slice(encrypt.id, DependenceGraph.DFG, SliceDirection.BACKWARD, hops = 2)
