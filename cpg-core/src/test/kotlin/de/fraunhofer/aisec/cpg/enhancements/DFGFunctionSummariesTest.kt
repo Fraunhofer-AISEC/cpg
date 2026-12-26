@@ -49,6 +49,7 @@ import java.io.File
 import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -480,6 +481,90 @@ class DFGFunctionSummariesTest {
                 "src/test/resources/function-dfg-without-signature-same-language.yml"
             ),
         )
+    }
+
+    @Test
+    fun testConnectInferredCallArgumentsValueLevel() {
+        // A value-level entry ("from: param1, to: param0", no deref on either side) connects the
+        // matching call arguments directly, e.g. copy(dst, src).
+        val call = getCopyOrMemcpyInferredCall("copy").functions["main"]?.calls?.get("copy")
+        assertNotNull(call)
+
+        val dst = call.arguments[0]
+        val src = call.arguments[1]
+        assertTrue(dst.prevDFG.contains(src), "expected $dst to receive from $src directly")
+    }
+
+    @Test
+    fun testConnectInferredCallArgumentsSkipsDerefLevelEntries() {
+        // A deref-level entry ("from: param1.deref, to: param0.deref", e.g. memcpy) describes a
+        // write through a pointer argument, not a replacement of the argument's own value; this is
+        // PointsToPass's job, so DFGPass's fallback must not connect the arguments directly.
+        val call = getCopyOrMemcpyInferredCall("memcpy").functions["main"]?.calls?.get("memcpy")
+        assertNotNull(call)
+
+        val dst = call.arguments[0]
+        val src = call.arguments[1]
+        assertFalse(dst.prevDFG.contains(src), "expected $dst not to receive from $src directly")
+    }
+
+    /**
+     * Builds `int main() { int a = 7; int b = 5; <callName>(a, b); return a; }`, with
+     * `src/test/resources/function-dfg-copy.yml` registered (a value-level entry for `copy` and a
+     * deref-level entry for `memcpy`, both `from: param1[.deref] to: param0[.deref]`), and only
+     * [DFGPass] (no [ControlFlowSensitiveDFGPass]/[PointsToPass]) registered, so
+     * [DFGPass.connectInferredCallArguments] is what's under test.
+     */
+    private fun getCopyOrMemcpyInferredCall(callName: String): TranslationResult {
+        val config =
+            TranslationConfiguration.builder()
+                .registerLanguage<TestLanguage>()
+                .registerFunctionSummaries(File("src/test/resources/function-dfg-copy.yml"))
+                .inferenceConfiguration(
+                    InferenceConfiguration.builder()
+                        .inferDfgForUnresolvedCalls(true)
+                        .inferFunctions(true)
+                        .build()
+                )
+                .registerPass<TypeHierarchyResolver>()
+                .registerPass<SymbolResolver>()
+                .registerPass<DFGPass>()
+                .registerPass<DynamicInvokeResolver>()
+                .registerPass<EvaluationOrderGraphPass>()
+                .registerPass<TypeResolver>()
+                .build()
+
+        return testFrontend(config).build {
+            singleTranslationUnit("CopyOrMemcpy.c") { tu ->
+                newFunction("main", holder = tu, enterScope = true) { func ->
+                    func.returnTypes = listOf(objectType("int"))
+                    func.type = computeType(func)
+
+                    func.body =
+                        newBlock(enterScope = true) { block ->
+                            block.statements += newDeclarationStatement { declStmtA ->
+                                newVariable("a", objectType("int"), holder = declStmtA) {
+                                    it.initializer = newLiteral(7, objectType("char"))
+                                }
+                            }
+
+                            block.statements += newDeclarationStatement { declStmtB ->
+                                newVariable("b", objectType("int"), holder = declStmtB) {
+                                    it.initializer = newLiteral(5, objectType("char"))
+                                }
+                            }
+
+                            block.statements +=
+                                newCall(newReference(callName)) {
+                                    it.arguments += newReference("a")
+                                    it.arguments += newReference("b")
+                                }
+
+                            block.statements += newReturn { it.returnValue = newReference("a") }
+                        }
+                }
+            }
+        }
     }
 
     /**

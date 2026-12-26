@@ -95,7 +95,7 @@ class ConsoleService {
 
     // Cached statement graphs keyed by (enclosingStatement.id, direction, hops, graph,
     // interprocedural); cleared on reanalysis and when concepts are added
-    private val sliceCache = ConcurrentHashMap<List<Any>, GraphSliceJSON>()
+    private val sliceCache = ConcurrentHashMap<List<Any>, StatementGraphJSON>()
 
     /**
      * Analyzes the given source directory and returns the analysis result as [AnalysisResultJSON].
@@ -313,7 +313,7 @@ class ConsoleService {
         hops: Int,
         graph: DependenceGraph = DependenceGraph.PDG,
         interprocedural: Boolean = true,
-    ): GraphSliceJSON? {
+    ): StatementGraphJSON? {
         val node = findNode(nodeId) ?: return null
         val statement = node.enclosingStatement()
         return sliceCache.computeIfAbsent(
@@ -335,26 +335,20 @@ class ConsoleService {
     ): SliceCountsJSON? {
         val node = findNode(nodeId) ?: return null
         val statement = node.enclosingStatement()
-        fun count(direction: SliceDirection) =
-            sliceCache
-                .computeIfAbsent(
-                    listOf(statement.id, direction, hops, DependenceGraph.PDG, interprocedural)
-                ) {
-                    statementGraph(statement, direction, hops, DependenceGraph.PDG, interprocedural)
-                }
-                .nodes
-                .size - 1
-        return SliceCountsJSON(
-            backward = count(SliceDirection.BACKWARD),
-            forward = count(SliceDirection.FORWARD),
-        )
+        return sliceCounts { direction ->
+            sliceCache.computeIfAbsent(
+                listOf(statement.id, direction, hops, DependenceGraph.PDG, interprocedural)
+            ) {
+                statementGraph(statement, direction, hops, DependenceGraph.PDG, interprocedural)
+            }
+        }
     }
 
     /**
      * Returns the paths a tool found as a graph of their statements, in the format of a PDG slice.
      * Nodes that do not exist (any more) are left out of their path.
      */
-    fun getPathsGraph(paths: NodePaths): GraphSliceJSON {
+    fun getPathsGraph(paths: NodePaths): StatementGraphJSON {
         val nodes = paths.paths.map { path -> path.mapNotNull { findNode(it.nodeId) } }
         return pathsGraph(nodes.filter { it.isNotEmpty() }, paths.kind)
     }

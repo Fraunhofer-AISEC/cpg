@@ -7,6 +7,8 @@ export interface AnalysisResultJSON {
   includeDir: string;
   findings: FindingsJSON[];
   requirementCategories: RequirementsCategoryJSON[];
+  /** The fully qualified names of the passes the analysis ran */
+  registeredPasses: string[];
 }
 
 export interface AnalysisProjectJSON {
@@ -507,6 +509,15 @@ export type DependenceType = 'DATA' | 'CONTROL';
 export type StatementKind = 'STATEMENT' | 'BRANCH' | 'STUB';
 
 /**
+ * Which dependences a slice follows: both kinds (the program dependence graph), only the data
+ * dependences (the dataflow) or only the control dependences.
+ */
+export type DependenceGraph = 'PDG' | 'DFG' | 'CDG';
+
+/** Whether a slice follows dependences into other functions or not. */
+export type SliceScope = 'interprocedural' | 'intraprocedural';
+
+/**
  * A statement of a graph of statements (`StatementJSON`): the nodes of a slice grouped by the
  * statement that contains them. Its ID, code and start line are those of `node`.
  */
@@ -518,7 +529,7 @@ export interface StatementJSON {
   /** The hops from the root of the slice */
   depth: number;
   /** The statements further away that are not part of the slice, to offer expanding it */
-  more: number;
+  hiddenStatements: number;
   concept: boolean;
   unresolved: boolean;
   /** A call to code that is not analysed; for a stub: the code is not part of the analysis */
@@ -549,12 +560,17 @@ export interface StatementGraphJSON {
   nodes: StatementJSON[];
   edges: StatementDependenceJSON[];
   /** The number of distinct statements one hop further away that are not shown */
-  more: number;
+  hiddenStatements: number;
   truncated: boolean;
 }
 
-/** How many statements around a statement are affected by it or affect it. */
+/**
+ * How many statements around a statement affect it or are affected by it, and how many places
+ * outside of its function its slice leads to in each direction.
+ */
 export interface SliceCountsJSON {
   backward: number;
   forward: number;
+  backwardOutside: number;
+  forwardOutside: number;
 }

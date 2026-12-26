@@ -1,4 +1,14 @@
-import type { DependenceType, NodeJSON, NodePathsJSON } from '$lib/types';
+import type {
+  DependenceType,
+  StatementDependenceJSON,
+  StatementJSON,
+  StatementGraphJSON,
+  SliceCountsJSON,
+  SliceDirection,
+  DependenceGraph,
+  SliceScope,
+  NodePathsJSON
+} from '$lib/types';
 import { endpoints } from '$lib/api';
 
 /**
@@ -10,69 +20,9 @@ import { endpoints } from '$lib/api';
 export const HOP_OPTIONS = [1, 2, 3] as const;
 export const MAX_HOPS = HOP_OPTIONS[HOP_OPTIONS.length - 1];
 
-export type GraphDirection = 'BACKWARD' | 'FORWARD';
-
-/**
- * Which dependences a slice follows: both kinds (the program dependence graph), only the data
- * dependences (the dataflow) or only the control dependences.
- */
-export type DependenceGraph = 'PDG' | 'DFG' | 'CDG';
-
-/** Whether a slice follows dependences into other functions (interprocedural) or not. */
-export type SliceScope = 'interprocedural' | 'intraprocedural';
-export type GraphNodeKind = 'STATEMENT' | 'BRANCH' | 'STUB';
-
-export interface GraphNode {
-  /** The ID of the statement, which is also its node ID */
-  id: string;
-  kind: GraphNodeKind;
-  node: NodeJSON;
-  startLine: number;
-  endLine: number;
-  code: string;
-  /** The hops from the root of the slice */
-  depth: number;
-  /** The statements further away that are not part of the slice, to offer expanding it */
-  more: number;
-  concept: boolean;
-  unresolved: boolean;
-  /** A call to code that is not analysed; for a stub: the code is not part of the analysis */
-  external: boolean;
-  warning: boolean;
-}
-
-export interface GraphEdge {
-  from: string;
-  to: string;
-  kind: DependenceType;
-  /** The variable of a data dependence, or `true`/`false` for a control dependence */
-  label: string | null;
-  /** The node of the `from` statement the dependence starts at, if it is not the statement itself */
-  fromPart?: NodeJSON | null;
-  /** The node of the `to` statement the dependence ends at, if it is not the statement itself */
-  toPart?: NodeJSON | null;
-}
-
-export interface GraphSlice {
-  root: string;
-  direction: GraphDirection;
-  hops: number;
-  function: NodeJSON | null;
-  nodes: GraphNode[];
-  edges: GraphEdge[];
-  /** The number of distinct statements one hop further away that are not shown */
-  more: number;
-  truncated: boolean;
-}
-
-export interface SliceCounts {
-  backward: number;
-  forward: number;
-}
-
 // Slices do not change during a session, except for added concepts, so requests are shared
-const sliceCache = new Map<string, Promise<GraphSlice | null>>();
-const countsCache = new Map<string, Promise<SliceCounts | null>>();
+const sliceCache = new Map<string, Promise<StatementGraphJSON | null>>();
+const countsCache = new Map<string, Promise<SliceCountsJSON | null>>();
 
 async function fetchJson<T>(url: string): Promise<T | null> {
   const res = await fetch(url);
@@ -82,17 +32,17 @@ async function fetchJson<T>(url: string): Promise<T | null> {
 }
 
 /** The slice around the statement of a node in the given graph. */
-export function getGraphSlice(
+export function getSlice(
   nodeId: string,
   graph: DependenceGraph,
-  direction: GraphDirection,
+  direction: SliceDirection,
   hops: number,
   scope: SliceScope = 'interprocedural'
-): Promise<GraphSlice | null> {
+): Promise<StatementGraphJSON | null> {
   const key = `${nodeId}/${graph}/${direction}/${hops}/${scope}`;
   let request = sliceCache.get(key);
   if (!request) {
-    request = fetchJson<GraphSlice>(
+    request = fetchJson<StatementGraphJSON>(
       endpoints.slice(nodeId, graph.toLowerCase() as 'pdg' | 'dfg' | 'cdg', {
         direction: direction === 'BACKWARD' ? 'backward' : 'forward',
         hops,
@@ -106,11 +56,11 @@ export function getGraphSlice(
 }
 
 /** How many statements are in the slice of a node in each direction. */
-export function getSliceCounts(nodeId: string, hops: number): Promise<SliceCounts | null> {
+export function getSliceCounts(nodeId: string, hops: number): Promise<SliceCountsJSON | null> {
   const key = `${nodeId}/${hops}`;
   let request = countsCache.get(key);
   if (!request) {
-    request = fetchJson<SliceCounts>(endpoints.sliceCounts(nodeId, { hops }));
+    request = fetchJson<SliceCountsJSON>(endpoints.sliceCounts(nodeId, { hops }));
     request.catch(() => countsCache.delete(key));
     countsCache.set(key, request);
   }
@@ -123,7 +73,7 @@ export function clearGraphCache() {
 }
 
 /** Identifies an edge of a slice. */
-export function edgeKey(e: GraphEdge): string {
+export function edgeKey(e: StatementDependenceJSON): string {
   return `${e.from}>${e.to}:${e.kind}:${e.label ?? ''}`;
 }
 
@@ -131,44 +81,52 @@ export function edgeKey(e: GraphEdge): string {
  * Adds the slice of one hop around a statement to the slice, e.g. to expand it at the border. The
  * statement has no further statements then, the new ones carry their own.
  */
-export function mergeSlice(slice: GraphSlice, extra: GraphSlice, at: string): GraphSlice {
-  const known = new Set(slice.nodes.map((n) => n.id));
-  const depth = slice.nodes.find((n) => n.id === at)?.depth ?? 0;
+export function mergeSlice(
+  slice: StatementGraphJSON,
+  extra: StatementGraphJSON,
+  at: string
+): StatementGraphJSON {
+  const known = new Set(slice.nodes.map((n) => n.node.id));
+  const depth = slice.nodes.find((n) => n.node.id === at)?.depth ?? 0;
   const edges = new Set(slice.edges.map(edgeKey));
   const addedNodes = extra.nodes
-    .filter((n) => !known.has(n.id))
+    .filter((n) => !known.has(n.node.id))
     .map((n) => ({ ...n, depth: depth + 1 }));
   const revealedStatements = addedNodes.filter((n) => n.kind !== 'STUB').length;
   return {
     ...slice,
-    nodes: [...slice.nodes.map((n) => (n.id === at ? { ...n, more: 0 } : n)), ...addedNodes],
+    nodes: [
+      ...slice.nodes.map((n) => (n.node.id === at ? { ...n, hiddenStatements: 0 } : n)),
+      ...addedNodes
+    ],
     edges: [...slice.edges, ...extra.edges.filter((e) => !edges.has(edgeKey(e)))],
-    more: Math.max(0, slice.more - revealedStatements) + extra.more
+    hiddenStatements:
+      Math.max(0, slice.hiddenStatements - revealedStatements) + extra.hiddenStatements
   };
 }
 
 /** The place of a statement, e.g. `main.c:16`. */
-export function locationOf(node: GraphNode): string {
+export function locationOf(node: StatementJSON): string {
   if (node.node.startLine < 1) return 'outside the analysed code';
-  return `${node.node.fileName ?? ''}:${node.startLine}`;
+  return `${node.node.fileName ?? ''}:${node.node.startLine}`;
 }
 
 /**
  * The dependences of a statement in words, e.g. `Data ← lines 10, 12 (buf) · line 14 (len)`.
  * Lines of the file of the root are given by their number, others by their file.
  */
-export function describeDependences(slice: GraphSlice, id: string): string {
-  const byId = new Map(slice.nodes.map((n) => [n.id, n]));
+export function describeDependences(slice: StatementGraphJSON, id: string): string {
+  const byId = new Map(slice.nodes.map((n) => [n.node.id, n]));
   const rootFile = byId.get(slice.root)?.node.fileName;
-  const where = (n: GraphNode) =>
+  const where = (n: StatementJSON) =>
     n.kind === 'STUB' || n.node.fileName !== rootFile
       ? locationOf(n)
-      : n.startLine > 0
-        ? `${n.startLine}`
+      : n.node.startLine > 0
+        ? `${n.node.startLine}`
         : '?';
 
   // Groups the statements by what the dependence is on, e.g. the variable
-  const group = (edges: GraphEdge[], end: 'from' | 'to') => {
+  const group = (edges: StatementDependenceJSON[], end: 'from' | 'to') => {
     const groups = new Map<string, string[]>();
     for (const edge of edges) {
       const node = byId.get(edge[end]);
@@ -209,7 +167,7 @@ export function describeDependences(slice: GraphSlice, id: string): string {
  * The statements of the paths a tool found and the steps between them, in the format of a slice.
  * [paths] is the result of the tool as it returned it.
  */
-export async function getPathsGraph(paths: NodePathsJSON): Promise<GraphSlice> {
+export async function getPathsGraph(paths: NodePathsJSON): Promise<StatementGraphJSON> {
   const res = await fetch('/api/graph/from-paths', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

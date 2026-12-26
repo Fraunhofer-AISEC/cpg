@@ -33,13 +33,8 @@
   import CommandPalette, { type PaletteCommand } from './CommandPalette.svelte';
   import { clearNodeDetailsCache, getNodeDetails } from '$lib/nodeDetails';
   import { GraphPanel } from '$lib/stores/graphPanel.svelte';
-  import {
-    clearGraphCache,
-    getPathsGraph,
-    getSliceCounts,
-    type SliceCounts,
-    type GraphNode
-  } from '$lib/graph';
+  import { clearGraphCache, getPathsGraph, getSliceCounts } from '$lib/graph';
+  import type { SliceCountsJSON, StatementJSON, DependenceGraph } from '$lib/types';
   import { endpoints } from '$lib/api';
   import GraphPanelView from '$lib/components/analysis/graph/GraphPanel.svelte';
   import CodeContextMenu, {
@@ -442,15 +437,15 @@
       {
         id: 'graph-backward',
         category: 'Graph',
-        label: `PDG: What affects this?${slicePreview(sliceCounts?.backward)}`,
-        disabledReason: noSelection ?? graphDisabledReason(sliceCounts?.backward),
+        label: `PDG: What affects this?${slicePreview(sliceCounts, 'backward')}`,
+        disabledReason: noSelection ?? graphDisabledReason(sliceCounts, 'backward'),
         run: () => details && graph.show(details.node.id, 'BACKWARD', undefined, undefined, 'PDG')
       },
       {
         id: 'graph-forward',
         category: 'Graph',
-        label: `PDG: What does this affect?${slicePreview(sliceCounts?.forward)}`,
-        disabledReason: noSelection ?? graphDisabledReason(sliceCounts?.forward),
+        label: `PDG: What does this affect?${slicePreview(sliceCounts, 'forward')}`,
+        disabledReason: noSelection ?? graphDisabledReason(sliceCounts, 'forward'),
         run: () => details && graph.show(details.node.id, 'FORWARD', undefined, undefined, 'PDG')
       },
       {
@@ -627,14 +622,26 @@
     });
   });
 
+  // Slices follow the program dependence graph. Its control dependences come from the control
+  // dependence graph, a dependency of the ProgramDependenceGraphPass that runs along with it
+  const dependenceGraphs = $derived(
+    analysisResult?.registeredPasses.includes(
+      'de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass'
+    ) ?? false
+  );
+  // The dataflow needs no dependence graph passes, so it is the graph without them
+  const defaultGraph = $derived<DependenceGraph>(dependenceGraphs ? graph.graph : 'DFG');
+  const noDependenceGraphs =
+    'The analysis did not compute dependence graphs. Register the ProgramDependenceGraphPass in the project.codyze.kts';
+
   // How many statements are in the slices of the inspected node, to preview them in the commands
-  let sliceCounts = $state.raw<SliceCounts | null>(null);
+  let sliceCounts = $state.raw<SliceCountsJSON | null>(null);
   $effect(() => {
     const id = focus.details?.node.id;
     void focus.revision;
     const hops = graph.hops;
     sliceCounts = null;
-    if (!id) return;
+    if (!id || !dependenceGraphs) return;
     getSliceCounts(id, hops)
       .then((counts) => {
         if (id === focus.details?.node.id) sliceCounts = counts;
@@ -642,23 +649,35 @@
       .catch(() => {});
   });
 
-  function slicePreview(count: number | undefined): string {
-    return count === undefined
-      ? ''
-      : count > 0
-        ? ` · ${count} ${count === 1 ? 'statement' : 'statements'}`
-        : '';
+  /** What the graph of a direction contains, e.g. `3 statements`, or `undefined` if nothing. */
+  function sliceSize(
+    counts: SliceCountsJSON | null,
+    direction: 'backward' | 'forward'
+  ): string | undefined {
+    if (!counts) return undefined;
+    const count = counts[direction];
+    if (count > 0) return `${count} ${count === 1 ? 'statement' : 'statements'}`;
+    return counts[`${direction}Outside`] > 0 ? 'outside only' : undefined;
   }
 
-  function graphDisabledReason(count: number | undefined): string | undefined {
-    return count === 0 ? 'None in this function' : undefined;
+  function slicePreview(counts: SliceCountsJSON | null, direction: 'backward' | 'forward') {
+    const size = sliceSize(counts, direction);
+    return size ? ` · ${size}` : '';
+  }
+
+  function graphDisabledReason(
+    counts: SliceCountsJSON | null,
+    direction: 'backward' | 'forward'
+  ): string | undefined {
+    if (!dependenceGraphs) return 'No PDG in this analysis';
+    return counts && !sliceSize(counts, direction) ? 'None in this function' : undefined;
   }
 
   // The statement of the slice a node belongs to: the statement itself, or the innermost one that
   // contains the start of the node
-  function sliceNodeFor(node: NodeJSON): GraphNode | null {
+  function sliceNodeFor(node: NodeJSON): StatementJSON | null {
     const nodes = graph.slice?.nodes ?? [];
-    const exact = nodes.find((n) => n.id === node.id);
+    const exact = nodes.find((n) => n.node.id === node.id);
     if (exact || node.startLine < 1) return exact ?? null;
     return (
       nodes
@@ -666,10 +685,10 @@
           (n) =>
             n.kind !== 'STUB' &&
             n.node.translationUnitId === node.translationUnitId &&
-            n.startLine <= node.startLine &&
+            n.node.startLine <= node.startLine &&
             node.startLine <= n.endLine
         )
-        .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0] ?? null
+        .sort((a, b) => a.endLine - a.node.startLine - (b.endLine - b.node.startLine))[0] ?? null
     );
   }
 
@@ -681,7 +700,7 @@
       if (!graph.open || !details) return;
       const hit = sliceNodeFor(details.node);
       if (hit) {
-        if (graph.selectedId !== hit.id) graph.select(hit.id);
+        if (graph.selectedId !== hit.node.id) graph.select(hit.node.id);
         return;
       }
       // Functions and nodes outside of functions have no slice of their own
@@ -693,10 +712,10 @@
   });
 
   // Clicking a statement in the graph inspects it, which shows it in the code
-  function selectGraphNode(node: GraphNode) {
+  function selectGraphNode(node: StatementJSON) {
     if (node.kind === 'STUB') return;
     if (contextTab !== 'inspector' || contextCollapsed) markInspectorUnseen();
-    focus.inspect(() => getNodeDetails(node.id), true);
+    focus.inspect(() => getNodeDetails(node.node.id), true);
   }
 
   // The statements of the slice in the open file, shown as tinted lines in the code
@@ -707,13 +726,13 @@
     return {
       ranges: slice.nodes
         .filter(
-          (n) => n.kind !== 'STUB' && n.node.translationUnitId === unit.id && n.startLine >= 1
+          (n) => n.kind !== 'STUB' && n.node.translationUnitId === unit.id && n.node.startLine >= 1
         )
         .map((n) => ({
-          id: n.id,
-          first: n.startLine,
+          id: n.node.id,
+          first: n.node.startLine,
           last: n.endLine,
-          label: `Dependence graph: ${n.code}`
+          label: `Dependence graph: ${n.node.code}`
         })),
       selectedId: graph.selectedId,
       hoveredId: graph.hoveredId,
@@ -726,11 +745,12 @@
     details: NodeDetailsJSON;
     x: number;
     y: number;
-    counts: SliceCounts | null;
+    counts: SliceCountsJSON | null;
   } | null>(null);
 
   function openCodeMenu(target: { details: NodeDetailsJSON; x: number; y: number }) {
     codeMenu = { ...target, counts: null };
+    if (!dependenceGraphs) return;
     getSliceCounts(target.details.node.id, graph.hops)
       .then((counts) => {
         if (codeMenu?.details === target.details) codeMenu = { ...codeMenu, counts };
@@ -747,24 +767,18 @@
   const codeMenuItems = $derived.by((): ContextMenuItem[] => {
     if (!codeMenu) return [];
     const { details, counts } = codeMenu;
-    const size = (count: number | undefined) =>
-      count === undefined
-        ? undefined
-        : count > 0
-          ? `${count} ${count === 1 ? 'statement' : 'statements'}`
-          : undefined;
     const hasCallees = details.callTargets.length > 0 || details.callees.length > 0;
     return [
       {
         label: 'PDG: What affects this?',
-        hint: size(counts?.backward),
-        disabledReason: graphDisabledReason(counts?.backward),
+        hint: sliceSize(counts, 'backward'),
+        disabledReason: graphDisabledReason(counts, 'backward'),
         run: () => graph.show(details.node.id, 'BACKWARD', undefined, undefined, 'PDG')
       },
       {
         label: 'PDG: What does this affect?',
-        hint: size(counts?.forward),
-        disabledReason: graphDisabledReason(counts?.forward),
+        hint: sliceSize(counts, 'forward'),
+        disabledReason: graphDisabledReason(counts, 'forward'),
         run: () => graph.show(details.node.id, 'FORWARD', undefined, undefined, 'PDG')
       },
       {
@@ -852,7 +866,7 @@
       pathsGraph
     );
     // The pathsGraph is shown next to the code, at the end of the paths
-    const end = pathsGraph.nodes.find((n) => n.id === pathsGraph.root);
+    const end = pathsGraph.nodes.find((n) => n.node.id === pathsGraph.root);
     if (end) revealFromAgent(end.node.id);
   }
 
@@ -1608,10 +1622,13 @@
               title={graph.open
                 ? 'Close the dependence graph (Esc)'
                 : details
-                  ? `Show what affects the selected node in the dependence graph (${graph.graph})`
+                  ? `Show what affects the selected node in the dependence graph (${defaultGraph})`
                   : 'Select a node first'}
               onclick={() =>
-                graph.open ? graph.close() : details && graph.show(details.node.id, 'BACKWARD')}
+                graph.open
+                  ? graph.close()
+                  : details &&
+                    graph.show(details.node.id, 'BACKWARD', undefined, undefined, defaultGraph)}
             >
               Graph
             </button>
@@ -1644,6 +1661,7 @@
     <div class="min-h-0 min-w-[18.75rem]" style:flex="0 1 {graphWidth}px">
       <GraphPanelView
         panel={graph}
+        noPdgReason={dependenceGraphs ? undefined : noDependenceGraphs}
         inspectedId={focus.details?.node.id ?? null}
         onInspect={selectRef}
         onAsk={askAboutGraphNode}

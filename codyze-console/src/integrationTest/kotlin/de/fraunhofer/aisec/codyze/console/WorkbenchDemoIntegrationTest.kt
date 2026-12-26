@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Fraunhofer AISEC. All rights reserved.
+ * Copyright (c) 2026, Fraunhofer AISEC. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -32,18 +32,20 @@ import de.fraunhofer.aisec.cpg.graph.concepts.crypto.encryption.Encrypt
 import de.fraunhofer.aisec.cpg.graph.concepts.crypto.encryption.GetSecret
 import de.fraunhofer.aisec.cpg.graph.concepts.crypto.encryption.Secret
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.functions
 import de.fraunhofer.aisec.cpg.graph.get
+import de.fraunhofer.aisec.cpg.passes.ControlDependenceGraphPass
+import de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass
+import de.fraunhofer.aisec.cpg.sarif.Region
+import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
 import de.fraunhofer.aisec.cpg.serialization.NodeInfo
+import de.fraunhofer.aisec.cpg.serialization.NodeJSON
 import de.fraunhofer.aisec.cpg.serialization.NodePaths
-import io.ktor.client.HttpClient
-import io.ktor.client.call.*
+import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import io.ktor.client.plugins.contentnegotiation.*
-import io.ktor.client.request.*
-import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.testing.*
-import java.io.File
 import kotlin.io.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,226 +60,188 @@ import kotlinx.serialization.json.Json
  * for it.
  */
 class WorkbenchDemoIntegrationTest {
-    private val demoDir = "src/integrationTest/resources/workbench-demo/components/wifi_demo"
-    private val mainLines = File("$demoDir/main/main.c").readLines()
+    private val demoDir = Path("src/integrationTest/resources/workbench-demo")
+    private val projectScript = demoDir.resolve("project.codyze.kts")
+    private val mainFile = demoDir.resolve("components/wifi_demo/main/main.c").toFile()
 
-    /** The 1-based line and column of the first occurrence of [text] in main.c. */
-    private fun positionOf(text: String): Pair<Int, Int> {
-        val index = mainLines.indexOfFirst { text in it }
-        assertTrue(index >= 0, "main.c has no '$text'")
-        return index + 1 to mainLines[index].indexOf(text) + 1
-    }
-
-    private suspend fun HttpClient.nodeAt(base: String, text: String): NodeDetailsJSON {
-        val (line, column) = positionOf(text)
-        val response = get("$base/node-at?line=$line&column=$column")
-        assertEquals(HttpStatusCode.OK, response.status, "no node at '$text'")
-        return response.body()
-    }
+    /** The region of the first character of [text] in main.c, as if it was clicked. */
+    private fun clickAt(text: String): Region =
+        regionOf(mainFile, text).let {
+            Region(it.startLine, it.startColumn, it.startLine, it.startColumn + 1)
+        }
 
     @Test
     fun testWorkbenchDemo() = testApplication {
-        val project =
-            assertNotNull(
-                AnalysisProject.fromScript(
-                    Path("src/integrationTest/resources/workbench-demo/project.codyze.kts")
-                )
-            )
+        val project = assertNotNull(AnalysisProject.fromScript(projectScript))
         val service = ConsoleService()
         val result = service.analyzeProject(project)
+        // The project registers the passes for the dependence graphs
+        assertTrue(ProgramDependenceGraphPass::class.qualifiedName in result.registeredPasses)
+        assertTrue(ControlDependenceGraphPass::class.qualifiedName in result.registeredPasses)
 
         application { configureWebconsole(service) }
-        val client = createClient {
-            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
-        }
+        val api =
+            ConsoleApi(
+                createClient {
+                    install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+                }
+            )
 
         val component = result.components.single()
         val main = component.translationUnits.first { it.name.endsWith("main.c") }
-        val base = "/api/component/${component.name}/translation-unit/${main.id}"
+        suspend fun nodeAt(region: Region) = api.nodeAt(component.name, main.id, region)
 
         // The key figures of app_main: get_key is external, and so is the call through the function
         // pointer
-        val functions = client.get("$base/functions").body<List<FunctionCallStatsJSON>>()
+        val functions = api.functions(component.name, main.id)
         val appMain = functions.first { it.function.name.endsWith("app_main") }
         assertTrue(appMain.externalCalls >= 2, "external calls: ${appMain.externalCalls}")
 
         // What affects the call of encrypt: the key (data) and the condition (control)
-        val encrypt = client.nodeAt(base, "encrypt(key, buf, len)")
-        val backward =
-            client
-                .get("/api/nodes/${encrypt.node.id}/pdg?direction=backward&hops=2")
-                .body<GraphSliceJSON>()
-        val root = backward.nodes.first { it.id == backward.root }
-        assertTrue("encrypt" in root.code, "root: ${root.code}")
-        val getKey = backward.nodes.firstOrNull { "get_key" in it.code }
-        assertNotNull(getKey, "nodes: ${backward.nodes.map { it.code }}")
+        val encrypt = nodeAt(clickAt("encrypt(key, buf, len)"))
+        val backward = api.pdg(encrypt.node.id, SliceDirection.BACKWARD, hops = 2)
+        val root = backward.nodes.first { it.node.id == backward.root }
+        assertTrue("encrypt" in root.node.code, "root: ${root.node.code}")
+        val getKey = backward.nodes.firstOrNull { "get_key" in it.node.code }
+        assertNotNull(getKey, "nodes: ${backward.nodes.map { it.node.code }}")
         assertTrue(
             backward.edges.any {
-                it.kind == GraphEdgeKind.DATA && it.from == getKey.id && it.label == "key"
+                it.kind == DependenceType.DATA && it.from == getKey.node.id && it.label == "key"
             },
             "edges: ${backward.edges}",
         )
-        val condition = backward.nodes.firstOrNull { "cfg.secure" in it.code }
-        assertNotNull(condition, "nodes: ${backward.nodes.map { it.code }}")
-        assertEquals(GraphNodeKind.BRANCH, condition.kind)
+        val condition = backward.nodes.firstOrNull { "cfg.secure" in it.node.code }
+        assertNotNull(condition, "nodes: ${backward.nodes.map { it.node.code }}")
+        assertEquals(StatementKind.BRANCH, condition.kind)
         assertTrue(
             backward.edges.any {
-                it.kind == GraphEdgeKind.CONTROL && it.from == condition.id && it.label == "true"
+                it.kind == DependenceType.CONTROL &&
+                    it.from == condition.node.id &&
+                    it.label == "true"
             },
             "edges: ${backward.edges}",
         )
         assertTrue(getKey.external, "get_key should be marked as external")
+        // encrypt is analyzed, so it is not shown as a place where the slice leaves the function
+        val stubs = backward.nodes.filter { it.kind == StatementKind.STUB }
+        assertTrue(
+            stubs.none { it.node.code.startsWith("void encrypt") || "int encrypt" in it.node.code },
+            "stubs: ${stubs.map { it.node.code }}",
+        )
+        // Concepts belong to the statement they are attached to, and fields say nothing
+        assertTrue(
+            stubs.none {
+                (!it.external && it.node.code.startsWith("get_key(")) || it.node.code == "secure"
+            },
+            "stubs: ${stubs.map { it.node.code }}",
+        )
         // The initializer of a variable is part of its declaration, not a statement of its own
-        val keyLine = positionOf("char *key = get_key(&cfg)").first
+        val keyLine = regionOf(mainFile, "char *key = get_key(&cfg)").startLine
         val atKeyLine =
-            backward.nodes.filter { it.kind != GraphNodeKind.STUB && it.startLine == keyLine }
-        assertEquals(1, atKeyLine.size, "statements at the key: ${atKeyLine.map { it.code }}")
-        assertTrue("char" in atKeyLine.single().code, "statement: ${atKeyLine.single().code}")
+            backward.nodes.filter { it.kind != StatementKind.STUB && it.node.startLine == keyLine }
+        assertEquals(1, atKeyLine.size, "statements at the key: ${atKeyLine.map { it.node.code }}")
+        assertTrue(
+            "char" in atKeyLine.single().node.code,
+            "statement: ${atKeyLine.single().node.code}",
+        )
 
         // What the key affects: the encryption, the plain copy and the log
-        val forward =
-            client
-                .get("/api/nodes/${getKey.id}/pdg?direction=forward&hops=3")
-                .body<GraphSliceJSON>()
-        val affected = forward.nodes.map { it.code }
+        val forward = api.pdg(getKey.node.id, SliceDirection.FORWARD, hops = 3)
+        val affected = forward.nodes.map { it.node.code }
         assertTrue(affected.any { "encrypt" in it }, "affected: $affected")
         assertTrue(affected.any { "copy_plain" in it }, "affected: $affected")
         assertTrue(affected.any { "report_key" in it }, "affected: $affected")
 
         // The counts of the context menu
-        val counts =
-            client.get("/api/nodes/${encrypt.node.id}/slice-counts?hops=2").body<SliceCountsJSON>()
+        val counts = api.sliceCounts(encrypt.node.id, hops = 2)
         assertTrue(counts.backward > 0 && counts.forward >= 0, "counts: $counts")
 
         // Evidence that passes through the external call of get_key relies on code that is not
-        // analysed. The call is the node at its opening parenthesis, its name is the callee
-        val (callLine, callColumn) = positionOf("get_key(&cfg)")
-        val getKeyCall =
-            client
-                .get("$base/node-at?line=$callLine&column=${callColumn + "get_key".length}")
-                .body<NodeDetailsJSON>()
+        // analysed. The whole call is selected, its name alone would be the callee
+        val getKeyCall = nodeAt(regionOf(mainFile, "get_key(&cfg)"))
         assertEquals("Call", getKeyCall.node.type, "node: ${getKeyCall.node.code}")
-        val issues =
-            client
-                .post("/api/diagnostics") {
-                    contentType(ContentType.Application.Json)
-                    setBody(listOf(getKeyCall.node.id.toString()))
-                }
-                .body<List<EvidenceDiagnosticJSON>>()
+        val issues = api.diagnostics(listOf(getKeyCall.node.id))
         assertTrue(
             issues.any { it.kind == DiagnosticKind.EXTERNAL_CODE },
             "issues: ${issues.map { "${it.kind} ${it.reason}" }}",
         )
 
         // A selection is resolved to the innermost node that contains all of it
-        val (line, column) = positionOf("encrypt(key, buf, len)")
-        val selection =
-            client
-                .get(
-                    "$base/node-at?line=$line&column=$column&endLine=$line&endColumn=${column + 7}"
-                )
-                .body<NodeDetailsJSON>()
+        val callLine = regionOf(mainFile, "encrypt(key, buf, len)").startLine
+        val selection = nodeAt(regionOf(mainFile, "encrypt", line = callLine))
         assertTrue("encrypt" in selection.node.code, "selection: ${selection.node.code}")
     }
 
     /** Paths of nodes become a graph of their statements, like a slice of the dependence graph. */
     @Test
     fun testPathsGraph() = testApplication {
-        application { configureWebconsole(ConsoleService()) }
-        val client = createClient {
-            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
-        }
-        val result =
-            client
-                .post("/api/analyze") {
-                    contentType(ContentType.Application.Json)
-                    setBody(AnalyzeRequestJSON(sourceDir = demoDir, topLevel = demoDir))
+        val project = assertNotNull(AnalysisProject.fromScript(projectScript))
+        val service = ConsoleService()
+        val result = service.analyzeProject(project)
+        application { configureWebconsole(service) }
+        val api =
+            ConsoleApi(
+                createClient {
+                    install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
                 }
-                .body<AnalysisResultJSON>()
+            )
         val component = result.components.single()
         val main = component.translationUnits.first { it.name.endsWith("main.c") }
-        val base = "/api/component/${component.name}/translation-unit/${main.id}"
+        suspend fun node(text: String) =
+            api.nodeAt(component.name, main.id, regionOf(mainFile, text)).node
+        val getKey = node("get_key(&cfg)")
+        val encrypt = node("encrypt(key, buf, len)")
+        fun info(node: NodeJSON) =
+            NodeInfo(node.id.toString(), node.name, node.code, node.type, null, null, null)
 
-        val getKey = client.nodeAt(base, "get_key(&cfg)")
-        val encrypt = client.nodeAt(base, "encrypt(key, buf, len)")
         val graph =
-            client
-                .post("/api/graph/from-paths") {
-                    contentType(ContentType.Application.Json)
-                    setBody(
-                        NodePaths(
-                            kind = "dataflow",
-                            description = "where the key goes to",
-                            start =
-                                NodeInfo(
-                                    getKey.node.id.toString(),
-                                    "get_key",
-                                    null,
-                                    null,
-                                    null,
-                                    null,
-                                    null,
-                                ),
-                            paths =
-                                listOf(
-                                    listOf(getKey.node, encrypt.node).map {
-                                        NodeInfo(
-                                            it.id.toString(),
-                                            it.name,
-                                            it.code,
-                                            it.type,
-                                            null,
-                                            null,
-                                            null,
-                                        )
-                                    }
-                                ),
-                            truncated = false,
-                        )
-                    )
-                }
-                .body<GraphSliceJSON>()
-        assertEquals(2, graph.nodes.size, "nodes: ${graph.nodes.map { it.code }}")
-        val root = graph.nodes.single { it.id == graph.root }
-        assertTrue("encrypt" in root.code, "root: ${root.code}")
+            api.pathsGraph(
+                NodePaths(
+                    kind = "dataflow",
+                    description = "where the key goes to",
+                    start = info(getKey),
+                    paths = listOf(listOf(info(getKey), info(encrypt))),
+                    truncated = false,
+                )
+            )
+        assertEquals(2, graph.nodes.size, "nodes: ${graph.nodes.map { it.node.code }}")
+        val root = graph.nodes.single { it.node.id == graph.root }
+        assertTrue("encrypt" in root.node.code, "root: ${root.node.code}")
         val edge = graph.edges.single()
-        assertEquals(GraphEdgeKind.DATA, edge.kind)
-        assertEquals(root.id, edge.to)
+        assertEquals(DependenceType.DATA, edge.kind)
+        assertEquals(root.node.id, edge.to)
 
         // The data and the control dependences of the call of encrypt, each on their own
-        val dfg =
-            client
-                .get("/api/node/${encrypt.node.id}/dfg?direction=backward&hops=2")
-                .body<GraphSliceJSON>()
-        assertTrue(dfg.edges.isNotEmpty() && dfg.edges.all { it.kind == GraphEdgeKind.DATA })
-        assertTrue(dfg.nodes.any { "get_key" in it.code }, "nodes: ${dfg.nodes.map { it.code }}")
-        val cdg =
-            client
-                .get("/api/node/${encrypt.node.id}/cdg?direction=backward&hops=1")
-                .body<GraphSliceJSON>()
-        assertTrue(cdg.edges.isNotEmpty() && cdg.edges.all { it.kind == GraphEdgeKind.CONTROL })
-        assertTrue(cdg.nodes.any { "cfg.secure" in it.code }, "nodes: ${cdg.nodes.map { it.code }}")
+        val dfg = api.slice(encrypt.id, DependenceGraph.DFG, SliceDirection.BACKWARD, hops = 2)
+        assertTrue(dfg.edges.isNotEmpty() && dfg.edges.all { it.kind == DependenceType.DATA })
+        assertTrue(
+            dfg.nodes.any { "get_key" in it.node.code },
+            "nodes: ${dfg.nodes.map { it.node.code }}",
+        )
+        val cdg = api.slice(encrypt.id, DependenceGraph.CDG, SliceDirection.BACKWARD, hops = 1)
+        assertTrue(cdg.edges.isNotEmpty() && cdg.edges.all { it.kind == DependenceType.CONTROL })
+        assertTrue(
+            cdg.nodes.any { "cfg.secure" in it.node.code },
+            "nodes: ${cdg.nodes.map { it.node.code }}",
+        )
 
         // Interprocedural (the default), the key reaches the code of encrypt in crypto.c and only
         // code that is not analysed is a stub; intraprocedural, it stays in app_main
-        fun GraphSliceJSON.inCrypto() =
-            nodes.filter { it.kind != GraphNodeKind.STUB && it.node.fileName == "crypto.c" }
-        val across =
-            client
-                .get("/api/node/${getKey.node.id}/pdg?direction=forward&hops=3")
-                .body<GraphSliceJSON>()
-        assertTrue(across.inCrypto().isNotEmpty(), "nodes: ${across.nodes.map { it.code }}")
-        assertTrue(
-            across.nodes.filter { it.kind == GraphNodeKind.STUB }.all { it.external },
-            "stubs: ${across.nodes.filter { it.kind == GraphNodeKind.STUB }.map { it.code }}",
-        )
+        fun StatementGraphJSON.inCrypto() =
+            nodes.filter { it.kind != StatementKind.STUB && it.node.fileName == "crypto.c" }
+        val across = api.pdg(getKey.id, SliceDirection.FORWARD, hops = 3)
+        assertTrue(across.inCrypto().isNotEmpty(), "nodes: ${across.nodes.map { it.node.code }}")
+        val stubs = across.nodes.filter { it.kind == StatementKind.STUB }
+        assertTrue(stubs.all { it.external }, "stubs: ${stubs.map { it.node.code }}")
         val local =
-            client
-                .get(
-                    "/api/node/${getKey.node.id}/pdg?direction=forward&hops=3&scope=intraprocedural"
-                )
-                .body<GraphSliceJSON>()
-        assertTrue(local.inCrypto().isEmpty(), "nodes: ${local.nodes.map { it.code }}")
+            api.slice(
+                getKey.id,
+                DependenceGraph.PDG,
+                SliceDirection.FORWARD,
+                hops = 3,
+                scope = "intraprocedural",
+            )
+        assertTrue(local.inCrypto().isEmpty(), "nodes: ${local.nodes.map { it.node.code }}")
     }
 
     /**
@@ -286,10 +250,7 @@ class WorkbenchDemoIntegrationTest {
      */
     @Test
     fun testWorkbenchDemoTagging() {
-        val project =
-            AnalysisProject.fromScript(
-                Path("src/integrationTest/resources/workbench-demo/project.codyze.kts")
-            )
+        val project = AnalysisProject.fromScript(projectScript)
         val result = assertNotNull(project).analyze().translationResult
 
         // The variable the key from get_key is stored in

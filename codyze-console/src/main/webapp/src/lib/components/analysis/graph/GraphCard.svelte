@@ -1,9 +1,9 @@
 <script lang="ts" module>
-  import type { GraphNode } from '$lib/graph';
+  import type { StatementJSON } from '$lib/types';
 
   /** What a card of the graph needs to know besides its statement. */
   export interface GraphCardData extends Record<string, unknown> {
-    statement: GraphNode;
+    statement: StatementJSON;
     /** The statement is selected */
     selected: boolean;
     /** The statement is hovered, in the graph or in the code */
@@ -53,7 +53,7 @@ is a shortcut, the button at the border does the same -->
     ? 'ring-2 ring-blue-300'
     : ''} {card.faded && !card.selected ? 'opacity-60' : ''}"
   title="{statement.node.type} · {locationOf(statement)}"
-  ondblclick={() => statement.more > 0 && card.onExpand(statement.id)}
+  ondblclick={() => statement.hiddenStatements > 0 && card.onExpand(statement.node.id)}
 >
   <Handle type="target" position={Position.Top} class="statement-handle" />
   <div
@@ -71,7 +71,7 @@ is a shortcut, the button at the border does the same -->
     {:else}
       <span
         class="font-medium tabular-nums group-[.graph-far]/flow:text-4xl group-[.graph-far]/flow:font-semibold group-[.graph-far]/flow:text-gray-700"
-        >L{statement.startLine}</span
+        >L{statement.node.startLine}</span
       >
       {#if card.otherFile}
         <span class="truncate text-gray-400 group-[.graph-far]/flow:hidden">{card.otherFile}</span>
@@ -88,23 +88,23 @@ is a shortcut, the button at the border does the same -->
     {/each}
   </div>
   <div class="mt-1 truncate font-mono text-[10.5px] text-gray-900 group-[.graph-far]/flow:hidden">
-    {statement.code}
+    {statement.node.code}
   </div>
-  {#if statement.more > 0}
+  {#if statement.hiddenStatements > 0}
     <!-- Statements beyond the border of the slice -->
     <button
       type="button"
       class="nodrag nopan absolute -right-2 -bottom-2 rounded-full border border-blue-200 bg-white px-1.5 text-[10px] leading-4 text-blue-700 shadow-sm hover:bg-blue-50"
-      title="Show {statement.more} more {statement.more === 1
+      title="Show {statement.hiddenStatements} more {statement.hiddenStatements === 1
         ? 'statement'
         : 'statements'} around this one"
       onclick={(e) => {
         e.stopPropagation();
-        card.onExpand(statement.id);
+        card.onExpand(statement.node.id);
       }}
       ondblclick={(e) => e.stopPropagation()}
     >
-      +{statement.more}
+      +{statement.hiddenStatements}
     </button>
   {/if}
   <Handle type="source" position={Position.Bottom} class="statement-handle" />

@@ -1,12 +1,7 @@
 <script lang="ts">
   import type { NodeJSON } from '$lib/types';
-  import {
-    describeDependences,
-    HOP_OPTIONS,
-    locationOf,
-    type DependenceGraph,
-    type GraphNode
-  } from '$lib/graph';
+  import { describeDependences, HOP_OPTIONS, locationOf } from '$lib/graph';
+  import type { DependenceGraph, StatementJSON } from '$lib/types';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import { isTyping } from '$lib/utils/keyboard';
   import GraphCanvas from './GraphCanvas.svelte';
@@ -18,6 +13,8 @@
    */
   interface Props {
     panel: GraphPanel;
+    /** Why the PDG and CDG are not available, if they are not */
+    noPdgReason?: string;
     /** The inspected node, whose edges are emphasized if it is a part of the selected statement */
     inspectedId?: string | null;
     /** Inspects the node of a statement, opening its file if it is in another one */
@@ -25,10 +22,10 @@
     /** Asks the agent about the node of a statement */
     onAsk: (node: NodeJSON) => void;
     /** Called when a statement is clicked in the graph, to show it in the code */
-    onSelectNode?: (node: GraphNode) => void;
+    onSelectNode?: (node: StatementJSON) => void;
   }
 
-  let { panel, inspectedId = null, onInspect, onAsk, onSelectNode }: Props = $props();
+  let { panel, noPdgReason, inspectedId = null, onInspect, onAsk, onSelectNode }: Props = $props();
 
   const slice = $derived(panel.slice);
   const root = $derived(panel.root);
@@ -40,13 +37,14 @@
 
   const title = $derived.by(() => {
     if (paths) return `Agent: ${paths.description}`;
-    const where = root && root.startLine > 0 ? `line ${root.startLine}` : 'this statement';
+    const where =
+      root && root.node.startLine > 0 ? `line ${root.node.startLine}` : 'this statement';
     return backward ? `What affects ${where}?` : `What does ${where} affect?`;
   });
   const subtitle = $derived(
     paths
       ? `${paths.count} ${paths.count === 1 ? 'path' : 'paths'} · ${paths.kind}`
-      : `${panel.graph} · ${backward ? 'backward' : 'forward'} · ${root?.code ?? ''}${
+      : `${panel.graph} · ${backward ? 'backward' : 'forward'} · ${root?.node.code ?? ''}${
           panel.scope === 'intraprocedural' && slice?.function ? ` · in ${slice.function.name}` : ''
         }`
   );
@@ -59,7 +57,7 @@
     gray: 'border-gray-200 bg-gray-50 text-gray-600'
   };
 
-  function notesOf(node: GraphNode): { tone: keyof typeof tones; text: string }[] {
+  function notesOf(node: StatementJSON): { tone: keyof typeof tones; text: string }[] {
     const notes: { tone: keyof typeof tones; text: string }[] = [];
     if (node.kind === 'STUB') {
       notes.push(
@@ -94,7 +92,9 @@
   }
 
   const notes = $derived(selected ? notesOf(selected) : []);
-  const dependences = $derived(slice && selected ? describeDependences(slice, selected.id) : '');
+  const dependences = $derived(
+    slice && selected ? describeDependences(slice, selected.node.id) : ''
+  );
   const canOpen = $derived(!!selected && selected.node.startLine >= 1);
 
   // Escape closes the panel, unless something else (e.g. an input or a popup) used it
@@ -134,13 +134,16 @@
     {#if !paths}
       <div class="flex gap-0.5 rounded-md bg-gray-100 p-0.5" role="group" aria-label="Graph">
         {#each graphOptions as option (option.graph)}
+          {@const unavailable = noPdgReason && option.graph !== 'DFG'}
           <button
             type="button"
-            class="h-6 rounded px-1.5 text-[11px] {panel.graph === option.graph
+            class="h-6 rounded px-1.5 text-[11px] disabled:text-gray-300 {panel.graph ===
+            option.graph
               ? 'bg-white text-gray-900 shadow-sm'
               : 'text-gray-500 hover:text-gray-800'}"
             aria-pressed={panel.graph === option.graph}
-            title={option.title}
+            disabled={!!unavailable}
+            title={unavailable ? noPdgReason : option.title}
             onclick={() => panel.setGraph(option.graph)}
           >
             {option.graph}
@@ -248,7 +251,7 @@
           >{locationOf(selected)}</span
         >
       </div>
-      <div class="font-mono text-[12.5px] break-words text-gray-900">{selected.code}</div>
+      <div class="font-mono text-[12.5px] break-words text-gray-900">{selected.node.code}</div>
       <div class="text-xs text-gray-600">{dependences}</div>
       {#each notes as note (note.text)}
         <div class="rounded-md border px-2 py-1 text-xs {tones[note.tone]}">{note.text}</div>
@@ -268,7 +271,7 @@
           <button
             type="button"
             class="h-7 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-xs text-blue-700 hover:bg-blue-100"
-            onclick={() => panel.reroot(selected.id, backward ? 'FORWARD' : 'BACKWARD')}
+            onclick={() => panel.reroot(selected.node.id, backward ? 'FORWARD' : 'BACKWARD')}
           >
             {backward ? 'Show what this affects →' : '← Show what affects this'}
           </button>

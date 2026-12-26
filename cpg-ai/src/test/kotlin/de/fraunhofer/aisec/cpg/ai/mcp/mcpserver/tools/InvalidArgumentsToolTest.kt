@@ -145,11 +145,73 @@ class InvalidArgumentsToolTest {
                 )
                 .text()
 
+        val prefix =
+            "Invalid arguments for cpg_add_llm_concept_and_operations: the arguments are not a " +
+                "valid JSON object (received: `{\"concepts\": `; "
+        val suffix = "). Send the corrected call again."
+        assertTrue(text.startsWith(prefix), text)
+        assertTrue(text.endsWith(suffix), text)
+        val problem = text.removePrefix(prefix).removeSuffix(suffix)
+        assertTrue("EOF" in problem || "end of the input" in problem, problem)
+    }
+
+    @Test
+    fun nonObjectJsonArgumentsReportTheActualJsonType(@TempDir dir: Path) {
+        val server = server()
+        server.addAddLLMConceptAndOperationsTool(File(dir.toFile(), "concepts.yaml"))
+
+        val arrayText =
+            call(
+                    server,
+                    "cpg_add_llm_concept_and_operations",
+                    """{"cpg_ai_unparsable_arguments": "[]"}""",
+                )
+                .text()
         assertEquals(
-            "Invalid arguments for cpg_add_llm_concept_and_operations: the arguments did not " +
-                "arrive as complete JSON (received: `{\"concepts\": `; probably cut off). Send the " +
-                "complete call again.",
-            text,
+            "Invalid arguments for cpg_add_llm_concept_and_operations: the arguments are not a " +
+                "valid JSON object (received: `[]`; expected a JSON object, got a JSON array). " +
+                "Send the corrected call again.",
+            arrayText,
         )
+
+        val stringText =
+            call(
+                    server,
+                    "cpg_add_llm_concept_and_operations",
+                    """{"cpg_ai_unparsable_arguments": "\"{\\\"concepts\\\": []}\""}""",
+                )
+                .text()
+        assertEquals(
+            "Invalid arguments for cpg_add_llm_concept_and_operations: the arguments are not a " +
+                "valid JSON object (received: `\"{\\\"concepts\\\": []}\"`; expected a JSON " +
+                "object, got a JSON string). Send the corrected call again.",
+            stringText,
+        )
+    }
+
+    @Test
+    fun malformedArgumentsAreReportedWithTheProblem(@TempDir dir: Path) {
+        val server = server()
+        server.addAddLLMConceptAndOperationsTool(File(dir.toFile(), "concepts.yaml"))
+
+        // The opening quote of the last value is lost
+        val text =
+            call(
+                    server,
+                    "cpg_add_llm_concept_and_operations",
+                    """{"cpg_ai_unparsable_arguments": "{\"concepts\": [], \"projectName\": foo\"}"}""",
+                )
+                .text()
+
+        // The prefix and suffix are code-controlled and pinned exactly; the parser message in
+        // between is kotlinx.serialization wording, so only assert it carries an offset.
+        val prefix =
+            "Invalid arguments for cpg_add_llm_concept_and_operations: the arguments are not a " +
+                "valid JSON object (received: `{\"concepts\": [], \"projectName\": foo\"}`; "
+        val suffix = "). Send the corrected call again."
+        assertTrue(text.startsWith(prefix), text)
+        assertTrue(text.endsWith(suffix), text)
+        val problem = text.removePrefix(prefix).removeSuffix(suffix)
+        assertTrue("offset" in problem, problem)
     }
 }

@@ -50,12 +50,14 @@ dependencies {
     implementation(libs.bundles.jline)
 
     // Testing
+    testImplementation(testFixtures(projects.cpgCore))
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.content.negotiation)
     integrationTestImplementation(libs.ktor.server.test.host)
     integrationTestImplementation(libs.ktor.client.content.negotiation)
     integrationTestImplementation(libs.ktor.serialization.kotlinx.json)
-    // The paths format the MCP tools return, which the tests send to the console
+    // The JSON models the console responds with (e.g. NodeJSON) are defined in cpg-serialization,
+    // which is only an implementation dependency of the console
     integrationTestImplementation(projects.cpgSerialization)
     // We depend on the Python frontend for the integration tests, but the frontend is only
     // available if enabled.
@@ -73,8 +75,8 @@ node {
     nodeProjectDir.set(file("${project.projectDir.resolve("src/main/webapp")}"))
 }
 
-val pnpmBuild by
-    tasks.registering(PnpmTask::class) {
+val pnpmBuild =
+    tasks.register<PnpmTask>("pnpmBuild") {
         inputs.file("src/main/webapp/package.json").withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.file("src/main/webapp/pnpm-lock.yaml").withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.dir("src/main/webapp/src").withPathSensitivity(PathSensitivity.RELATIVE)

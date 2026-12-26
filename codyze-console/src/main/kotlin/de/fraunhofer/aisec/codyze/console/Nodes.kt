@@ -23,8 +23,6 @@
  *                    \______/ \__|       \______/
  *
  */
-@file:Suppress("CONTEXT_RECEIVERS_DEPRECATED")
-
 package de.fraunhofer.aisec.codyze.console
 
 import de.fraunhofer.aisec.codyze.AnalysisProject
@@ -88,6 +86,9 @@ data class FindingsJSON(
 /**
  * JSON data class for the [AnalysisResult]. It contains a list of components, the total number of
  * nodes, the source directory, and a list of findings.
+ *
+ * @property registeredPasses The fully qualified names of the passes the analysis ran, in their
+ *   order. They include the dependencies of the passes that the project registered.
  */
 @Serializable
 data class AnalysisResultJSON(
@@ -97,6 +98,7 @@ data class AnalysisResultJSON(
     @Transient val analysisResult: AnalysisResult? = null,
     val findings: List<FindingsJSON>,
     val requirementCategories: List<RequirementsCategoryJSON> = emptyList(),
+    val registeredPasses: List<String> = emptyList(),
 )
 
 /**
@@ -374,6 +376,7 @@ fun AnalysisResult.toJSON(): AnalysisResultJSON =
             findings = sarif.runs.flatMap { it.results?.map { it.toJSON() } ?: emptyList() },
             requirementCategories =
                 project.requirementCategoriesToJSON(this@toJSON.requirementsResults),
+            registeredPasses = config.registeredPasses.flatten().mapNotNull { it.qualifiedName },
         )
     }
 
@@ -746,8 +749,8 @@ enum class StatementKind {
  * @property endLine The last line of the statement. For an if, a loop, a switch or a catch clause:
  *   the last line of its header, without its body.
  * @property depth The number of hops from the statement of the root of the slice.
- * @property more The number of statements further away that are not shown because of the hop limit,
- *   so that the UI can offer to expand it.
+ * @property hiddenStatements The number of statements further away that are not shown because of
+ *   the hop limit, so that the UI can offer to expand it.
  * @property concept Whether a concept or operation is attached to the statement.
  * @property unresolved Whether the statement has a call whose target is unknown.
  * @property external Whether the statement has a call to code that is not analysed. For a stub: the
@@ -760,7 +763,7 @@ data class StatementJSON(
     val node: NodeJSON,
     val endLine: Int,
     val depth: Int,
-    val more: Int,
+    val hiddenStatements: Int,
     val concept: Boolean,
     val unresolved: Boolean,
     val external: Boolean,
@@ -793,7 +796,8 @@ data class StatementDependenceJSON(
  *
  * @property root The ID of the node of the statement the slice starts from.
  * @property function The function the slice is limited to.
- * @property more The number of distinct statements one hop further away that are not shown.
+ * @property hiddenStatements The number of distinct statements one hop further away that are not
+ *   shown.
  * @property truncated Whether statements are missing because of an upper bound.
  */
 @Serializable
@@ -804,9 +808,18 @@ data class StatementGraphJSON(
     val function: NodeJSON?,
     val nodes: List<StatementJSON>,
     val edges: List<StatementDependenceJSON>,
-    val more: Int = 0,
+    val hiddenStatements: Int = 0,
     val truncated: Boolean,
 )
 
-/** How many statements around a statement are affected by it or affect it, without itself. */
-@Serializable data class SliceCountsJSON(val backward: Int, val forward: Int)
+/**
+ * How many statements around a statement affect it ([backward]) or are affected by it ([forward]),
+ * without itself, and how many places outside of its function the slice leads to in each direction.
+ */
+@Serializable
+data class SliceCountsJSON(
+    val backward: Int,
+    val forward: Int,
+    val backwardOutside: Int,
+    val forwardOutside: Int,
+)

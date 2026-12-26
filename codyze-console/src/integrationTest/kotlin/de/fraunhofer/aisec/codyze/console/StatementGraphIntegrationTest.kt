@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025, Fraunhofer AISEC. All rights reserved.
+ * Copyright (c) 2026, Fraunhofer AISEC. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,38 +25,32 @@
  */
 package de.fraunhofer.aisec.codyze.console
 
-import de.fraunhofer.aisec.cpg.TranslationConfiguration
-import de.fraunhofer.aisec.cpg.TranslationManager
 import de.fraunhofer.aisec.cpg.frontends.cxx.CPPLanguage
 import de.fraunhofer.aisec.cpg.graph.*
+import de.fraunhofer.aisec.cpg.test.analyze
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 /** Checks which statement the nodes of a function belong to, see [enclosingStatement]. */
 class StatementGraphIntegrationTest {
     private val file = File("src/integrationTest/resources/statements/statements.cpp")
 
-    private val nodes by lazy {
-        val config =
-            TranslationConfiguration.builder()
-                .sourceLocations(file)
-                .topLevel(file.parentFile)
-                .registerLanguage<CPPLanguage>()
-                .defaultPasses()
-                .build()
-        TranslationManager.builder().config(config).build().analyze().get().nodes
+    private val translationUnit by lazy {
+        analyze(listOf(file), file.parentFile.toPath(), true) { it.registerLanguage<CPPLanguage>() }
+            .components
+            .flatMap { it.translationUnits }
+            .single()
     }
 
-    /**
-     * The first line of the code of the statement that the node with [code] in [line] belongs to.
-     */
+    /** The first line of the code of the statement that [code] in [line] belongs to. */
     private fun statementOf(line: Int, code: String): String {
         val node =
-            nodes.first {
-                it.location?.region?.startLine == line &&
-                    (it.code == code || it.name.localName == code)
-            }
+            assertNotNull(
+                translationUnit.nodeAt(regionOf(file, code, line)),
+                "No node for '$code' in line $line",
+            )
         return node.enclosingStatement().code.orEmpty().lineSequence().first().trim()
     }
 
