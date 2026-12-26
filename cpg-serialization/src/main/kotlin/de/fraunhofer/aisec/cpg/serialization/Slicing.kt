@@ -89,26 +89,43 @@ class SliceDependence(
 )
 
 /**
- * A slice of the program dependence graph of a function: the nodes that affect the [criterion]
+ * A slice of the program dependence graph: the nodes that affect the [criterion]
  * ([SliceDirection.BACKWARD]) or are affected by it ([SliceDirection.FORWARD]), and the dependences
- * between them. It contains the nodes of the [function] and of the functions it calls, as far as
- * dependences of the slice lead through them.
+ * between them.
  *
- * A slice is always limited to one [function], the one that contains [root]. If [root] is not
- * inside of a function, e.g. a global variable, [function] is `null` and the slice is empty:
- * [nodes], [calleeNodes], [boundary] and [dependences] contain nothing.
+ * A slice belongs to one [function], the one that contains [root]. What it reaches is split by
+ * where it is, as in this backward slice from `y = g(x)`:
+ * ```
+ * int g(int p) { return p * 2; }
+ *
+ * int f(int a) {
+ *     int x = a + 1;
+ *     int y = g(x);
+ *     return y;
+ * }
+ *
+ * int main() { f(1); }
+ * ```
+ * - [nodes] are in `f`, e.g. `y = g(x)`, `x = a + 1` and the parameter `a`
+ * - [calleeNodes] are in a function that the slice passes through, here `p` and the return of `g`
+ * - [boundary] is where the slice leaves `f` other than through a call, e.g. the argument `1` that
+ *   `main` passes for `a`
+ *
+ * If [root] is not inside of a function, e.g. a global variable, [function] is `null`, and [nodes],
+ * [calleeNodes], [boundary] and [dependences] are empty.
  *
  * @property root The node the slice was computed for, e.g. the node selected in the console.
- * @property criterion The nodes the slice starts from: [root] together with its AST children, so
- *   that the dependences of all parts of a statement are included, e.g. of each argument of a call.
- *   Nested blocks and bodies are left out, e.g. for an if: its condition, but not its branches.
+ * @property criterion The nodes the slice starts from. These are [root] and its AST children, so
+ *   that e.g. each argument of a call is included, but not nested blocks and bodies (for an if: its
+ *   condition, not its branches). If [root] is the callee of a call, they are the whole call. A
+ *   nested function, e.g. of a lambda, is included without its parameters and body.
  * @property direction Whether the slice follows what [root] depends on or what depends on it.
- * @property function The function the slice is limited to, or `null` if [root] is not in one.
+ * @property function The function that contains [root], or `null`.
  * @property nodes The nodes of the [function] in the slice, including the [criterion].
- * @property calleeNodes The nodes in the functions called from the [function] that dependences of
- *   the slice lead through, e.g. the parameters and return values of a called function.
- * @property boundary The nodes outside of the [function] that dependences of the slice lead to,
- *   e.g. the arguments of the callers of a parameter. Their dependences are not followed.
+ * @property calleeNodes The nodes in the called functions that dependences of the slice lead
+ *   through.
+ * @property boundary The nodes outside of the [function] that dependences of the slice lead to.
+ *   Their dependences are not followed.
  * @property dependences The dependences between the nodes of the slice (see [SliceDependence]).
  * @property truncated Whether the slice is incomplete because the traversal used up its budget (see
  *   the `maxStates` parameter of [slice]).
@@ -151,6 +168,27 @@ private fun valueName(node: Node): Name? =
         is ValueDeclaration -> node.name.takeIf { it.localName.isNotEmpty() }
         else -> null
     }
+
+/**
+ * The nodes a slice of [root] starts from, see [Slice.criterion]. A nested function stands for its
+ * value: it is part of the criterion, but its parameters and body are not.
+ */
+private fun criterionOf(root: Node): IdentitySet<Node> {
+    val call = root.astParent as? Call
+    val start = if (call != null && call.callee === root) call else root
+    val nodes =
+        (start as? AstNode)?.allChildren<Node>(
+            stopAtNode = {
+                val parent = it.astParent
+                it !== start &&
+                    (it is Block ||
+                        it is Record ||
+                        (parent is Function && parent !== start) ||
+                        parent?.let(it::isBodyOf) == true)
+            }
+        ) ?: listOf(start)
+    return identitySetOf<Node>().apply { addAll(nodes) }
+}
 
 /**
  * A state of the traversal: a [node] reached under a [context] (its call stack). Inside of a call
@@ -200,40 +238,7 @@ private class SliceCollector(
         }
     private val scope = Interprocedural(maxCallDepth = maxCallDepth)
 
-    /**
-     * The functions defined within the criterion, e.g. of a lambda or of a nested named function.
-     * They are part of the criterion as a value, see [isFollowed].
-     */
-    private val nestedFunctions = identitySetOf<Node>()
-
-    /**
-     * [root] with its AST children, without nested blocks, the bodies of control flow statements
-     * and the contents of nested functions and records. If [root] is the callee of a call (e.g.
-     * `foo` in `foo(x)`), the criterion starts at the whole call instead, i.e. selecting the name
-     * of a call slices the call.
-     *
-     * A nested function has its own program dependence graph: its parameters only get values when
-     * it is called, not where it is defined. The criterion therefore contains the nested function
-     * itself, which stands for its value, but not its parameters ([nestedFunctions]).
-     */
-    val criterion: IdentitySet<Node> =
-        identitySetOf<Node>().apply {
-            val call = root.astParent as? Call
-            val start = if (call != null && call.callee === root) call else root
-            addAll(
-                (start as? AstNode)?.allChildren<Node>(
-                    stopAtNode = {
-                        if (it !== start && it is Function) nestedFunctions += it
-                        it !== start &&
-                            (it is Block ||
-                                it is Function ||
-                                it is Record ||
-                                it.astParent?.let(it::isBodyOf) == true)
-                    }
-                ) ?: listOf(start)
-            )
-            addAll(nestedFunctions)
-        }
+    val criterion = criterionOf(root)
 
     init {
         if (function != null) collect()
@@ -241,25 +246,19 @@ private class SliceCollector(
 
     private fun isInFunction(node: Node) = node.sliceFunction === function
 
-    /** Whether the dependences of a node of the function of the slice are followed. */
-    private fun isExpanded(node: Node): Boolean =
+    /** Whether a dependence of [type] from [node] of the function of the slice is followed. */
+    private fun follows(node: Node, type: DependenceType): Boolean =
         when {
+            // A nested function of the criterion is a value defined there: its uses are followed,
+            // but not its return values, which flow into it, nor its body, which it controls
+            node is Function && node !== function && node in criterion ->
+                direction == SliceDirection.FORWARD && type == DependenceType.DATA
             node in criterion -> true
             // The function is the entry of the control dependences: nodes outside of a branch
             // depend on it, but not on what the function itself depends on, e.g. its return values
             node === function -> false
             else -> true
         }
-
-    /**
-     * Whether a dependence of [type] from [node] of the function of the slice is followed. A nested
-     * function of the criterion is a value defined there: only its uses are followed (its outgoing
-     * data dependences). Its return values flow into it and its body is control dependent on it,
-     * but neither is part of defining it.
-     */
-    private fun isFollowed(node: Node, type: DependenceType): Boolean =
-        node !in nestedFunctions ||
-            (direction == SliceDirection.FORWARD && type == DependenceType.DATA)
 
     /** Adds the dependence between [current] and [next], oriented in the direction of the slice. */
     private fun addDependence(
@@ -295,7 +294,6 @@ private class SliceCollector(
 
         while (queue.isNotEmpty()) {
             val state = queue.removeFirst()
-            if (state.origin == null && !isExpanded(state.node)) continue
             // The node of the function of the slice this part of the traversal belongs to
             val current = state.origin ?: state.node
             val steps =
@@ -310,7 +308,7 @@ private class SliceCollector(
                 )
             for ((next, edge, context) in steps) {
                 val type = (edge as? ProgramDependence)?.dependence ?: DependenceType.DATA
-                if (state.origin == null && !isFollowed(state.node, type)) continue
+                if (state.origin == null && !follows(state.node, type)) continue
                 addDependence(
                     state.node,
                     next,
