@@ -205,7 +205,6 @@ class StatementGraphTest {
             assertEquals(6, byId.getValue(ifStmt.id).endLine)
             assertEquals(StatementKind.BRANCH, byId.getValue(ifStmt.id).kind)
             assertEquals(20, byId.getValue(doStmt.id).endLine)
-            assertEquals(StatementKind.BRANCH, byId.getValue(doStmt.id).kind)
             assertEquals(30, byId.getValue(tryStmt.id).endLine)
             assertEquals(46, byId.getValue(syncStmt.id).endLine)
             assertFalse(

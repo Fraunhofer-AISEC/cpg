@@ -38,11 +38,8 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause
 import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile
-import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
-import de.fraunhofer.aisec.cpg.graph.expressions.Loop
 import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
-import de.fraunhofer.aisec.cpg.graph.expressions.Switch
 import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized
 import de.fraunhofer.aisec.cpg.graph.expressions.Try
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
@@ -112,12 +109,9 @@ private fun Node.statementNodes(): List<Node> =
         stopAtNode = { it !== this && it.astParent?.let(it::isStatementIn) == true }
     ) ?: listOf(this)
 
-/**
- * Whether this statement is shown as a branch. Not the same as [BranchingNode]: [DoWhile] is not a
- * [BranchingNode], and [BranchingNode] also includes branching expressions such as `a ? b : c`.
- */
+/** Whether this statement is shown as a branch. */
 private val Node.isBranching: Boolean
-    get() = this is IfElse || this is Loop || this is Switch || this is CatchClause
+    get() = this is BranchingNode
 
 private fun Node.toStatementJSON(
     kind: StatementKind,
