@@ -36,6 +36,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.graph.edges.flows.*
 import de.fraunhofer.aisec.cpg.graph.expressions.*
 import de.fraunhofer.aisec.cpg.helpers.toIdentitySet
+import de.fraunhofer.aisec.cpg.query.dataFlow
 import de.fraunhofer.aisec.cpg.test.analyze
 import de.fraunhofer.aisec.cpg.test.analyzeAndGetFirstTU
 import de.fraunhofer.aisec.cpg.test.assertInvokes
@@ -45,6 +46,7 @@ import kotlin.collections.singleOrNull
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -85,10 +87,10 @@ class PointsToPassTest {
 
     @Test
     fun testBasics() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/basics.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -370,45 +372,43 @@ class PointsToPassTest {
 
     @Test
     fun testConditions() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/conditions.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
         assertNotNull(tu)
 
         // Declarations
-        val iDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 22 }.first()
-        val jDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 23 }.first()
+        val iDecl = tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 4 }.first()
+        val jDecl = tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 5 }.first()
 
         // PointerDerefs
         val aPointerDerefLine27 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 27 && it.name.localName == "a"
+                    it.location?.region?.startLine == 9 && it.name.localName == "a"
                 }
                 .first()
         val aPointerDerefLine30 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 30 && it.name.localName == "a"
+                    it.location?.region?.startLine == 12 && it.name.localName == "a"
                 }
                 .first()
         val aPointerDerefLine32 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 32 && it.name.localName == "a"
+                    it.location?.region?.startLine == 14 && it.name.localName == "a"
                 }
                 .first()
         val aPointerDerefLine37 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 37 && it.name.localName == "a"
+                    it.location?.region?.startLine == 19 && it.name.localName == "a"
                 }
                 .first()
 
         // UnaryOperator
-        val iUO = tu.allChildren<UnaryOperator> { it.location?.region?.startLine == 35 }.first()
+        val iUO = tu.allChildren<UnaryOperator> { it.location?.region?.startLine == 17 }.first()
 
         // Line 27
         assertEquals(
@@ -453,56 +453,56 @@ class PointsToPassTest {
 
     @Test
     fun testStructs() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/structs.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
         assertNotNull(tu)
 
         // References
-        val saLine51 = tu.allChildren<MemberAccess> { it.location?.region?.startLine == 51 }.first()
-        val sbLine52 = tu.allChildren<MemberAccess> { it.location?.region?.startLine == 52 }.first()
+        val saLine51 = tu.allChildren<MemberAccess> { it.location?.region?.startLine == 13 }.first()
+        val sbLine52 = tu.allChildren<MemberAccess> { it.location?.region?.startLine == 14 }.first()
         val saLine53 =
             tu.allChildren<MemberAccess> {
-                    it.location?.region?.startLine == 53 && it.name.localName == "a"
+                    it.location?.region?.startLine == 15 && it.name.localName == "a"
                 }
                 .first()
         val sbLine53 =
             tu.allChildren<MemberAccess> {
-                    it.location?.region?.startLine == 53 && it.name.localName == "b"
+                    it.location?.region?.startLine == 15 && it.name.localName == "b"
                 }
                 .first()
         val paLine55 =
             tu.allChildren<MemberAccess> {
-                    it.location?.region?.startLine == 55 && it.name.localName == "a"
+                    it.location?.region?.startLine == 17 && it.name.localName == "a"
                 }
                 .first()
         val pbLine55 =
             tu.allChildren<MemberAccess> {
-                    it.location?.region?.startLine == 55 && it.name.localName == "b"
+                    it.location?.region?.startLine == 17 && it.name.localName == "b"
                 }
                 .first()
-        val paLine56 = tu.allChildren<MemberAccess> { it.location?.region?.startLine == 56 }.first()
-        val pbLine57 = tu.allChildren<MemberAccess> { it.location?.region?.startLine == 57 }.first()
+        val paLine56 = tu.allChildren<MemberAccess> { it.location?.region?.startLine == 18 }.first()
+        val pbLine57 = tu.allChildren<MemberAccess> { it.location?.region?.startLine == 19 }.first()
         val paLine59 =
             tu.allChildren<MemberAccess> {
-                    it.location?.region?.startLine == 59 && it.name.localName == "a"
+                    it.location?.region?.startLine == 21 && it.name.localName == "a"
                 }
                 .first()
         val pbLine59 =
             tu.allChildren<MemberAccess> {
-                    it.location?.region?.startLine == 59 && it.name.localName == "b"
+                    it.location?.region?.startLine == 21 && it.name.localName == "b"
                 }
                 .first()
 
         // Literals
-        val literal1 = tu.allChildren<Literal<*>> { it.location?.region?.startLine == 51 }.first()
-        val literal2 = tu.allChildren<Literal<*>> { it.location?.region?.startLine == 52 }.first()
-        val literal3 = tu.allChildren<Literal<*>> { it.location?.region?.startLine == 56 }.first()
-        val literal4 = tu.allChildren<Literal<*>> { it.location?.region?.startLine == 57 }.first()
+        val literal1 = tu.allChildren<Literal<*>> { it.location?.region?.startLine == 13 }.first()
+        val literal2 = tu.allChildren<Literal<*>> { it.location?.region?.startLine == 14 }.first()
+        val literal3 = tu.allChildren<Literal<*>> { it.location?.region?.startLine == 18 }.first()
+        val literal4 = tu.allChildren<Literal<*>> { it.location?.region?.startLine == 19 }.first()
 
         // Line 51
         assertEquals(1, saLine51.memoryAddresses.size)
@@ -593,76 +593,95 @@ class PointsToPassTest {
 
     @Test
     fun testArrays() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
-        val tu =
-            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
-                it.registerPass<PointsToPass>()
-                it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
-            }
-        assertNotNull(tu)
+        // Uses arrays.c/.cpp, which contain only the arrays() function (extracted from
+        // pointsto.cpp). Exercises the same array-subscription PointsTo behavior as the
+        // array_init tests above.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/arrays.c"),
+                File("src/test/resources/pointsToPass/arrays.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                }
+            assertNotNull(tu)
 
-        // References
-        val n0Line66 = tu.allChildren<Subscription> { it.location?.region?.startLine == 66 }.first()
-        val n0Line67 = tu.allChildren<Subscription> { it.location?.region?.startLine == 67 }.first()
-        val n0Line68 = tu.allChildren<Subscription> { it.location?.region?.startLine == 68 }.first()
-        val niLine71 = tu.allChildren<Subscription> { it.location?.region?.startLine == 71 }.first()
-        val njLine75 = tu.allChildren<Subscription> { it.location?.region?.startLine == 75 }.first()
+            // References
+            val n0Line7 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 7 }.first()
+            val n0Line8 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 8 }.first()
+            val n0Line9 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 9 }.first()
+            val niLine12 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 12 }.first()
+            val njLine15 =
+                tu.allChildren<Subscription> { it.location?.region?.startLine == 15 }.first()
 
-        // Literals
-        val literal1 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 67 && it.value == 1 }
-                .first()
+            // Literals
+            val literal1 =
+                tu.allChildren<Literal<*>> { it.location?.region?.startLine == 8 && it.value == 1 }
+                    .first()
 
-        // Expressions
-        val exprLine71 =
-            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 71 }.first()
+            // Expressions
+            val exprLine12 =
+                tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 12 }.first()
 
-        // Line 66
-        assertEquals(1, n0Line66.memoryAddresses.size)
-        assertEquals(1, n0Line66.fullMemoryValues.size)
-        assertTrue(n0Line66.fullMemoryValues.first() is UnknownMemoryValue)
+            // Line 7
+            assertEquals(1, n0Line7.memoryAddresses.size)
+            assertEquals(1, n0Line7.fullMemoryValues.size)
+            assertTrue(n0Line7.fullMemoryValues.first() is UnknownMemoryValue)
 
-        // Line 67
-        assertEquals(1, n0Line67.memoryAddresses.size)
-        assertEquals(1, n0Line67.fullMemoryValues.size)
-        assertEquals(literal1, n0Line67.fullMemoryValues.firstOrNull())
-        assertEquals(literal1, n0Line67.prevDFG.singleOrNull())
+            // Line 8
+            assertEquals(1, n0Line8.memoryAddresses.size)
+            assertEquals(1, n0Line8.fullMemoryValues.size)
+            assertEquals(literal1, n0Line8.fullMemoryValues.firstOrNull())
+            assertEquals(literal1, n0Line8.prevDFG.singleOrNull())
 
-        // Line 68
-        assertEquals(1, n0Line68.memoryAddresses.size)
-        assertEquals(1, n0Line68.fullMemoryValues.size)
-        assertEquals(literal1, n0Line68.fullMemoryValues.firstOrNull())
-        assertEquals(n0Line67, n0Line68.prevFullDFG.singleOrNull())
+            // Line 9
+            assertEquals(1, n0Line9.memoryAddresses.size)
+            assertEquals(1, n0Line9.fullMemoryValues.size)
+            assertEquals(literal1, n0Line9.fullMemoryValues.firstOrNull())
+            assertEquals(n0Line8, n0Line9.prevFullDFG.singleOrNull())
 
-        // Line 71
-        assertEquals(1, niLine71.memoryAddresses.size)
-        assertEquals(1, niLine71.fullMemoryValues.size)
-        assertEquals(exprLine71, niLine71.fullMemoryValues.firstOrNull())
-        assertEquals(exprLine71, niLine71.prevFullDFG.singleOrNull())
+            // Line 12
+            assertEquals(1, niLine12.memoryAddresses.size)
+            assertEquals(1, niLine12.fullMemoryValues.size)
+            assertEquals(exprLine12, niLine12.fullMemoryValues.firstOrNull())
+            assertEquals(exprLine12, niLine12.prevFullDFG.singleOrNull())
 
-        // Line 75
-        assertEquals(1, njLine75.memoryAddresses.size)
-        // We have 2 memory values here:
-        // The unkown one from n[j]. But since we overapproximate, we also have the value of the
-        // base, which is the same as the value of n[0], so the literal
-        assertEquals(2, njLine75.fullMemoryValues.size)
-        assertEquals(
-            1,
-            njLine75.fullMemoryValues
-                .filter { it is UnknownMemoryValue && it.name.localName == "j" }
-                .size,
-        )
-        assertContains(njLine75.fullMemoryValues, literal1)
-        assertEquals(0, njLine75.prevFullDFG.size)
+            // Line 15
+            assertEquals(1, njLine15.memoryAddresses.size)
+            // We have 3 memory values here:
+            // The unknown one from n[j]. But since we overapproximate, we also have the value of
+            // the base, which is the same as the value of n[0], so the literal 1. Additionally,
+            // the variable-index write n[i] = i + 100 (line 12) overapproximates to the base, so
+            // its value (the i + 100 expression) is also found here.
+            assertEquals(3, njLine15.fullMemoryValues.size)
+            assertEquals(
+                1,
+                njLine15.fullMemoryValues
+                    .filter { it is UnknownMemoryValue && it.name.localName == "j" }
+                    .size,
+            )
+            assertContains(njLine15.fullMemoryValues, literal1)
+            // The variable-index read n[j] overapproximates to the base address, so its
+            // prevFullDFG contains the writes stored there: n[0] = 1 (stored at the base
+            // because data[0] resolves to the base via the special-cased offset 0) and
+            // n[i] = i + 100 (stored at the base because variable-index writes overapproximate).
+            assertEquals(2, njLine15.prevFullDFG.size)
+        }
     }
 
     @Test
     fun testMemcpy() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/memcpy.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -670,62 +689,62 @@ class PointsToPassTest {
 
         // Declarations
         val aDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 89 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 4 }.firstOrNull()
         assertNotNull(aDecl)
         val bDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 90 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 5 }.firstOrNull()
         assertNotNull(bDecl)
         val cDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 91 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 6 }.firstOrNull()
         assertNotNull(cDecl)
         val caddrDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 92 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 7 }.firstOrNull()
         assertNotNull(caddrDecl)
         val dDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 93 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 8 }.firstOrNull()
         assertNotNull(dDecl)
         val eDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 94 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 9 }.firstOrNull()
         assertNotNull(eDecl)
         val fDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 95 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 10 }.firstOrNull()
         assertNotNull(fDecl)
         val gDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 96 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 11 }.firstOrNull()
         assertNotNull(gDecl)
         val hDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 97 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 12 }.firstOrNull()
         assertNotNull(hDecl)
 
         val paDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 99 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 14 }.firstOrNull()
         assertNotNull(paDecl)
         val pbDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 100 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 15 }.firstOrNull()
         assertNotNull(pbDecl)
         val pcDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 101 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 16 }.firstOrNull()
         assertNotNull(pcDecl)
         val pdDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 102 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 17 }.firstOrNull()
         assertNotNull(pdDecl)
         val peDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 103 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 18 }.firstOrNull()
         assertNotNull(peDecl)
         val pfDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 104 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 19 }.firstOrNull()
         assertNotNull(pfDecl)
         val pgDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 105 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 20 }.firstOrNull()
         assertNotNull(pgDecl)
         val phDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 106 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 21 }.firstOrNull()
         assertNotNull(phDecl)
 
         // References
         val aRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 128 &&
+                    it.location?.region?.startLine == 43 &&
                         it.location?.region?.startColumn == 86 &&
                         it.name.localName == "a"
                 }
@@ -733,7 +752,7 @@ class PointsToPassTest {
         assertNotNull(aRef)
         val bRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 128 &&
+                    it.location?.region?.startLine == 43 &&
                         it.location?.region?.startColumn == 93 &&
                         it.name.localName == "b"
                 }
@@ -741,7 +760,7 @@ class PointsToPassTest {
         assertNotNull(bRef)
         val cRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 128 &&
+                    it.location?.region?.startLine == 43 &&
                         it.location?.region?.startColumn == 100 &&
                         it.name.localName == "c"
                 }
@@ -749,7 +768,7 @@ class PointsToPassTest {
         assertNotNull(cRef)
         val dRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 128 &&
+                    it.location?.region?.startLine == 43 &&
                         it.location?.region?.startColumn == 107 &&
                         it.name.localName == "d"
                 }
@@ -757,7 +776,7 @@ class PointsToPassTest {
         assertNotNull(dRef)
         val eRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 128 &&
+                    it.location?.region?.startLine == 43 &&
                         it.location?.region?.startColumn == 114 &&
                         it.name.localName == "e"
                 }
@@ -765,7 +784,7 @@ class PointsToPassTest {
         assertNotNull(eRef)
         val fRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 128 &&
+                    it.location?.region?.startLine == 43 &&
                         it.location?.region?.startColumn == 121 &&
                         it.name.localName == "f"
                 }
@@ -773,7 +792,7 @@ class PointsToPassTest {
         assertNotNull(fRef)
         val paRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 129 &&
+                    it.location?.region?.startLine == 44 &&
                         it.location?.region?.startColumn == 91 &&
                         it.name.localName == "pa"
                 }
@@ -781,7 +800,7 @@ class PointsToPassTest {
         assertNotNull(paRef)
         val pbRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 129 &&
+                    it.location?.region?.startLine == 44 &&
                         it.location?.region?.startColumn == 100 &&
                         it.name.localName == "pb"
                 }
@@ -789,7 +808,7 @@ class PointsToPassTest {
         assertNotNull(pbRef)
         val pcRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 129 &&
+                    it.location?.region?.startLine == 44 &&
                         it.location?.region?.startColumn == 109 &&
                         it.name.localName == "pc"
                 }
@@ -797,7 +816,7 @@ class PointsToPassTest {
         assertNotNull(pcRef)
         val pdRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 129 &&
+                    it.location?.region?.startLine == 44 &&
                         it.location?.region?.startColumn == 118 &&
                         it.name.localName == "pd"
                 }
@@ -805,7 +824,7 @@ class PointsToPassTest {
         assertNotNull(pdRef)
         val peRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 129 &&
+                    it.location?.region?.startLine == 44 &&
                         it.location?.region?.startColumn == 127 &&
                         it.name.localName == "pe"
                 }
@@ -813,7 +832,7 @@ class PointsToPassTest {
         assertNotNull(peRef)
         val pfRef =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 129 &&
+                    it.location?.region?.startLine == 44 &&
                         it.location?.region?.startColumn == 136 &&
                         it.name.localName == "pf"
                 }
@@ -822,37 +841,37 @@ class PointsToPassTest {
 
         val aPointerRef =
             tu.allChildren<PointerReference> {
-                    it.location?.region?.startLine == 128 && it.name.localName == "a"
+                    it.location?.region?.startLine == 43 && it.name.localName == "a"
                 }
                 .firstOrNull()
         assertNotNull(aPointerRef)
         val bPointerRef =
             tu.allChildren<PointerReference> {
-                    it.location?.region?.startLine == 128 && it.name.localName == "b"
+                    it.location?.region?.startLine == 43 && it.name.localName == "b"
                 }
                 .firstOrNull()
         assertNotNull(bPointerRef)
         val cPointerRef =
             tu.allChildren<PointerReference> {
-                    it.location?.region?.startLine == 128 && it.name.localName == "c"
+                    it.location?.region?.startLine == 43 && it.name.localName == "c"
                 }
                 .firstOrNull()
         assertNotNull(cPointerRef)
         val dPointerRef =
             tu.allChildren<PointerReference> {
-                    it.location?.region?.startLine == 128 && it.name.localName == "d"
+                    it.location?.region?.startLine == 43 && it.name.localName == "d"
                 }
                 .firstOrNull()
         assertNotNull(dPointerRef)
         val ePointerRef =
             tu.allChildren<PointerReference> {
-                    it.location?.region?.startLine == 128 && it.name.localName == "e"
+                    it.location?.region?.startLine == 43 && it.name.localName == "e"
                 }
                 .firstOrNull()
         assertNotNull(ePointerRef)
         val fPointerRef =
             tu.allChildren<PointerReference> {
-                    it.location?.region?.startLine == 128 && it.name.localName == "f"
+                    it.location?.region?.startLine == 43 && it.name.localName == "f"
                 }
                 .firstOrNull()
         assertNotNull(fPointerRef)
@@ -860,37 +879,37 @@ class PointsToPassTest {
         // PointerDerefs
         val paPointerDeref =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 129 && it.name.localName == "pa"
+                    it.location?.region?.startLine == 44 && it.name.localName == "pa"
                 }
                 .firstOrNull()
         assertNotNull(paPointerDeref)
         val pbPointerDeref =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 129 && it.name.localName == "pb"
+                    it.location?.region?.startLine == 44 && it.name.localName == "pb"
                 }
                 .firstOrNull()
         assertNotNull(pbPointerDeref)
         val pcPointerDeref =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 129 && it.name.localName == "pc"
+                    it.location?.region?.startLine == 44 && it.name.localName == "pc"
                 }
                 .firstOrNull()
         assertNotNull(pcPointerDeref)
         val pdPointerDeref =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 129 && it.name.localName == "pd"
+                    it.location?.region?.startLine == 44 && it.name.localName == "pd"
                 }
                 .firstOrNull()
         assertNotNull(pdPointerDeref)
         val pePointerDeref =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 129 && it.name.localName == "pe"
+                    it.location?.region?.startLine == 44 && it.name.localName == "pe"
                 }
                 .firstOrNull()
         assertNotNull(pePointerDeref)
         val pfPointerDeref =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 129 && it.name.localName == "pf"
+                    it.location?.region?.startLine == 44 && it.name.localName == "pf"
                 }
                 .firstOrNull()
         assertNotNull(pfPointerDeref)
@@ -898,31 +917,31 @@ class PointsToPassTest {
         // Calls
         val ceLine112 =
             tu.functions["testmemcpy"]
-                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 112 }
+                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 27 }
                 .first()
         assertNotNull(ceLine112)
 
         val ceLine115 =
             tu.functions["testmemcpy"]
-                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 115 }
+                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 30 }
                 .first()
         assertNotNull(ceLine115)
 
         val ceLine118 =
             tu.functions["testmemcpy"]
-                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 118 }
+                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 33 }
                 .first()
         assertNotNull(ceLine118)
 
         val ceLine121 =
             tu.functions["testmemcpy"]
-                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 121 }
+                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 36 }
                 .first()
         assertNotNull(ceLine121)
 
         val ceLine125 =
             tu.functions["testmemcpy"]
-                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 125 }
+                .calls { it.name.localName == "memcpy" && it.location?.region?.startLine == 40 }
                 .first()
         assertNotNull(ceLine125)
 
@@ -1164,10 +1183,10 @@ class PointsToPassTest {
 
     @Test
     fun testPointerToPointer() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/pointertopointer.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -1175,25 +1194,25 @@ class PointsToPassTest {
 
         // Declarations
         val aDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 134 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 5 }.firstOrNull()
         assertNotNull(aDecl)
         val bDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 135 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 6 }.firstOrNull()
         assertNotNull(bDecl)
         val cDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 136 }.firstOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 7 }.firstOrNull()
         assertNotNull(cDecl)
 
         // References
         val aRefLine138 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 138 && it.name.localName == "a"
+                    it.location?.region?.startLine == 9 && it.name.localName == "a"
                 }
                 .firstOrNull()
         assertNotNull(aRefLine138)
         val bRefLine138 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 138 &&
+                    it.location?.region?.startLine == 9 &&
                         it.name.localName == "b" &&
                         it.location?.region?.startColumn == 65
                 }
@@ -1201,13 +1220,13 @@ class PointsToPassTest {
         assertNotNull(bRefLine138)
         val bRefLine139 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 139 && it.name.localName == "b"
+                    it.location?.region?.startLine == 10 && it.name.localName == "b"
                 }
                 .firstOrNull()
         assertNotNull(bRefLine139)
         val cRefLine139 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 139 &&
+                    it.location?.region?.startLine == 10 &&
                         it.name.localName == "c" &&
                         it.location?.region?.startColumn == 68
                 }
@@ -1217,19 +1236,19 @@ class PointsToPassTest {
         // PointerDereferences
         val bPointerDerefLine138 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 138 && it.name.localName == "b"
+                    it.location?.region?.startLine == 9 && it.name.localName == "b"
                 }
                 .firstOrNull()
         assertNotNull(bPointerDerefLine138)
         val cPointerDerefLine139 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 139 && it.name.localName == "c"
+                    it.location?.region?.startLine == 10 && it.name.localName == "c"
                 }
                 .firstOrNull()
         assertNotNull(cPointerDerefLine139)
         val cPointerDerefLine140 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 140 &&
+                    it.location?.region?.startLine == 11 &&
                         it.name.localName == "c" &&
                         it.input is PointerDereference &&
                         it.location?.region?.startColumn == 40
@@ -1238,7 +1257,7 @@ class PointsToPassTest {
 
         // Literals
         val literal10 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 134 }.firstOrNull()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 5 }.firstOrNull()
         assertNotNull(literal10)
 
         assertNotNull(cPointerDerefLine140)
@@ -1363,10 +1382,10 @@ class PointsToPassTest {
 
     @Test
     fun testGhidraCode() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/ghidra_code.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -1374,93 +1393,93 @@ class PointsToPassTest {
 
         // Parameter
         val param1Line145 =
-            tu.allChildren<Parameter> { it.location?.region?.startLine == 145 }.singleOrNull()
+            tu.allChildren<Parameter> { it.location?.region?.startLine == 3 }.singleOrNull()
         assertNotNull(param1Line145)
 
         val param1Line193 =
-            tu.allChildren<Parameter> { it.location?.region?.startLine == 193 }.singleOrNull()
+            tu.allChildren<Parameter> { it.location?.region?.startLine == 51 }.singleOrNull()
         assertNotNull(param1Line193)
 
         // References
         val local20Line159 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 159 && it.name.localName == "local_20"
+                    it.location?.region?.startLine == 17 && it.name.localName == "local_20"
                 }
                 .singleOrNull()
         assertNotNull(local20Line159)
         val param1Line159 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 159 && it.name.localName == "param_1"
+                    it.location?.region?.startLine == 17 && it.name.localName == "param_1"
                 }
                 .singleOrNull()
         assertNotNull(param1Line159)
 
         val param1Line160 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 160 && it.name.localName == "param_1"
+                    it.location?.region?.startLine == 18 && it.name.localName == "param_1"
                 }
                 .singleOrNull()
         assertNotNull(param1Line160)
 
         val local30Line165 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 165 && it.name.localName == "local_30"
+                    it.location?.region?.startLine == 23 && it.name.localName == "local_30"
                 }
                 .singleOrNull()
         assertNotNull(local30Line165)
 
         val local18Line165 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 165 && it.name.localName == "local_18"
+                    it.location?.region?.startLine == 23 && it.name.localName == "local_18"
                 }
                 .singleOrNull()
         assertNotNull(local18Line165)
 
         val local10Line166 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 166 && it.name.localName == "local_10"
+                    it.location?.region?.startLine == 24 && it.name.localName == "local_10"
                 }
                 .singleOrNull()
         assertNotNull(local10Line166)
 
         val local28Line167 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 167 && it.name.localName == "local_28"
+                    it.location?.region?.startLine == 25 && it.name.localName == "local_28"
                 }
                 .singleOrNull()
         assertNotNull(local28Line167)
 
         val local28Line172 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 172 && it.name.localName == "local_28"
+                    it.location?.region?.startLine == 30 && it.name.localName == "local_28"
                 }
                 .singleOrNull()
         assertNotNull(local28Line172)
 
         val local10Line172 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 172 && it.name.localName == "local_10"
+                    it.location?.region?.startLine == 30 && it.name.localName == "local_10"
                 }
                 .singleOrNull()
         assertNotNull(local10Line172)
 
         val local28Line177 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 177 && it.name.localName == "local_28"
+                    it.location?.region?.startLine == 35 && it.name.localName == "local_28"
                 }
                 .singleOrNull()
         assertNotNull(local28Line177)
 
         val local10Line177 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 177 && it.name.localName == "local_10"
+                    it.location?.region?.startLine == 35 && it.name.localName == "local_10"
                 }
                 .singleOrNull()
         assertNotNull(local10Line177)
 
         val local28Line179 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 179 &&
+                    it.location?.region?.startLine == 37 &&
                         it.name.localName == "local_28" &&
                         it.location?.region?.startColumn == 19
                 }
@@ -1469,21 +1488,21 @@ class PointsToPassTest {
 
         val local28Line180 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 180 && it.name.localName == "local_28"
+                    it.location?.region?.startLine == 38 && it.name.localName == "local_28"
                 }
                 .singleOrNull()
         assertNotNull(local28Line180)
 
         val local28DerefLine181 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 181 && it.name.localName == "local_28"
+                    it.location?.region?.startLine == 39 && it.name.localName == "local_28"
                 }
                 .singleOrNull()
         assertNotNull(local28DerefLine181)
 
         val local28Line182 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 182 && it.name.localName == "local_28"
+                    it.location?.region?.startLine == 40 && it.name.localName == "local_28"
                 }
                 .singleOrNull()
         assertNotNull(local28Line182)
@@ -1491,21 +1510,21 @@ class PointsToPassTest {
         // PointerDereferences
         val local28DerefLine179 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 179 && it.name.localName == "local_28"
+                    it.location?.region?.startLine == 37 && it.name.localName == "local_28"
                 }
                 .singleOrNull()
         assertNotNull(local28DerefLine179)
 
         val local18DerefLine190 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 190 && it.name.localName == "local_18"
+                    it.location?.region?.startLine == 48 && it.name.localName == "local_18"
                 }
                 .singleOrNull()
         assertNotNull(local18DerefLine190)
 
         val param1DerefDerefLine190 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 190 &&
+                    it.location?.region?.startLine == 48 &&
                         it.name.localName == "param_1" &&
                         it.location?.region?.startColumn == 32
                 }
@@ -1514,47 +1533,47 @@ class PointsToPassTest {
 
         val param1DerefLine201 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 201 && it.name.localName == "param_1"
+                    it.location?.region?.startLine == 59 && it.name.localName == "param_1"
                 }
                 .singleOrNull()
         assertNotNull(param1DerefLine201)
 
         val param1SSELine202 =
-            tu.allChildren<Subscription> { it.location?.region?.startLine == 202 }.first()
+            tu.allChildren<Subscription> { it.location?.region?.startLine == 60 }.first()
         assertNotNull(param1SSELine202)
 
         // Literals
         val literal10Line166 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 166 }.first()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 24 }.first()
         assertNotNull(literal10Line166)
 
         val literal0Line167 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 167 }.first()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 25 }.first()
         assertNotNull(literal0Line167)
 
         val literal0Line177 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 177 }.first()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 35 }.first()
         assertNotNull(literal0Line177)
 
         // MemberAccesss
         val meLine201 =
-            tu.allChildren<MemberAccess> { it.location?.region?.startLine == 201 }.first()
+            tu.allChildren<MemberAccess> { it.location?.region?.startLine == 59 }.first()
         assertNotNull(meLine201)
 
         // Calls
-        val ceLine172 = tu.allChildren<Call> { it.location?.region?.startLine == 172 }.first()
+        val ceLine172 = tu.allChildren<Call> { it.location?.region?.startLine == 30 }.first()
         assertNotNull(ceLine172)
 
-        val ceLine177 = tu.allChildren<Call> { it.location?.region?.startLine == 177 }.first()
+        val ceLine177 = tu.allChildren<Call> { it.location?.region?.startLine == 35 }.first()
         assertNotNull(ceLine177)
 
-        val ceLine180 = tu.allChildren<Call> { it.location?.region?.startLine == 180 }.first()
+        val ceLine180 = tu.allChildren<Call> { it.location?.region?.startLine == 38 }.first()
         assertNotNull(ceLine180)
 
-        val ceLine183 = tu.allChildren<Call> { it.location?.region?.startLine == 183 }.first()
+        val ceLine183 = tu.allChildren<Call> { it.location?.region?.startLine == 41 }.first()
         assertNotNull(ceLine183)
 
-        val ceLine201 = tu.allChildren<Call> { it.location?.region?.startLine == 201 }.first()
+        val ceLine201 = tu.allChildren<Call> { it.location?.region?.startLine == 59 }.first()
         assertNotNull(ceLine201)
 
         // Functions
@@ -1563,7 +1582,7 @@ class PointsToPassTest {
 
         // Subscriptions
         val sseLine181 =
-            tu.allChildren<Subscription> { it.location?.region?.startLine == 181 }.first()
+            tu.allChildren<Subscription> { it.location?.region?.startLine == 39 }.first()
         assertNotNull(sseLine181)
 
         // FunctionSummaries
@@ -2045,10 +2064,10 @@ class PointsToPassTest {
 
     @Test
     fun testFunctionSummaries() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/function_summaries.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -2057,14 +2076,14 @@ class PointsToPassTest {
         // Declarations
         val iDecl =
             tu.allChildren<Variable> {
-                    it.location?.region?.startLine == 224 && it.name.localName == "i"
+                    it.location?.region?.startLine == 21 && it.name.localName == "i"
                 }
                 .firstOrNull()
         assertNotNull(iDecl)
 
         val jDecl =
             tu.allChildren<Variable> {
-                    it.location?.region?.startLine == 225 && it.name.localName == "j"
+                    it.location?.region?.startLine == 22 && it.name.localName == "j"
                 }
                 .firstOrNull()
         assertNotNull(jDecl)
@@ -2072,14 +2091,14 @@ class PointsToPassTest {
         // References
         val iRefLine208 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 208 && it.name.localName == "i"
+                    it.location?.region?.startLine == 5 && it.name.localName == "i"
                 }
                 .firstOrNull()
         assertNotNull(iRefLine208)
 
         val iRefLine230Left =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 230 &&
+                    it.location?.region?.startLine == 27 &&
                         it.name.localName == "i" &&
                         it.location?.region?.startColumn == 3
                 }
@@ -2088,7 +2107,7 @@ class PointsToPassTest {
 
         val iRefLine230Right =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 230 &&
+                    it.location?.region?.startLine == 27 &&
                         it.name.localName == "i" &&
                         it.location?.region?.startColumn == 9
                 }
@@ -2097,35 +2116,35 @@ class PointsToPassTest {
 
         val iRefLine231 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 231 && it.name.localName == "i"
+                    it.location?.region?.startLine == 28 && it.name.localName == "i"
                 }
                 .firstOrNull()
         assertNotNull(iRefLine231)
 
         val iRefLine234 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 234 && it.name.localName == "i"
+                    it.location?.region?.startLine == 31 && it.name.localName == "i"
                 }
                 .firstOrNull()
         assertNotNull(iRefLine234)
 
         val iRefLine237 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 237 && it.name.localName == "i"
+                    it.location?.region?.startLine == 34 && it.name.localName == "i"
                 }
                 .firstOrNull()
         assertNotNull(iRefLine237)
 
         val iRefLine240 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 240 && it.name.localName == "i"
+                    it.location?.region?.startLine == 37 && it.name.localName == "i"
                 }
                 .firstOrNull()
         assertNotNull(iRefLine240)
 
         val iRefLine242Left =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 242 &&
+                    it.location?.region?.startLine == 39 &&
                         it.name.localName == "i" &&
                         it.location?.region?.startColumn == 3
                 }
@@ -2134,7 +2153,7 @@ class PointsToPassTest {
 
         val iRefLine242Right =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 242 &&
+                    it.location?.region?.startLine == 39 &&
                         it.name.localName == "i" &&
                         it.location?.region?.startColumn == 19
                 }
@@ -2143,7 +2162,7 @@ class PointsToPassTest {
 
         val pRefLine242 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 242 && it.name.localName == "p"
+                    it.location?.region?.startLine == 39 && it.name.localName == "p"
                 }
                 .firstOrNull()
         assertNotNull(pRefLine242)
@@ -2151,55 +2170,55 @@ class PointsToPassTest {
         // Dereferences
         val pDerefLine231 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 231 && it.name.localName == "p"
+                    it.location?.region?.startLine == 28 && it.name.localName == "p"
                 }
                 .firstOrNull()
         assertNotNull(pDerefLine231)
 
         val pDerefLine234 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 234 && it.name.localName == "p"
+                    it.location?.region?.startLine == 31 && it.name.localName == "p"
                 }
                 .firstOrNull()
         assertNotNull(pDerefLine234)
 
         val pDerefLine237 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 237 && it.name.localName == "p"
+                    it.location?.region?.startLine == 34 && it.name.localName == "p"
                 }
                 .firstOrNull()
         assertNotNull(pDerefLine237)
 
         val pDerefLine240 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 240 && it.name.localName == "p"
+                    it.location?.region?.startLine == 37 && it.name.localName == "p"
                 }
                 .firstOrNull()
         assertNotNull(pDerefLine240)
 
         // BinaryOperators
         val binOpLine207 =
-            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 207 }.firstOrNull()
+            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 4 }.firstOrNull()
         assertNotNull(binOpLine207)
 
         val binOpLine212 =
-            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 212 }.firstOrNull()
+            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 9 }.firstOrNull()
         assertNotNull(binOpLine212)
 
         // Calls
-        val ceLine230 = tu.allChildren<Call> { it.location?.region?.startLine == 230 }.firstOrNull()
+        val ceLine230 = tu.allChildren<Call> { it.location?.region?.startLine == 27 }.firstOrNull()
         assertNotNull(ceLine230)
 
-        val ceLine233 = tu.allChildren<Call> { it.location?.region?.startLine == 233 }.firstOrNull()
+        val ceLine233 = tu.allChildren<Call> { it.location?.region?.startLine == 30 }.firstOrNull()
         assertNotNull(ceLine233)
 
-        val ceLine236 = tu.allChildren<Call> { it.location?.region?.startLine == 236 }.firstOrNull()
+        val ceLine236 = tu.allChildren<Call> { it.location?.region?.startLine == 33 }.firstOrNull()
         assertNotNull(ceLine236)
 
-        val ceLine239 = tu.allChildren<Call> { it.location?.region?.startLine == 239 }.firstOrNull()
+        val ceLine239 = tu.allChildren<Call> { it.location?.region?.startLine == 36 }.firstOrNull()
         assertNotNull(ceLine239)
 
-        val ceLine242 = tu.allChildren<Call> { it.location?.region?.startLine == 242 }.firstOrNull()
+        val ceLine242 = tu.allChildren<Call> { it.location?.region?.startLine == 39 }.firstOrNull()
         assertNotNull(ceLine242)
 
         // Functions
@@ -2427,10 +2446,10 @@ class PointsToPassTest {
 
     @Test
     fun testPointerToPointerFunctionSummaries() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/pointer_to_pointer_fs.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -2443,7 +2462,7 @@ class PointsToPassTest {
         // References
         val p2pLine262 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 262 &&
+                    it.location?.region?.startLine == 20 &&
                         it.location?.region?.startColumn == 101 &&
                         it.name.localName == "p2p"
                 }
@@ -2451,7 +2470,7 @@ class PointsToPassTest {
         assertNotNull(p2pLine262)
         val p2pLine264 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 264 &&
+                    it.location?.region?.startLine == 22 &&
                         it.location?.region?.startColumn == 101 &&
                         it.name.localName == "p2p"
                 }
@@ -2467,32 +2486,27 @@ class PointsToPassTest {
 
         // Declarations
         val oldvalDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 256 }
-                .singleOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 14 }.singleOrNull()
         assertNotNull(oldvalDecl)
         val newvalDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 259 }
-                .singleOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 17 }.singleOrNull()
         assertNotNull(newvalDecl)
         val pOldvalDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 257 }
-                .singleOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 15 }.singleOrNull()
         assertNotNull(pOldvalDecl)
         val pNewvalDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 260 }
-                .singleOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 18 }.singleOrNull()
         assertNotNull(pNewvalDecl)
         val p2pDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 258 }
-                .singleOrNull()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 16 }.singleOrNull()
         assertNotNull(p2pDecl)
 
         // Literals
         val literal1 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 256 }.singleOrNull()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 14 }.singleOrNull()
         assertNotNull(literal1)
         val literal2 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 259 }.singleOrNull()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 17 }.singleOrNull()
         assertNotNull(literal2)
 
         // Test the FS of changepointer
@@ -2590,10 +2604,10 @@ class PointsToPassTest {
 
     @Test
     fun testGlobalVariables() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/global_variables.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
                 it.configurePass<PointsToPass>(PointsToPass.Configuration(addressLength = 64))
@@ -2602,20 +2616,20 @@ class PointsToPassTest {
 
         // Declarations
         val keyDecl =
-            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 267 }.first()
+            tu.allChildren<ValueDeclaration> { it.location?.region?.startLine == 3 }.first()
         assertNotNull(keyDecl)
 
         // PointerReferences
         val keyPointerRefLine314 =
             tu.allChildren<PointerReference> {
-                    it.name.localName == "key" && it.location?.region?.startLine == 314
+                    it.name.localName == "key" && it.location?.region?.startLine == 50
                 }
                 .singleOrNull()
         assertNotNull(keyPointerRefLine314)
 
         val keyPointerRefLine318 =
             tu.allChildren<PointerReference> {
-                    it.name.localName == "key" && it.location?.region?.startLine == 318
+                    it.name.localName == "key" && it.location?.region?.startLine == 54
                 }
                 .singleOrNull()
         assertNotNull(keyPointerRefLine318)
@@ -2673,10 +2687,10 @@ class PointsToPassTest {
 
     @Test
     fun testCallingContexts() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/calling_contexts.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -2686,99 +2700,95 @@ class PointsToPassTest {
         val jDecl = tu.functions["testCallingContexts"].variables["j"]
 
         // Calls
-        val ceLine380 =
-            tu.allChildren<Call> { it.location?.region?.startLine == 380 }.singleOrNull()
+        val ceLine380 = tu.allChildren<Call> { it.location?.region?.startLine == 17 }.singleOrNull()
         assertNotNull(ceLine380)
 
-        val ceLine384 =
-            tu.allChildren<Call> { it.location?.region?.startLine == 384 }.singleOrNull()
+        val ceLine384 = tu.allChildren<Call> { it.location?.region?.startLine == 21 }.singleOrNull()
         assertNotNull(ceLine384)
 
-        val ceLine386 =
-            tu.allChildren<Call> { it.location?.region?.startLine == 386 }.singleOrNull()
+        val ceLine386 = tu.allChildren<Call> { it.location?.region?.startLine == 23 }.singleOrNull()
         assertNotNull(ceLine386)
 
-        val ceLine390 =
-            tu.allChildren<Call> { it.location?.region?.startLine == 390 }.singleOrNull()
+        val ceLine390 = tu.allChildren<Call> { it.location?.region?.startLine == 27 }.singleOrNull()
         assertNotNull(ceLine390)
 
         // arguments
         val iArgLine380 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 380 && it.location?.region?.startColumn == 11
+                    it.location?.region?.startLine == 17 && it.location?.region?.startColumn == 11
                 }
                 .singleOrNull()
         assertNotNull(iArgLine380)
 
         val iArgLine384 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 384 && it.location?.region?.startColumn == 11
+                    it.location?.region?.startLine == 21 && it.location?.region?.startColumn == 11
                 }
                 .singleOrNull()
         assertNotNull(iArgLine384)
 
         val pArgLine386 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 386 && it.name.localName == "p"
+                    it.location?.region?.startLine == 23 && it.name.localName == "p"
                 }
                 .singleOrNull()
         assertNotNull(pArgLine386)
 
         // BinaryOperators
         val binOpLine207 =
-            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 207 }.singleOrNull()
+            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 4 }.singleOrNull()
         assertNotNull(binOpLine207)
 
         val binOpLine212 =
-            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 212 }.singleOrNull()
+            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 9 }.singleOrNull()
         assertNotNull(binOpLine212)
 
         // References
         val iRefLeftLine380 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 380 && it.location?.region?.startColumn == 5
+                    it.location?.region?.startLine == 17 && it.location?.region?.startColumn == 5
                 }
                 .singleOrNull()
         assertNotNull(iRefLeftLine380)
 
         val iRefLeftLine384 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 384 && it.location?.region?.startColumn == 5
+                    it.location?.region?.startLine == 21 && it.location?.region?.startColumn == 5
                 }
                 .singleOrNull()
         assertNotNull(iRefLeftLine384)
 
         val jLine388 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 388 && it.name.localName == "j"
+                    it.location?.region?.startLine == 25 && it.name.localName == "j"
                 }
                 .singleOrNull()
         assertNotNull(jLine388)
 
         val pDerefLine388 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 388 && it.name.localName == "p"
+                    it.location?.region?.startLine == 25 && it.name.localName == "p"
                 }
                 .singleOrNull()
         assertNotNull(pDerefLine388)
 
         val jLine392 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 392 && it.name.localName == "j"
+                    it.location?.region?.startLine == 29 && it.name.localName == "j"
                 }
                 .singleOrNull()
         assertNotNull(jLine392)
 
         val jLine394 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 394 && it.name.localName == "j"
+                    it.location?.region?.startLine == 31 && it.name.localName == "j"
                 }
                 .singleOrNull()
         assertNotNull(jLine394)
 
         val pDerefLeftLine212 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 212 &&
+                    it.location?.region?.startLine == 9 &&
                         it.location?.region?.startColumn == 3 &&
                         it.name.localName == "p"
                 }
@@ -2787,7 +2797,7 @@ class PointsToPassTest {
 
         val pDerefLine394 =
             tu.allChildren<PointerDereference> {
-                    it.location?.region?.startLine == 394 && it.name.localName == "p"
+                    it.location?.region?.startLine == 31 && it.name.localName == "p"
                 }
                 .singleOrNull()
         assertNotNull(pDerefLine394)
@@ -2812,15 +2822,15 @@ class PointsToPassTest {
 
         // Literals
         val literal0 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 376 }.singleOrNull()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 13 }.singleOrNull()
         assertNotNull(literal0)
 
         val literal1 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 377 }.singleOrNull()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 14 }.singleOrNull()
         assertNotNull(literal1)
 
         val literal2 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 392 }.singleOrNull()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 29 }.singleOrNull()
         assertNotNull(literal2)
 
         // Call in Line 380
@@ -2963,10 +2973,10 @@ class PointsToPassTest {
 
     @Test
     fun testUnaryOps() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/unary_ops.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -2975,32 +2985,32 @@ class PointsToPassTest {
         // References
         val iLine405 =
             tu.allChildren<Reference> {
-                    it.name.localName == "i" && it.location?.region?.startLine == 405
+                    it.name.localName == "i" && it.location?.region?.startLine == 9
                 }
                 .singleOrNull()
         assertNotNull(iLine405)
 
         val iLine409 =
             tu.allChildren<Reference> {
-                    it.name.localName == "i" && it.location?.region?.startLine == 409
+                    it.name.localName == "i" && it.location?.region?.startLine == 13
                 }
                 .singleOrNull()
         assertNotNull(iLine409)
 
         // UnaryOperators
         val uOPLine403 =
-            tu.allChildren<UnaryOperator> { it.location?.region?.startLine == 403 }.singleOrNull()
+            tu.allChildren<UnaryOperator> { it.location?.region?.startLine == 7 }.singleOrNull()
         assertNotNull(uOPLine403)
 
         val uOPLine407 =
-            tu.allChildren<UnaryOperator> { it.location?.region?.startLine == 407 }.singleOrNull()
+            tu.allChildren<UnaryOperator> { it.location?.region?.startLine == 11 }.singleOrNull()
         assertNotNull(uOPLine407)
 
         assertEquals(setOf<Node>(uOPLine407), uOPLine407.fullMemoryValues)
 
         // Literals
         val literal1 =
-            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 400 }.singleOrNull()
+            tu.allChildren<Literal<*>> { it.location?.region?.startLine == 4 }.singleOrNull()
         assertNotNull(literal1)
 
         // printf in Line 405
@@ -3016,10 +3026,10 @@ class PointsToPassTest {
 
     @Test
     fun testShortFS() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/short_fs.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -3043,42 +3053,42 @@ class PointsToPassTest {
         // References
         val iLine424 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 424 && it.name.localName == "i"
+                    it.location?.region?.startLine == 15 && it.name.localName == "i"
                 }
                 .singleOrNull()
         assertNotNull(iLine424)
 
         val jLine424 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 424 && it.name.localName == "j"
+                    it.location?.region?.startLine == 15 && it.name.localName == "j"
                 }
                 .singleOrNull()
         assertNotNull(jLine424)
 
         val iLine428 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 428 && it.name.localName == "i"
+                    it.location?.region?.startLine == 19 && it.name.localName == "i"
                 }
                 .singleOrNull()
         assertNotNull(iLine428)
 
         val iLine432 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 432 && it.name.localName == "i"
+                    it.location?.region?.startLine == 23 && it.name.localName == "i"
                 }
                 .singleOrNull()
         assertNotNull(iLine432)
 
         val iLine436 =
             tu.allChildren<Reference> {
-                    it.location?.region?.startLine == 436 && it.name.localName == "i"
+                    it.location?.region?.startLine == 27 && it.name.localName == "i"
                 }
                 .singleOrNull()
         assertNotNull(iLine436)
 
         // UnaryOperator
         val binOP =
-            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 413 }.singleOrNull()
+            tu.allChildren<BinaryOperator> { it.location?.region?.startLine == 4 }.singleOrNull()
         assertNotNull(binOP)
 
         // Calls
@@ -3156,10 +3166,10 @@ class PointsToPassTest {
 
     @Test
     fun testStrnCopyToDeref() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/strncpy_to_deref.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -3185,10 +3195,10 @@ class PointsToPassTest {
 
     @Test
     fun testStackedCallingContexts() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/stacked_calling_contexts.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -3338,10 +3348,10 @@ class PointsToPassTest {
 
     @Test
     fun testGhidra2() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/ghidra2.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -3503,10 +3513,10 @@ class PointsToPassTest {
 
     @Test
     fun testRecursion() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/recursion.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -3515,10 +3525,10 @@ class PointsToPassTest {
 
     @Test
     fun testShortFS2() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/short_fs2.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -3537,10 +3547,10 @@ class PointsToPassTest {
 
     @Test
     fun testCompoundAssignment() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/compound_assignment.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -3561,10 +3571,10 @@ class PointsToPassTest {
 
     @Test
     fun testBlockAssignment() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/compound_assignment.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -3592,10 +3602,10 @@ class PointsToPassTest {
 
     @Test
     fun testLoopSensitivity() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/loop_sensitivity.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
             }
@@ -5405,10 +5415,10 @@ class PointsToPassTest {
      */
     @Test
     fun testTimeoutStillYieldsFunctionSummaries() {
-        val file = File("src/test/resources/pointsToPass/pointsto.cpp")
+        val file = File("src/test/resources/pointsToPass/timeout_summary.c")
         val tu =
             analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
-                it.registerLanguage<CPPLanguage>()
+                it.registerLanguage<CLanguage>()
                 it.registerPass<PointsToPass>()
                 it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
                 it.configurePass<PointsToPass>(
@@ -5417,21 +5427,24 @@ class PointsToPassTest {
             }
         assertNotNull(tu)
 
-        val functions = tu.functions.filter { it.body != null }
-        assertTrue(functions.isNotEmpty(), "The file has to contain functions to analyze")
-        functions.forEach { function ->
-            assertTrue(
-                function.functionSummary.isNotEmpty(),
-                "${function.name} has no function summary at all",
-            )
-            assertTrue(
-                function.functionSummary.keys.any {
-                    it in function.parameters || it in function.returns
-                },
-                "The function summary of ${function.name} is not one that we would recognize as " +
-                    "already computed, so we would analyze the function again",
-            )
-        }
+        // With a budget of zero, both the fixpoint iteration and the phase which writes the result
+        // into the graph run out of time. The function must still get a (fallback) summary whose
+        // keys are the function's parameters or returns, so a later call site recognizes it as
+        // already computed and does not re-analyze it.
+        val function = tu.functions["sgx_ecall_key_to_out2"]
+        assertNotNull(function)
+        assertTrue(function.body != null, "The file has to contain a function to analyze")
+        assertTrue(
+            function.functionSummary.isNotEmpty(),
+            "${function.name} has no function summary at all",
+        )
+        assertTrue(
+            function.functionSummary.keys.any {
+                it in function.parameters || it in function.returns
+            },
+            "The function summary of ${function.name} is not one that we would recognize as " +
+                "already computed, so we would analyze the function again",
+        )
     }
 
     @Test
@@ -5498,5 +5511,400 @@ class PointsToPassTest {
         val wRead = tu.functions["declared"].calls["use"]?.arguments?.singleOrNull()
         assertNotNull(wRead)
         assertTrue(wRead.fullMemoryValues.none { it is UnknownMemoryValue })
+    }
+
+    @Test
+    fun testSelfAllocatedStructs() {
+        val file = File("src/test/resources/pointsToPass/selfallocated_structs.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+        assertNotNull(tu)
+
+        // functions
+        val makeBoxAFunc = tu.functions("make_box_a").single()
+        val readBoxAFunc = tu.functions("read_box_a").single()
+        val makeDataBFunc = tu.functions("make_data_b").single()
+        val readDataBFunc = tu.functions("read_data_b").single()
+        val fillBoxCFunc = tu.functions("fill_box_c").single()
+        val readBoxCFunc = tu.functions("read_box_c").single()
+
+        // sources
+        val makeBoxACall2 = makeBoxAFunc.calls[1]
+        val makeDataBCall = makeDataBFunc.calls.single()
+        val fillBoxCCall = fillBoxCFunc.calls.single()
+
+        // sinks
+        val readBoxAPointerDeref = readBoxAFunc.refs.single { it is PointerDereference }
+        val readDataBRef = readDataBFunc.refs.single()
+        val readBoxCPointerDeref = readBoxCFunc.refs.single { it is PointerDereference }
+
+        // Start by testing the functionSummaries
+
+        // functionSummary of make_box_a contains two return entries: the struct itself (depth 1)
+        // and, at depth 2, the malloc written to `b->data` before `return b`, recorded with the
+        // field name so the call site can re-resolve it.
+        val makeBoxAReturnEntry =
+            makeBoxAFunc.functionSummary.entries.single { it.key is Return }.value
+        assertLocalName(
+            "malloc",
+            makeBoxAReturnEntry.single { it.destValueDepth == 1 }.srcNode as? UnknownMemoryValue,
+        )
+        val makeBoxAFieldEntry = makeBoxAReturnEntry.single { it.destValueDepth == 2 }
+        assertEquals("data", makeBoxAFieldEntry.subAccessName)
+        assertLocalName("malloc", makeBoxAFieldEntry.srcNode as? UnknownMemoryValue)
+
+        // functionSummary of make_data_b contains one entry for UMV(malloc)
+        assertNotNull(
+            makeDataBFunc.functionSummary.entries.singleOrNull {
+                it.key is Return &&
+                    (it.value.single().srcNode as? UnknownMemoryValue)?.name?.localName == "malloc"
+            }
+        )
+        // functionSummary of fill_box_c contains one non-shortFS entry for UMV(malloc)
+        assertLocalName(
+            "malloc",
+            fillBoxCFunc.functionSummary.entries
+                .singleOrNull { it.key is Parameter }
+                ?.value
+                ?.singleOrNull { it.properties.none { it == true } }
+                ?.srcNode as? UnknownMemoryValue,
+        )
+
+        // Test flows from sources to sink
+        // A
+        assertTrue(dataFlow(makeBoxACall2, predicate = { it === readBoxAPointerDeref }).value)
+        // B
+        assertTrue(dataFlow(makeDataBCall, predicate = { it === readDataBRef }).value)
+        // C
+        assertTrue(dataFlow(fillBoxCCall, predicate = { it === readBoxCPointerDeref }).value)
+    }
+
+    @Test
+    fun testCWE457GoodG2BParameterMemoryValues() {
+        val file = File("src/test/resources/pointsToPass/cwe457_goodG2B.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+                it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
+            }
+        assertNotNull(tu)
+
+        // The call to ...63b_goodG2BSink(&data) inside goodG2B
+        val innerCall =
+            tu.functions["goodG2B"]?.calls?.firstOrNull {
+                it.name.localName.endsWith("_goodG2BSink")
+            }
+        assertNotNull(innerCall, "goodG2BSink call not found")
+
+        // The parameter of the sink: int * * dataPtr
+        val sinkFunc = innerCall.invokes.singleOrNull()
+        assertNotNull(sinkFunc, "sink function not resolved")
+        val param = sinkFunc.parameters.firstOrNull()
+        assertNotNull(param, "sink function has no parameters")
+
+        // The parameter memory values (the deref value of the pointer-to-pointer parameter)
+        val derefPMV =
+            param.memoryValues.filterIsInstance<ParameterMemoryValue>().singleOrNull {
+                it.name.localName == "derefvalue"
+            }
+        assertNotNull(derefPMV)
+        val derefderefPMV =
+            param.memoryValues.filterIsInstance<ParameterMemoryValue>().singleOrNull {
+                it.name.localName == "derefderefvalue"
+            }
+        assertNotNull(derefderefPMV)
+
+        val arg = innerCall.arguments.firstOrNull()
+
+        // The `data` references on line 7 (data = dataUninitArray) and line 13 (data[i] = i)
+        val goodG2B = tu.functions["goodG2B"]
+        assertNotNull(goodG2B)
+        val dataRefs =
+            goodG2B.refs.filter {
+                it.name.localName == "data" &&
+                    it.location?.region?.startLine?.let { l -> l == 14 || l == 20 } == true
+            }
+
+        val line13Sub =
+            goodG2B.allChildren<Subscription>().firstOrNull { it.location?.region?.startLine == 20 }
+
+        val printLineArg =
+            tu.functions[
+                    "CWE457_Use_of_Uninitialized_Variable__int_array_declare_no_init_63b_goodG2BSink"]
+                .calls[0]
+                .arguments
+                .single()
+
+        // The actual tests
+        assertEquals(arg, param.prevFullDFG.singleOrNull())
+        assertEquals(dataRefs.toSet(), derefPMV.prevFullDFG.toSet())
+
+        // The derefderefvalue (**dataPtr = *data) should resolve to the array element writes.
+        // Since data[i] = i (line 13) writes to a field of *data, the lastDerefDerefWrites must
+        // fetch the field-addressed writes when the address itself has no direct last write.
+        assertNotNull(line13Sub)
+        assertEquals(listOf<Node>(line13Sub), derefderefPMV.prevFullDFG)
+
+        // The variable-index read `data[i]` on line 34 (i is a loop variable) overapproximates:
+        // it resolves the derefderefvalue (**dataPtr == *data) at the base and draws a forward
+        // DFG edge from derefderefPMV to the read. A literal-index read with nothing stored at
+        // that offset would draw no such edge.
+        val line34Sub =
+            sinkFunc.allChildren<Subscription>().firstOrNull {
+                it.location?.region?.startLine == 34
+            }
+        assertNotNull(line34Sub)
+        assertEquals(listOf<Node>(line34Sub), derefderefPMV.nextFullDFG)
+    }
+
+    @Test
+    fun testVariableIndexWriteOverapproximates() {
+        // A variable-indexed array write (data[i] = 42) must overapproximate to the base address,
+        // because the runtime offset is unknown. Any literal-element read (e.g. data[0]) must find
+        // the written value. A literal-indexed write (data[1] = 42) stays precise: it is found by
+        // data[1] but does NOT leak into data[0].
+        val file = File("src/test/resources/pointsToPass/var_index_write.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+
+        // --- var_index_write: data[i] = 42 (variable index), then data[0] read (literal 0) ---
+        val varFunc = tu.functions["var_index_write"]
+        assertNotNull(varFunc)
+        // The write node: data[i] = 42 (subscript is a variable Reference, not a Literal)
+        val varWrite =
+            varFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.WRITE && it.subscriptExpression !is Literal<*>
+                }
+                .first()
+        // The read node: data[0] (subscript is a literal)
+        val data0Read =
+            varFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.READ && it.subscriptExpression is Literal<*>
+                }
+                .first()
+        // Overapproximation: the variable-index write stored 42 at the base, so reading data[0]
+        // (which resolves to the base) finds the literal.
+        assertTrue(
+            data0Read.fullMemoryValues.any { it is Literal<*> && it.value == 42 },
+            "data[0] read should find the value 42 written via data[i] = 42 (overapproximation)",
+        )
+        // The last write of data[0] should be the variable-index write node.
+        assertContains(data0Read.prevFullDFG, varWrite)
+
+        // --- lit_index_write: data[1] = 42 (literal index), then data[1] and data[0] reads ---
+        val litFunc = tu.functions["lit_index_write"]
+        assertNotNull(litFunc)
+        // The write node: data[1] = 42 (subscript is a literal)
+        val litWrite =
+            litFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.WRITE && it.subscriptExpression is Literal<*>
+                }
+                .first()
+        // The read nodes: two reads with literal subscripts — data[1] (offset 1) and data[0]
+        // (offset 0, the base).
+        val litReads =
+            litFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.READ && it.subscriptExpression is Literal<*>
+                }
+                .toList()
+        assertEquals(2, litReads.size)
+        val data1Read = litReads.first { (it.subscriptExpression as Literal<*>).value == 1 }
+        val data0AfterLit = litReads.first { (it.subscriptExpression as Literal<*>).value == 0 }
+        // Precise: reading data[1] finds the literal-index write.
+        assertTrue(
+            data1Read.fullMemoryValues.any { it is Literal<*> && it.value == 42 },
+            "data[1] read should find the value 42 written via data[1] = 42 (precise)",
+        )
+        assertContains(data1Read.prevFullDFG, litWrite)
+        // No leak: reading data[0] must NOT find the literal-index write to data[1].
+        assertFalse(
+            data0AfterLit.fullMemoryValues.any { it is Literal<*> && it.value == 42 },
+            "data[0] read should NOT find the value 42 written via data[1] = 42 (no leak)",
+        )
+        assertFalse(
+            litWrite in data0AfterLit.prevFullDFG,
+            "data[0] prevFullDFG should NOT contain the data[1] write node (no leak)",
+        )
+    }
+
+    @Test
+    fun testVariableIndexReadOverapproximates() {
+        // A variable-indexed read (data[i], i a variable) has an unknown runtime offset, so it
+        // overapproximates to the base address and finds a variable-indexed write (data[j] = 42)
+        // stored there. A literal-indexed read (data[1]) where nothing was written to offset 1
+        // stays precise and does NOT find the variable-indexed write.
+        val file = File("src/test/resources/pointsToPass/var_index_read.c")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+
+        // --- var_index_read_finds_write: data[j] = 42 (variable write), then data[i] (variable
+        // read) ---
+        val varFunc = tu.functions["var_index_read_finds_write"]
+        assertNotNull(varFunc)
+        val varWrite =
+            varFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.WRITE && it.subscriptExpression !is Literal<*>
+                }
+                .first()
+        val varRead =
+            varFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.READ && it.subscriptExpression !is Literal<*>
+                }
+                .first()
+        // Overapproximation: the variable-index read resolves to the base and finds the write.
+        assertContains(
+            varRead.prevFullDFG,
+            varWrite,
+            "data[i] read should find the data[j] = 42 write via base overapproximation",
+        )
+
+        // --- lit_index_read_no_edge: data[j] = 42 (variable write), then data[1] (literal read,
+        // nothing at offset 1) ---
+        val litFunc = tu.functions["lit_index_read_no_edge"]
+        assertNotNull(litFunc)
+        val litVarWrite =
+            litFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.WRITE && it.subscriptExpression !is Literal<*>
+                }
+                .first()
+        val litRead =
+            litFunc
+                .allChildren<Subscription> {
+                    it.access == AccessValues.READ && it.subscriptExpression is Literal<*>
+                }
+                .first()
+        // Precise: the literal-index read does NOT overapproximate to the base, so it must not
+        // find the variable-index write stored there.
+        assertFalse(
+            litVarWrite in litRead.prevFullDFG,
+            "data[1] read should NOT find the data[j] = 42 write (literal read is precise)",
+        )
+        // Also confirm no PointsTo Full-DFG edge was drawn (dataFlow may still find a path
+        // through the base reference's syntactic DFG edge, but the semantic PointsTo edge
+        // from the write to this specific literal-offset read must be absent).
+        assertTrue(
+            litRead.prevFullDFG.isEmpty(),
+            "data[1] read with nothing at offset 1 should have no prevFullDFG edges",
+        )
+    }
+
+    @Test
+    fun testSizeOnlyArrayDeclaration() {
+        // A size-only `int n[5];` (no = {...}) is modeled with a dimension-only ArrayConstruction.
+        // PointsToPass must not let that initializer displace the element values: reading n[0]
+        // still resolves to a memory address and an UnknownMemoryValue, in both C and C++.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                }
+            val nDecl = tu.functions["arrays"]?.variables?.get("n")
+            assertNotNull(nDecl, "n declaration in ${file.name}")
+            assertTrue(nDecl.initializer is ArrayConstruction, "initializer in ${file.name}")
+            val n0 = tu.functions["arrays"]?.returns?.firstOrNull()?.returnValue as? Subscription
+            assertNotNull(n0, "n[0] return in ${file.name}")
+            assertEquals(1, n0.memoryAddresses.size, "n[0] addresses in ${file.name}")
+            assertEquals(
+                nDecl.memoryAddresses.single(),
+                n0.memoryAddresses.first(),
+                "n[0] address is n's declaration in ${file.name}",
+            )
+            assertTrue(
+                n0.fullMemoryValues.first() is UnknownMemoryValue,
+                "n[0] reads UnknownMemoryValue in ${file.name}",
+            )
+        }
+    }
+
+    @Test
+    fun testGlobalSizeOnlyArray() {
+        // The same fix must hold for a global `int n_global[5];`: the dimension-only
+        // ArrayConstruction must not displace global/function-summary edges.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                    it.registerFunctionSummaries(File("src/test/resources/hardcodedDFGedges.yml"))
+                }
+            val nGlobal = tu.allChildren<Variable>().firstOrNull { it.name.localName == "n_global" }
+            assertNotNull(nGlobal, "n_global in ${file.name}")
+            assertTrue(nGlobal.initializer is ArrayConstruction, "initializer in ${file.name}")
+        }
+    }
+
+    @Test
+    fun testArrayWithInitializer() {
+        // `int n[5] = {1, 2};` has a real initializer; the values must be kept.
+        for (file in
+            listOf(
+                File("src/test/resources/pointsToPass/array_init.c"),
+                File("src/test/resources/pointsToPass/array_init.cpp"),
+            )) {
+            val tu =
+                analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                    it.registerLanguage<CLanguage>()
+                    it.registerLanguage<CPPLanguage>()
+                    it.registerPass<PointsToPass>()
+                }
+            val n0 =
+                tu.functions["arrays_with_init"]?.returns?.firstOrNull()?.returnValue
+                    as? Subscription
+            assertNotNull(n0, "n[0] return in ${file.name}")
+            assertEquals(1, n0.memoryAddresses.size, "n[0] addresses in ${file.name}")
+            assertEquals(1, n0.fullMemoryValues.size, "n[0] values in ${file.name}")
+            assertTrue(
+                n0.fullMemoryValues.first() is Literal<*>,
+                "n[0] reads the literal 1 in ${file.name}",
+            )
+        }
+    }
+
+    @Test
+    fun testHeapArray() {
+        // `int* p = new int[5];` — the ArrayConstruction from `new` is the value of a pointer,
+        // not a dimension-only array declaration. It must NOT be skipped: p keeps the allocation.
+        val file = File("src/test/resources/pointsToPass/array_init.cpp")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+                it.registerPass<PointsToPass>()
+            }
+        val pDecl = tu.functions["heap_array"]?.variables?.get("p")
+        assertNotNull(pDecl, "p declaration")
+        assertTrue(pDecl.initializer is ArrayConstruction, "p's initializer is the new expression")
+        assertEquals(1, pDecl.fullMemoryValues.size, "p keeps the allocation as its value")
+        assertTrue(
+            pDecl.fullMemoryValues.first() is ArrayConstruction,
+            "p's value is the ArrayConstruction, not an UnknownMemoryValue",
+        )
     }
 }

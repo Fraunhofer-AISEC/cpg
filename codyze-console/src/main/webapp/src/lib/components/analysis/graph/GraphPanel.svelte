@@ -1,15 +1,8 @@
 <script lang="ts">
   import { Icon, IconButton } from '$lib/components/ide';
   import type { NodeJSON } from '$lib/types';
-  import {
-    dependencesOf,
-    getSliceCounts,
-    HOP_OPTIONS,
-    locationOf,
-    type DependenceGraph,
-    type GraphNode,
-    type SliceCounts
-  } from '$lib/graph';
+  import { dependencesOf, getSliceCounts, HOP_OPTIONS, locationOf } from '$lib/graph';
+  import type { DependenceGraph, StatementJSON, SliceCountsJSON } from '$lib/types';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import { isTyping } from '$lib/utils/keyboard';
   import GraphCanvas from './GraphCanvas.svelte';
@@ -21,15 +14,17 @@
    */
   interface Props {
     panel: GraphPanel;
+    /** Why the PDG and CDG are not available, if they are not */
+    noPdgReason?: string;
     /** The inspected node, whose edges are emphasized if it is a part of the selected statement */
     inspectedId?: string | null;
     /** Inspects the node of a statement, opening its file if it is in another one */
     onInspect: (node: NodeJSON) => void;
     /** Called when a statement is clicked in the graph, to show it in the code */
-    onSelectNode?: (node: GraphNode) => void;
+    onSelectNode?: (node: StatementJSON) => void;
   }
 
-  let { panel, inspectedId = null, onInspect, onSelectNode }: Props = $props();
+  let { panel, noPdgReason, inspectedId = null, onInspect, onSelectNode }: Props = $props();
 
   const slice = $derived(panel.slice);
   const root = $derived(panel.root);
@@ -42,7 +37,8 @@
   const title = $derived.by(() => {
     if (paths?.kind === 'evidence') return '✦ Evidence of the answer';
     if (paths) return paths.description.charAt(0).toUpperCase() + paths.description.slice(1);
-    const where = root && root.startLine > 0 ? `line ${root.startLine}` : 'this statement';
+    const where =
+      root && root.node.startLine > 0 ? `line ${root.node.startLine}` : 'this statement';
     return backward ? `What affects ${where}?` : `What does ${where} affect?`;
   });
   const evidence = $derived(panel.evidence);
@@ -57,7 +53,7 @@
         : `${evidence.all.nodes.length} statements`
       : paths
         ? `${paths.count} ${paths.count === 1 ? 'path' : 'paths'} · ${paths.kind}`
-        : `${panel.graph} · ${backward ? 'backward' : 'forward'} · ${root?.code ?? ''}${
+        : `${panel.graph} · ${backward ? 'backward' : 'forward'} · ${root?.node.code ?? ''}${
             panel.scope === 'intraprocedural' && slice?.function
               ? ` · in ${slice.function.name}`
               : ''
@@ -73,7 +69,7 @@
     other: { icon: '↪', cls: 'text-ink-muted', frame: 'border-line' }
   };
 
-  function notesOf(node: GraphNode): { tone: keyof typeof tones; text: string }[] {
+  function notesOf(node: StatementJSON): { tone: keyof typeof tones; text: string }[] {
     const notes: { tone: keyof typeof tones; text: string }[] = [];
     if (node.kind === 'STUB') {
       notes.push(
@@ -98,7 +94,7 @@
     if (node.kind === 'OVERLAY') {
       notes.push({
         tone: 'concept',
-        text: `${node.node.overlayKind ?? 'Overlay'} ${node.node.name || node.node.type} is attached to line ${node.startLine}. Inspecting it shows what it belongs to.`
+        text: `${node.node.overlayKind ?? 'Overlay'} ${node.node.name || node.node.type} is attached to line ${node.node.startLine}. Inspecting it shows what it belongs to.`
       });
     } else if (node.overlays.length > 0) {
       const names = node.overlays.map((o) => `${o.overlayKind ?? ''} ${o.name || o.type}`.trim());
@@ -114,12 +110,12 @@
 
   const notes = $derived(selected ? notesOf(selected) : []);
   const dependences = $derived(
-    slice && selected ? dependencesOf(slice, selected.id) : { from: [], to: [] }
+    slice && selected ? dependencesOf(slice, selected.node.id) : { from: [], to: [] }
   );
 
   // Selects a statement of the dependences, like clicking its card
-  function selectStatement(node: GraphNode) {
-    panel.select(node.id);
+  function selectStatement(node: StatementJSON) {
+    panel.select(node.node.id);
     onSelectNode?.(node);
   }
   const canOpen = $derived(!!selected && selected.node.startLine >= 1);
@@ -137,10 +133,10 @@
   ];
 
   // How many statements the slices of the selected statement have, for its buttons
-  let counts = $state.raw<SliceCounts | null>(null);
+  let counts = $state.raw<SliceCountsJSON | null>(null);
   $effect(() => {
     const id =
-      selected && selected.kind !== 'STUB' && selected.kind !== 'OVERLAY' ? selected.id : null;
+      selected && selected.kind !== 'STUB' && selected.kind !== 'OVERLAY' ? selected.node.id : null;
     const { hops, scope } = panel;
     counts = null;
     if (!id || paths) return;
@@ -230,13 +226,16 @@
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-2">
         <div class="flex gap-0.5 rounded bg-sunken p-0.5" role="group" aria-label="Graph">
           {#each graphOptions as option (option.graph)}
+            {@const unavailable = noPdgReason && option.graph !== 'DFG'}
             <button
               type="button"
-              class="h-6 rounded px-1.5 text-label {panel.graph === option.graph
+              class="h-6 rounded px-1.5 text-label disabled:text-ink-faint {panel.graph ===
+              option.graph
                 ? 'bg-surface text-ink shadow-sm'
                 : 'text-ink-muted hover:text-ink'}"
               aria-pressed={panel.graph === option.graph}
-              title={option.title}
+              disabled={!!unavailable}
+              title={unavailable ? noPdgReason : option.title}
               onclick={() => panel.setGraph(option.graph)}
             >
               {option.graph}
@@ -323,7 +322,7 @@
         <span class="min-w-0 truncate font-mono text-ui text-ink-muted">{locationOf(selected)}</span
         >
       </div>
-      <div class="font-mono text-ui break-words text-ink">{selected.code}</div>
+      <div class="font-mono text-ui break-words text-ink">{selected.node.code}</div>
       <!-- The dependences of the statement, by direction and by what they are on. Each statement
       can be selected -->
       {#if dependences.from.length > 0 || dependences.to.length > 0}
@@ -341,7 +340,7 @@
                         >{group.label ? `if ${group.label}` : 'control'}</span
                       >
                     {/if}
-                    {#each group.statements as s, i (s.node.id)}{#if i > 0},{/if}
+                    {#each group.statements as s, i (s.node.node.id)}{#if i > 0},{/if}
                       <button
                         type="button"
                         class="text-brand hover:underline"
@@ -387,8 +386,8 @@
               type="button"
               class="h-7 rounded border border-brand-line bg-brand-soft px-2.5 text-ui text-brand hover:bg-brand-line/60 disabled:border-line disabled:bg-surface disabled:text-ink-muted"
               disabled={count === 0 ||
-                (selected.id === slice?.root && panel.direction === option.direction)}
-              onclick={() => panel.reroot(selected.id, option.direction)}
+                (selected.node.id === slice?.root && panel.direction === option.direction)}
+              onclick={() => panel.reroot(selected.node.id, option.direction)}
             >
               {option.label}{count != null ? ` · ${count}` : ''}
             </button>

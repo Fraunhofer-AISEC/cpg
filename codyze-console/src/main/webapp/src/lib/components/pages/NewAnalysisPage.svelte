@@ -4,6 +4,8 @@
   import { PageHeader } from '$lib/components/navigation';
   import { goto, invalidateAll } from '$app/navigation';
   import { clearQueryTreeCache } from '$lib/stores/queryTreeStore';
+  import { clearGraphCache } from '$lib/graph';
+  import { clearNodeDetailsCache } from '$lib/nodeDetails';
 
   let loading = $state(false);
 
@@ -17,6 +19,8 @@
     try {
       // Clear QueryTree cache before starting new analysis
       clearQueryTreeCache();
+      clearGraphCache();
+      clearNodeDetailsCache();
 
       const response = await fetch(endpoints.analyses, {
         method: 'POST',

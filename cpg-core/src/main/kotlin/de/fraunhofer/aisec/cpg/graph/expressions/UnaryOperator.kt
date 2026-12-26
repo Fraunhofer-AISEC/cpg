@@ -149,7 +149,7 @@ class UnaryOperator : Expression(), HasOverloadedOperation, HasType.TypeObserver
     override var access = AccessValues.READ
         set(value) {
             field = value
-            this.input.access = value
+            changeExpressionAccess()
         }
 
     companion object {

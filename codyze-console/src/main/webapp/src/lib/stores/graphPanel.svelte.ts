@@ -1,13 +1,11 @@
-import {
-  getGraphSlice,
-  mergeSlice,
-  onPath,
-  type DependenceGraph,
-  type SliceScope,
-  type GraphDirection,
-  type GraphNode,
-  type GraphSlice
-} from '$lib/graph';
+import { getSlice, mergeSlice, onPath } from '$lib/graph';
+import type {
+  DependenceGraph,
+  SliceScope,
+  SliceDirection,
+  StatementJSON,
+  StatementGraphJSON
+} from '$lib/types';
 import type { NodePathsJSON } from '$lib/types';
 
 /** A view of the panel that can be returned to, e.g. before the slice was re-rooted. */
@@ -15,7 +13,7 @@ interface GraphView {
   nodeId: string;
   graph: DependenceGraph;
   scope: SliceScope;
-  direction: GraphDirection;
+  direction: SliceDirection;
   hops: number;
   selectedId: string | null;
 }
@@ -31,7 +29,7 @@ export interface GraphPaths extends Pick<NodePathsJSON, 'kind' | 'description'> 
 /** The statements of the agent's evidence and the path its answer leads along. */
 export interface GraphEvidence {
   /** All statements the steps of the agent found */
-  all: GraphSlice;
+  all: StatementGraphJSON;
   /** The statements the answer leads along (see [evidencePath]), if it cites enough of them */
   path: Set<string> | null;
   /** The statement of each node the answer cites, by the ID of the node */
@@ -56,9 +54,9 @@ export class GraphPanel {
   graph = $state<DependenceGraph>('PDG');
   /** Whether the slice follows dependences into other functions */
   scope = $state<SliceScope>('interprocedural');
-  direction = $state<GraphDirection>('BACKWARD');
+  direction = $state<SliceDirection>('BACKWARD');
   hops = $state(2);
-  slice = $state.raw<GraphSlice | null>(null);
+  slice = $state.raw<StatementGraphJSON | null>(null);
   selectedId = $state<string | null>(null);
   /** The statement under the mouse, in the graph or in the code */
   hoveredId = $state<string | null>(null);
@@ -71,14 +69,14 @@ export class GraphPanel {
   history = $state.raw<GraphView[]>([]);
 
   /** The slice as the graph shows it, without the overlays if they are hidden */
-  shown = $derived.by((): GraphSlice | null => {
+  shown = $derived.by((): StatementGraphJSON | null => {
     const slice = this.slice;
     if (!slice || this.showOverlays) return slice;
-    const hidden = new Set(slice.nodes.filter((n) => n.kind === 'OVERLAY').map((n) => n.id));
+    const hidden = new Set(slice.nodes.filter((n) => n.kind === 'OVERLAY').map((n) => n.node.id));
     if (hidden.size === 0) return slice;
     return {
       ...slice,
-      nodes: slice.nodes.filter((n) => !hidden.has(n.id)),
+      nodes: slice.nodes.filter((n) => !hidden.has(n.node.id)),
       edges: slice.edges.filter((e) => !hidden.has(e.from) && !hidden.has(e.to))
     };
   });
@@ -87,17 +85,17 @@ export class GraphPanel {
   private nodeId: string | null = null;
   private request = 0;
 
-  get root(): GraphNode | null {
-    return this.slice?.nodes.find((n) => n.id === this.slice?.root) ?? null;
+  get root(): StatementJSON | null {
+    return this.slice?.nodes.find((n) => n.node.id === this.slice?.root) ?? null;
   }
 
-  get selected(): GraphNode | null {
-    return this.slice?.nodes.find((n) => n.id === this.selectedId) ?? null;
+  get selected(): StatementJSON | null {
+    return this.slice?.nodes.find((n) => n.node.id === this.selectedId) ?? null;
   }
 
   /** The number of distinct statements outside of the slice, to offer showing more of them. */
-  get more(): number {
-    return this.slice?.more ?? 0;
+  get hiddenStatements(): number {
+    return this.slice?.hiddenStatements ?? 0;
   }
 
   /**
@@ -106,7 +104,7 @@ export class GraphPanel {
    */
   async show(
     nodeId: string,
-    direction: GraphDirection,
+    direction: SliceDirection,
     hops = this.hops,
     selectedId?: string,
     graph = this.graph,
@@ -133,7 +131,7 @@ export class GraphPanel {
    * Shows the statements of paths, given as a graph in the format of a slice, with the agent's
    * evidence about them if they are its evidence graph.
    */
-  showPaths(paths: GraphPaths, graph: GraphSlice, evidence: GraphEvidence | null = null) {
+  showPaths(paths: GraphPaths, graph: StatementGraphJSON, evidence: GraphEvidence | null = null) {
     if (this.open && this.slice && !this.paths) this.remember();
     this.request++;
     this.open = true;
@@ -151,7 +149,7 @@ export class GraphPanel {
     nodeId: string,
     graph: DependenceGraph,
     scope: SliceScope,
-    direction: GraphDirection,
+    direction: SliceDirection,
     hops: number,
     selectedId: string | null
   ) {
@@ -162,7 +160,7 @@ export class GraphPanel {
     this.loading = true;
     this.error = null;
     try {
-      const slice = await getGraphSlice(nodeId, graph, direction, hops, scope);
+      const slice = await getSlice(nodeId, graph, direction, hops, scope);
       if (request !== this.request) return;
       if (!slice) {
         this.error = 'The node is not part of the analysis any more';
@@ -175,7 +173,7 @@ export class GraphPanel {
       this.hops = hops;
       this.slice = slice;
       this.selectedId =
-        selectedId && slice.nodes.some((n) => n.id === selectedId) ? selectedId : slice.root;
+        selectedId && slice.nodes.some((n) => n.node.id === selectedId) ? selectedId : slice.root;
     } catch (e) {
       if (request === this.request) this.error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -210,7 +208,7 @@ export class GraphPanel {
   }
 
   /** Shows the slice around a statement of the slice in the given direction. */
-  reroot(nodeId: string, direction: GraphDirection) {
+  reroot(nodeId: string, direction: SliceDirection) {
     this.show(nodeId, direction, this.hops, nodeId);
   }
 
@@ -222,9 +220,7 @@ export class GraphPanel {
   async expand(id: string) {
     const slice = this.slice;
     if (!slice) return;
-    const extra = await getGraphSlice(id, this.graph, slice.direction, 1, this.scope).catch(
-      () => null
-    );
+    const extra = await getSlice(id, this.graph, slice.direction, 1, this.scope).catch(() => null);
     // The slice may have changed meanwhile
     if (extra && this.slice === slice) this.slice = mergeSlice(slice, extra, id);
   }

@@ -49,7 +49,6 @@ import java.util.IdentityHashMap
  * This node holds all translation units belonging to this software component as well as (potential)
  * entry points or interactions with other software.
  */
-@Suppress("CONTEXT_RECEIVERS_DEPRECATED")
 open class Component : AstNode() {
     @Relationship("TRANSLATION_UNITS") val translationUnitEdges = astEdgesOf<TranslationUnit>()
     /** All translation units belonging to this application. */

@@ -47,14 +47,14 @@ import de.fraunhofer.aisec.cpg.project.Project
 import de.fraunhofer.aisec.cpg.query.QueryTree
 import de.fraunhofer.aisec.cpg.sarif.Region
 import de.fraunhofer.aisec.cpg.serialization.DependenceGraph
-import de.fraunhofer.aisec.cpg.serialization.GraphNodeKind
-import de.fraunhofer.aisec.cpg.serialization.GraphSliceJSON
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
 import de.fraunhofer.aisec.cpg.serialization.NodePaths
 import de.fraunhofer.aisec.cpg.serialization.SliceCountsJSON
 import de.fraunhofer.aisec.cpg.serialization.SliceDirection
+import de.fraunhofer.aisec.cpg.serialization.StatementGraphJSON
 import de.fraunhofer.aisec.cpg.serialization.enclosingStatement
 import de.fraunhofer.aisec.cpg.serialization.pathsGraph
+import de.fraunhofer.aisec.cpg.serialization.sliceCounts
 import de.fraunhofer.aisec.cpg.serialization.statementGraph
 import de.fraunhofer.aisec.cpg.serialization.toJSON
 import java.io.File
@@ -73,6 +73,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val AD_HOC_PROJECT_NAME = "ad-hoc"
+
+/** Upper bound for the nodes of the paths that are shown as a graph. */
+private const val MAX_PATH_NODES = 500
 
 /**
  * Service class for the console. This class is responsible for managing the translation process and
@@ -101,7 +104,7 @@ class ConsoleService {
 
     // Cached statement graphs keyed by (enclosingStatement.id, direction, hops, graph,
     // interprocedural); cleared on reanalysis and when concepts are added
-    private val sliceCache = ConcurrentHashMap<List<Any>, GraphSliceJSON>()
+    private val sliceCache = ConcurrentHashMap<List<Any>, StatementGraphJSON>()
 
     /**
      * Analyzes the given source directory and returns the analysis result as [AnalysisResultJSON].
@@ -319,7 +322,7 @@ class ConsoleService {
         hops: Int,
         graph: DependenceGraph = DependenceGraph.PDG,
         interprocedural: Boolean = true,
-    ): GraphSliceJSON? {
+    ): StatementGraphJSON? {
         val node = findNode(nodeId) ?: return null
         val statement = node.enclosingStatement()
         return sliceCache.computeIfAbsent(
@@ -341,28 +344,44 @@ class ConsoleService {
     ): SliceCountsJSON? {
         val node = findNode(nodeId) ?: return null
         val statement = node.enclosingStatement()
-        fun count(direction: SliceDirection) =
-            sliceCache
-                .computeIfAbsent(
-                    listOf(statement.id, direction, hops, DependenceGraph.PDG, interprocedural)
-                ) {
-                    statementGraph(statement, direction, hops, DependenceGraph.PDG, interprocedural)
-                }
-                .nodes
-                .count { it.kind != GraphNodeKind.OVERLAY } - 1
-        return SliceCountsJSON(
-            backward = count(SliceDirection.BACKWARD),
-            forward = count(SliceDirection.FORWARD),
-        )
+        return sliceCounts { direction ->
+            sliceCache.computeIfAbsent(
+                listOf(statement.id, direction, hops, DependenceGraph.PDG, interprocedural)
+            ) {
+                statementGraph(statement, direction, hops, DependenceGraph.PDG, interprocedural)
+            }
+        }
     }
 
     /**
      * Returns the paths a tool found as a graph of their statements, in the format of a PDG slice.
-     * Nodes that do not exist (any more) are left out of their path.
+     * Nodes that do not exist (any more) are left out of their path. Only the first
+     * [MAX_PATH_NODES] nodes of the paths are considered.
      */
-    fun getPathsGraph(paths: NodePaths): GraphSliceJSON {
-        val nodes = paths.paths.map { path -> path.mapNotNull { findNode(it.nodeId) } }
-        return pathsGraph(nodes.filter { it.isNotEmpty() }, paths.kind)
+    fun getPathsGraph(paths: NodePaths): StatementGraphJSON {
+        var budget = MAX_PATH_NODES
+        val kept =
+            paths.paths.map { path ->
+                // A path that does not fit keeps its end, where it leads to
+                path.takeLast(budget).also { budget -= it.size }
+            }
+        val found = findNodes(kept.flatten().map { it.nodeId })
+        return pathsGraph(
+            kept.map { path -> path.mapNotNull { found[it.nodeId] } }.filter { it.isNotEmpty() },
+            paths.kind,
+            truncated = paths.truncated || paths.paths.sumOf { it.size } > MAX_PATH_NODES,
+        )
+    }
+
+    /**
+     * Returns the nodes (or overlays) with the given IDs that exist, by ID. Rebuilds [nodeIndex] at
+     * most once, however many IDs are unknown (see [findNode]).
+     */
+    private fun findNodes(nodeIds: Collection<String>): Map<String, Node> {
+        val ids = nodeIds.distinct().mapNotNull { id -> Uuid.parseOrNull(id)?.let { id to it } }
+        var index = nodeIndex
+        if (index == null || ids.any { it.second !in index }) index = buildNodeIndex()
+        return ids.mapNotNull { (id, uuid) -> index?.get(uuid)?.let { id to it } }.toMap()
     }
 
     /**

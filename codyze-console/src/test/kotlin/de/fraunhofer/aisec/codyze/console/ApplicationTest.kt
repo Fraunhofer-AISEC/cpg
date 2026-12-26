@@ -42,9 +42,10 @@ import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
-import de.fraunhofer.aisec.cpg.serialization.GraphSliceJSON
+import de.fraunhofer.aisec.cpg.passes.ProgramDependenceGraphPass
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
 import de.fraunhofer.aisec.cpg.serialization.SliceCountsJSON
+import de.fraunhofer.aisec.cpg.serialization.StatementGraphJSON
 import io.github.detekt.sarif4k.*
 import io.ktor.client.HttpClient
 import io.ktor.client.call.*
@@ -177,6 +178,8 @@ class ApplicationTest {
 
         val findings = result.findings
         assertEquals(1, findings.size)
+        // The mock configuration does not register the passes of the dependence graphs
+        assertTrue(ProgramDependenceGraphPass::class.qualifiedName !in result.registeredPasses)
     }
 
     @Test
@@ -629,10 +632,9 @@ class ApplicationTest {
         val client = createClient { install(ContentNegotiation) { json() } }
 
         // Invalid direction -> 400
-        assertEquals(
-            HttpStatusCode.BadRequest,
-            client.get("/api/nodes/${open.id}/pdg?direction=sideways").status,
-        )
+        val sideways = client.get("/api/nodes/${open.id}/pdg?direction=sideways")
+        assertEquals(HttpStatusCode.BadRequest, sideways.status)
+        assertContains(sideways.bodyAsText(), "backward or forward")
 
         // Unknown node ID -> 404 for both /pdg and /slice-counts
         val missingId = "00000000-0000-0000-0000-000000000000"
@@ -645,15 +647,20 @@ class ApplicationTest {
         // Hops are clamped to 1..3
         val lowHops = client.get("/api/nodes/${open.id}/pdg?direction=backward&hops=0")
         assertEquals(HttpStatusCode.OK, lowHops.status)
-        assertEquals(1, lowHops.body<GraphSliceJSON>().hops)
+        assertEquals(1, lowHops.body<StatementGraphJSON>().hops)
 
         val highHops = client.get("/api/nodes/${open.id}/pdg?direction=forward&hops=99")
         assertEquals(HttpStatusCode.OK, highHops.status)
-        assertEquals(3, highHops.body<GraphSliceJSON>().hops)
+        assertEquals(3, highHops.body<StatementGraphJSON>().hops)
+
+        // An unknown scope is rejected with the reason
+        val badScope = client.get("/api/nodes/${open.id}/pdg?direction=backward&scope=x")
+        assertEquals(HttpStatusCode.BadRequest, badScope.status)
+        assertTrue("scope" in badScope.bodyAsText())
 
         // Slice counts succeed for a known node
         val counts = client.get("/api/nodes/${open.id}/slice-counts?hops=2")
         assertEquals(HttpStatusCode.OK, counts.status)
-        assertEquals(SliceCountsJSON(backward = 0, forward = 0), counts.body<SliceCountsJSON>())
+        assertEquals(SliceCountsJSON(0, 0, 0, 0), counts.body<SliceCountsJSON>())
     }
 }

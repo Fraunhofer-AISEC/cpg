@@ -26,9 +26,9 @@
 package de.fraunhofer.aisec.codyze.console
 
 import de.fraunhofer.aisec.cpg.graph.Node
-import de.fraunhofer.aisec.cpg.serialization.GraphSliceJSON
 import de.fraunhofer.aisec.cpg.serialization.NodePaths
 import de.fraunhofer.aisec.cpg.serialization.NodeSlice
+import de.fraunhofer.aisec.cpg.serialization.StatementGraphJSON
 import de.fraunhofer.aisec.cpg.serialization.enclosingStatement
 import de.fraunhofer.aisec.cpg.serialization.mergeGraphs
 import de.fraunhofer.aisec.cpg.serialization.pathsGraph
@@ -60,7 +60,7 @@ data class EvidenceRequestJSON(val steps: List<EvidenceStepJSON>, val cited: Lis
  */
 @Serializable
 data class EvidenceGraphJSON(
-    val graph: GraphSliceJSON,
+    val graph: StatementGraphJSON,
     val steps: Map<String, List<Int>>,
     val cited: List<String>,
     val statementOf: Map<String, String>,
@@ -81,13 +81,13 @@ fun evidenceGraph(request: EvidenceRequestJSON, findNode: (String) -> Node?): Ev
                 }
                     ?: step.paths?.let { p ->
                         val nodes = p.paths.map { path -> path.mapNotNull { findNode(it.nodeId) } }
-                        pathsGraph(nodes.filter { it.isNotEmpty() }, p.kind)
+                        pathsGraph(nodes.filter { it.isNotEmpty() }, p.kind, p.truncated)
                     }
             graph?.let { step.step to it }
         }
     val steps = mutableMapOf<String, MutableList<Int>>()
     for ((step, graph) in graphs) {
-        graph.nodes.forEach { steps.getOrPut(it.id) { mutableListOf() }.add(step) }
+        graph.nodes.forEach { steps.getOrPut(it.node.id.toString()) { mutableListOf() }.add(step) }
     }
     val statementOf =
         request.cited

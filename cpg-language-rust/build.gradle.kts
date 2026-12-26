@@ -40,8 +40,8 @@ mavenPublishing {
 dependencies { implementation(libs.jna) }
 
 tasks {
-    val downloadLibRustAST by
-        registering(Download::class) {
+    val downloadLibRustAST =
+        register<Download>("downloadLibRustAST") {
             val version = "v0.0.10"
 
             src(
@@ -57,8 +57,8 @@ tasks {
             onlyIfModified(true)
         }
 
-    val prepareRustAstResources by
-        registering(Copy::class) {
+    val prepareRustAstResources =
+        register<Copy>("prepareRustAstResources") {
             dependsOn(downloadLibRustAST)
 
             into(projectDir.resolve("src/main/resources"))

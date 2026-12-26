@@ -10,7 +10,8 @@
     type Node
   } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
-  import { MAX_HOPS, type GraphEdge, type GraphNode, type GraphSlice } from '$lib/graph';
+  import { MAX_HOPS } from '$lib/graph';
+  import type { StatementDependenceJSON, StatementJSON, StatementGraphJSON } from '$lib/types';
   import type { GraphPanel } from '$lib/stores/graphPanel.svelte';
   import {
     cardHeight,
@@ -35,7 +36,7 @@
     /** The inspected node, which may be a part of a statement */
     inspectedId?: string | null;
     /** Called when a statement is clicked, after it was selected */
-    onSelectNode?: (node: GraphNode) => void;
+    onSelectNode?: (node: StatementJSON) => void;
   }
 
   let { panel, inspectedId = null, onSelectNode }: Props = $props();
@@ -45,7 +46,7 @@
 
   // The layout of the slice it was computed for. The graph keeps showing the previous slice until
   // the new one is laid out
-  let layout = $state.raw<{ slice: GraphSlice; laid: SliceLayout } | null>(null);
+  let layout = $state.raw<{ slice: StatementGraphJSON; laid: SliceLayout } | null>(null);
 
   $effect(() => {
     const slice = panel.shown;
@@ -75,7 +76,7 @@
 
   // The data edges of the inspected node, if it is a part of the selected statement (e.g. an
   // argument of a call). Control dependences apply to the whole statement, not a single part.
-  const focusEdges = $derived.by((): GraphEdge[] => {
+  const focusEdges = $derived.by((): StatementDependenceJSON[] => {
     if (!layout || !inspectedId || !selectedId) return [];
     return layout.slice.edges.filter(
       (e) =>
@@ -94,33 +95,33 @@
       if (e.from === selectedId) connected.add(e.to);
       if (e.to === selectedId) connected.add(e.from);
     }
-    const rootFile = slice.nodes.find((n) => n.id === slice.root)?.node.fileName;
+    const rootFile = slice.nodes.find((n) => n.node.id === slice.root)?.node.fileName;
     // The statements whose overlays are shown as nodes of their own
     const withOverlay = new Set(slice.edges.filter((e) => e.kind === 'OVERLAY').map((e) => e.from));
     const path = panel.evidence?.path;
     return slice.nodes.flatMap((statement) => {
-      const position = laid.positions.get(statement.id);
+      const position = laid.positions.get(statement.node.id);
       if (!position) return [];
       const data: GraphCardData = {
         statement,
-        selected: statement.id === selectedId,
-        hovered: statement.id === panel.hoveredId,
+        selected: statement.node.id === selectedId,
+        hovered: statement.node.id === panel.hoveredId,
         faded:
           fadeBySelection &&
           selectedId !== null &&
-          statement.id !== selectedId &&
-          !connected.has(statement.id),
+          statement.node.id !== selectedId &&
+          !connected.has(statement.node.id),
         otherFile:
           statement.node.fileName && statement.node.fileName !== rootFile
             ? statement.node.fileName
             : null,
-        overlaysShown: withOverlay.has(statement.id),
-        offPath: !!path && !path.has(statement.id),
+        overlaysShown: withOverlay.has(statement.node.id),
+        offPath: !!path && !path.has(statement.node.id),
         onExpand: (id) => panel.expand(id)
       };
       return [
         {
-          id: statement.id,
+          id: statement.node.id,
           type: 'card',
           position,
           width: cardWidth,
@@ -188,7 +189,7 @@
 
   function nodeColor(node: Node): string {
     const statement = (node.data as GraphCardData).statement;
-    if (statement.id === selectedId) return token('brand');
+    if (statement.node.id === selectedId) return token('brand');
     if (statement.kind === 'OVERLAY') return token('concept-line');
     return statement.kind === 'STUB' ? token('line') : token('line-strong');
   }
@@ -214,7 +215,7 @@
       proOptions={{ hideAttribution: true }}
       onnodeclick={({ node }) => {
         panel.select(node.id);
-        const statement = layout?.slice.nodes.find((n) => n.id === node.id);
+        const statement = layout?.slice.nodes.find((n) => n.node.id === node.id);
         if (statement) onSelectNode?.(statement);
       }}
       onnodepointerenter={({ node }) => (panel.hoveredId = node.id)}
@@ -260,15 +261,15 @@
     </div>
   {/if}
 
-  {#if panel.slice && panel.more > 0 && panel.hops < MAX_HOPS}
+  {#if panel.slice && panel.hiddenStatements > 0 && panel.hops < MAX_HOPS}
     <!-- More of the slice, one hop further -->
     <button
       type="button"
       class="absolute top-3 right-3 z-10 rounded-full border border-brand-line bg-surface px-2 py-0.5 text-[11px] text-brand shadow-sm hover:bg-brand-soft"
       onclick={() => panel.setHops(panel.hops + 1)}
     >
-      + {panel.more}
-      {panel.more === 1 ? 'statement' : 'statements'}
+      + {panel.hiddenStatements}
+      {panel.hiddenStatements === 1 ? 'statement' : 'statements'}
       {panel.direction === 'BACKWARD' ? 'upstream' : 'downstream'}
     </button>
   {/if}

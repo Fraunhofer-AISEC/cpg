@@ -24,6 +24,8 @@
 
   // The margin of the graph
   const margin = 24;
+  // The minimap and the controls cover the bottom of the view
+  const padding = { x: 0.12, top: 0.12, bottom: '120px' } as const;
   // The smallest zoom at which the code of the cards can still be read comfortably (above the 0.4
   // far-zoom cutoff where card text hides). Graphs that fit at or above this zoom are fitted to
   // the panel size; only genuinely large graphs are shown at this zoom from the top.
@@ -37,7 +39,7 @@
   function show() {
     const points = [...(positions?.values() ?? [])];
     if (points.length === 0 || !width || !height) {
-      fitView({ padding: 0.12, maxZoom: 1, duration: 200 });
+      fitView({ padding, maxZoom: 1, duration: 200 });
       return;
     }
     const minX = Math.min(...points.map((p) => p.x));
@@ -48,7 +50,7 @@
     const graphHeight = maxY - minY;
     const fit = Math.min((width - 2 * margin) / graphWidth, (height - 2 * margin) / graphHeight);
     if (fit >= minReadableZoom) {
-      fitView({ padding: 0.12, maxZoom: 1, duration: 200 });
+      fitView({ padding, maxZoom: 1, duration: 200 });
       return;
     }
     // The graph is too large to fit readably as a whole: show it at a readable zoom from the top,

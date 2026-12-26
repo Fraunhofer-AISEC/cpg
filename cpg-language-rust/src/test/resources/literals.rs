@@ -49,3 +49,32 @@ fn literal_in_expression() {
     println!("{} {}", result, string);
 }
 
+fn float_literals_with_inline_suffix() {
+    // A float literal can be a decimal integer part followed directly by the
+    // f32/f64 suffix, without a decimal point.
+    let inline_f32 = 10f32;
+    let inline_f64 = 10f64;
+    let separated_f64 = 1_000f64;
+    let zero_f64 = 0f64;
+    let underscore_f32 = 1_f32;
+
+    // rustc rejects uppercase float suffixes, but librustast still emits such tokens
+    // (as INT_NUMBER_L or FLOAT_NUMBER_L); parsing them without crashing is required
+    // for error tolerance.
+    let upper_int_f32 = 10F32;
+    let upper_f32 = 1.0F32;
+    let lower_f32 = 2.5f32;
+
+    // These hex literals merely end in "f32" and must stay integer literals.
+    let hex_f32_guard = 0x1f32;
+    let hex_guard = 0xf32;
+
+    // A valid hex integer whose digits merely end in "f32" (the reference's own
+    // example of this shape: 0x01_f32 = 7986). It must stay an integer literal.
+    let hex_looks_like_float = 0xFF_f32;
+
+    // The real-world shapes from the crash report.
+    let pow_receiver = 10f32.powf(2.0);
+    let repeated = [0f32; 8];
+}
+

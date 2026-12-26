@@ -40,4 +40,6 @@ dependencies {
     // The graphs of statements show the concepts and operations attached to them
     implementation(project(":cpg-concepts"))
     api(libs.kotlinx.serialization.json)
+
+    testImplementation(testFixtures(projects.cpgCore))
 }

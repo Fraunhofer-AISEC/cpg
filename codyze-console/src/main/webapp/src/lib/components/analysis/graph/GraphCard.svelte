@@ -1,9 +1,9 @@
 <script lang="ts" module>
-  import type { GraphNode } from '$lib/graph';
+  import type { StatementJSON } from '$lib/types';
 
   /** What a card of the graph needs to know besides its statement. */
   export interface GraphCardData extends Record<string, unknown> {
-    statement: GraphNode;
+    statement: StatementJSON;
     /** The statement is selected */
     selected: boolean;
     /** The statement is hovered, in the graph or in the code */
@@ -76,8 +76,8 @@ by double click is a shortcut, the button at the border does the same -->
     : card.faded && !card.selected
       ? 'opacity-60'
       : ''}"
-  title="{statement.code} · {statement.node.type} · {locationOf(statement)}"
-  ondblclick={() => statement.more > 0 && card.onExpand(statement.id)}
+  title="{statement.node.code} · {statement.node.type} · {locationOf(statement)}"
+  ondblclick={() => statement.hiddenStatements > 0 && card.onExpand(statement.node.id)}
 >
   <Handle type="target" position={Position.Top} class="statement-handle" />
   <div
@@ -97,13 +97,13 @@ by double click is a shortcut, the button at the border does the same -->
     {:else if overlay}
       <span class="text-concept group-[.graph-far]/flow:text-4xl">◆</span>
       <span class="truncate group-[.graph-far]/flow:hidden"
-        >{statement.node.overlayKind ?? 'Overlay'} · L{statement.startLine}</span
+        >{statement.node.overlayKind ?? 'Overlay'} · L{statement.node.startLine}</span
       >
     {:else}
       <span
         class="font-medium tabular-nums group-[.graph-far]/flow:font-semibold group-[.graph-far]/flow:text-ink-soft {card.otherFile
           ? 'group-[.graph-far]/flow:text-2xl'
-          : 'group-[.graph-far]/flow:text-4xl'}">L{statement.startLine}</span
+          : 'group-[.graph-far]/flow:text-4xl'}">L{statement.node.startLine}</span
       >
       {#if card.otherFile}
         <!-- Zoomed far out, the file tells statements of other files apart from the ones on the
@@ -130,24 +130,24 @@ by double click is a shortcut, the button at the border does the same -->
     </div>
   {:else}
     <div class="mt-1 truncate font-mono text-label text-ink group-[.graph-far]/flow:hidden">
-      {statement.code}
+      {statement.node.code}
     </div>
   {/if}
-  {#if statement.more > 0}
+  {#if statement.hiddenStatements > 0}
     <!-- Statements beyond the border of the slice -->
     <button
       type="button"
       class="nodrag nopan absolute -right-2 -bottom-2 rounded-full border border-brand-line bg-surface px-1.5 text-label leading-4 text-brand shadow-sm hover:bg-brand-soft"
-      title="Show {statement.more} more {statement.more === 1
+      title="Show {statement.hiddenStatements} more {statement.hiddenStatements === 1
         ? 'statement'
         : 'statements'} around this one"
       onclick={(e) => {
         e.stopPropagation();
-        card.onExpand(statement.id);
+        card.onExpand(statement.node.id);
       }}
       ondblclick={(e) => e.stopPropagation()}
     >
-      +{statement.more}
+      +{statement.hiddenStatements}
     </button>
   {/if}
   <Handle type="source" position={Position.Bottom} class="statement-handle" />

@@ -99,7 +99,6 @@ data class ImplicitCast(override var depthDistance: Int) : CastResult(depthDista
  * persisted in the final graph (database) and each node links to its corresponding language using
  * the [Node.language] property.
  */
-@Suppress("CONTEXT_RECEIVERS_DEPRECATED")
 abstract class Language<T : LanguageFrontend<*, *>>() : Node() {
 
     /** The file extensions without the dot */
@@ -165,6 +164,14 @@ abstract class Language<T : LanguageFrontend<*, *>>() : Node() {
      * boolean. The default implementation only accepts an actual [Boolean].
      */
     open fun isTruthy(value: Any?): Boolean? = value as? Boolean
+
+    /**
+     * Whether a value of [type] refers to other memory like a pointer does, although [type] is not
+     * a [PointerType], e.g., an interface or a map in Go. The
+     * [de.fraunhofer.aisec.cpg.passes.PointsToPass] then also tracks the memory behind such a
+     * value, so that, e.g., a function summary can write to or read from it.
+     */
+    open fun hasReferenceSemantics(type: Type): Boolean = false
 
     init {
         this.language = this
