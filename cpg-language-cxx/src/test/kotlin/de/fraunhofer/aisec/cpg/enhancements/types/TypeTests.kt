@@ -26,6 +26,7 @@
 package de.fraunhofer.aisec.cpg.enhancements.types
 
 import de.fraunhofer.aisec.cpg.*
+import de.fraunhofer.aisec.cpg.evaluation.SizeEvaluator
 import de.fraunhofer.aisec.cpg.frontends.cxx.CPPLanguage
 import de.fraunhofer.aisec.cpg.frontends.cxx.CXXLanguageFrontend
 import de.fraunhofer.aisec.cpg.graph.*
@@ -340,5 +341,158 @@ internal class TypeTests : BaseTest() {
         for (t in listOf(root, level0, level1, level1b, level2)) {
             assertEquals(null, setOf(unrelated, t).commonType)
         }
+    }
+
+    @Test
+    fun testFixedSizeArrayLength() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val buf = result.variables["buf"]
+        assertNotNull(buf)
+
+        val type = buf.type as? PointerType
+        assertNotNull(type, "expected buf's type to be a PointerType")
+        assertTrue(type.isArray)
+
+        val arrayLength = type.arrayLength
+        assertNotNull(arrayLength, "expected a fixed-size array modifier to populate arrayLength")
+        assertEquals(32, (arrayLength.evaluate(SizeEvaluator()) as? Number)?.toInt())
+    }
+
+    @Test
+    fun testArrayLengthOnParameter() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val foo = assertNotNull(result.functions["foo"])
+        val param = assertNotNull(foo.parameters["param"])
+        val paramType = param.type as? PointerType
+        assertNotNull(paramType, "expected param's type to be a PointerType")
+        assertEquals(16, (paramType.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt())
+    }
+
+    @Test
+    fun testArrayLengthNullForIncompleteArray() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val foo = assertNotNull(result.functions["foo"])
+        val slice = assertNotNull(foo.parameters["slice"])
+        val sliceType = slice.type as? PointerType
+        assertNotNull(sliceType, "expected slice's type to be a PointerType")
+        assertEquals(
+            null,
+            sliceType.arrayLength,
+            "an incomplete array type (`char slice[]`) has no length to record",
+        )
+    }
+
+    @Test
+    fun testArrayLengthNullForNamedConstant() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val named = assertNotNull(result.variables["named"])
+        val namedType = named.type as? PointerType
+        assertNotNull(namedType, "expected named's type to be a PointerType")
+        assertEquals(
+            null,
+            namedType.arrayLength,
+            "a named-constant length (`char named[N]`) can't be resolved from a Type, so it " +
+                "must be left null rather than attaching an expression that will never resolve",
+        )
+    }
+
+    @Test
+    fun testArrayLengthOnArithmeticOverLiterals() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val arithmetic = assertNotNull(result.variables["arithmetic"])
+        val arithmeticType = arithmetic.type as? PointerType
+        assertNotNull(arithmeticType, "expected arithmetic's type to be a PointerType")
+        assertEquals(
+            32,
+            (arithmeticType.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt(),
+            "`char arithmetic[2 * 16]` is arithmetic over literals, so it must resolve just " +
+                "like a bare literal length would",
+        )
+    }
+
+    @Test
+    fun testArrayLengthNullForUnaryAndCastExpressions() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        // Neither a unary operator (`-1`) nor a cast (`(int)4`) is a Literal or arithmetic over
+        // Literals, so both must be left null rather than guessed at -- documented as a known gap
+        // in isLiteralOrArithmeticOverLiterals, not silently mishandled.
+        val negated = assertNotNull(result.variables["negated"])
+        val negatedType = negated.type as? PointerType
+        assertNotNull(negatedType, "expected negated's type to be a PointerType")
+        assertEquals(null, negatedType.arrayLength)
+
+        val casted = assertNotNull(result.variables["casted"])
+        val castedType = casted.type as? PointerType
+        assertNotNull(castedType, "expected casted's type to be a PointerType")
+        assertEquals(null, castedType.arrayLength)
+    }
+
+    @Test
+    fun testArrayLengthOnStructField() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val s = assertNotNull(result.records["S"])
+        val field = assertNotNull(s.fields["field"])
+        val fieldType = field.type as? PointerType
+        assertNotNull(fieldType, "expected field's type to be a PointerType")
+        assertEquals(8, (fieldType.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt())
+    }
+
+    @Test
+    fun testArrayLengthOnMultiDimensionalArray() {
+        val file = File("src/test/resources/fixed-size-array.cpp")
+        val result =
+            analyze(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<CPPLanguage>()
+            }
+
+        val multi = assertNotNull(result.variables["multi"])
+        val outer = multi.type as? PointerType
+        assertNotNull(outer, "expected multi's type to be a PointerType")
+        val inner = outer.elementType as? PointerType
+        assertNotNull(inner, "expected multi's element type to be a PointerType too")
+
+        // Both dimensions should have a resolvable length; which nesting level holds which of the
+        // declared `[2][3]` isn't asserted here (an implementation detail of how the frontend
+        // nests multiple array modifiers), only that both are present and resolvable.
+        val outerLength = (outer.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt()
+        val innerLength = (inner.arrayLength?.evaluate(SizeEvaluator()) as? Number)?.toInt()
+        assertNotNull(outerLength, "expected the outer array dimension to have a resolvable length")
+        assertNotNull(innerLength, "expected the inner array dimension to have a resolvable length")
+        assertEquals(setOf(2, 3), setOf(outerLength, innerLength))
     }
 }

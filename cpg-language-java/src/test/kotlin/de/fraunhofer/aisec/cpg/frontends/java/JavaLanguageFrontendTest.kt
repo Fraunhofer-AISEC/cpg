@@ -34,6 +34,7 @@ import de.fraunhofer.aisec.cpg.graph.Annotation
 import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.expressions.*
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType
+import de.fraunhofer.aisec.cpg.graph.types.UnknownType
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.sarif.Region
 import de.fraunhofer.aisec.cpg.test.*
@@ -44,6 +45,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.stream.Collectors
 import kotlin.test.*
+import org.junit.jupiter.api.io.TempDir
 
 internal class JavaLanguageFrontendTest : BaseTest() {
     @Test
@@ -437,6 +439,135 @@ internal class JavaLanguageFrontendTest : BaseTest() {
     }
 
     @Test
+    fun testSwitchExpressions() {
+        val file = File("src/test/resources/cfg/SwitchExpressions.java")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+        assertSwitchExpression(assertNotNull(tu.methods["decode"]))
+        assertArrowSwitchStatement(assertNotNull(tu.methods["run"]))
+        assertSwitchExpressionWithExplicitYield(assertNotNull(tu.methods["decodeWithYield"]))
+    }
+
+    @Test
+    fun testExhaustiveSwitchExpressionWithoutDefault() {
+        val file = File("src/test/resources/cfg/SwitchExpressions.java")
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), file.parentFile.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+        val method = assertNotNull(tu.methods["exhaustiveEnum"])
+        val switch = method.switches.single()
+        assertTrue(switch.usedAsExpression)
+        assertTrue(switch.allChildren<Default>().isEmpty())
+
+        // The selector only leads to the cases, there is no edge for "no case matched"
+        val cases = switch.allChildren<Case>().toList()
+        assertEquals(2, cases.size)
+        val selectorNext = assertNotNull(switch.selector).nextEOG.toSet<Node>()
+        assertEquals<Set<Node?>>(cases.map { it.caseExpression }.toSet(), selectorNext)
+        assertFalse(switch in selectorNext)
+
+        // Every arm yields and thereby reaches the switch, which continues with the next statement
+        val yields = switch.allChildren<Break>().toList()
+        assertEquals(2, yields.size)
+        assertTrue(yields.all { it.nextEOG == listOf<Node>(switch) })
+        assertTrue(switch.nextEOG.isNotEmpty())
+    }
+
+    private fun assertSwitchExpression(method: Method) {
+        val switch = assertIs<Switch>(method.allChildren<Return>().single().returnValue)
+        assertTrue(switch.usedAsExpression)
+        assertEquals(method.primitiveType("int"), switch.type)
+        assertLocalName("operation", assertIs<Reference>(switch.selector))
+        assertEquals(Region(28, 16, 33, 10), switch.location?.region)
+        assertEquals(
+            listOf(1, 2, 3),
+            switch.allChildren<Case>().map { assertIs<Literal<*>>(it.caseExpression).value },
+        )
+        assertEquals(Region(29, 13, 29, 22), switch.allChildren<Case>().first().location?.region)
+        assertEquals(
+            Region(32, 13, 32, 23),
+            switch.allChildren<Default>().single().location?.region,
+        )
+        val yields = switch.allChildren<Break>()
+        assertEquals(4, yields.size)
+        assertTrue(yields.all { it.isYield && it.isImplicit })
+        assertEquals(
+            setOf("rotateLeft", "reverse", "bitCount"),
+            yields.mapNotNull { it.expr as? Call }.map { it.name.localName }.toSet(),
+        )
+        assertLocalName("value", assertIs<Reference>(yields.last().expr))
+    }
+
+    private fun assertArrowSwitchStatement(method: Method) {
+        val switch = method.switches.single()
+        assertFalse(switch.usedAsExpression)
+        val statements = assertIs<Block>(switch.statement).statements
+        val call = statements.filterIsInstance<Call>().single()
+        val block = statements.filterIsInstance<Block>().single()
+        for (arm in listOf(call, block)) {
+            val exit = assertIs<Break>(statements.getOrNull(statements.indexOf(arm) + 1))
+            assertTrue(exit.isImplicit)
+            assertFalse(exit.isYield)
+            assertNull(exit.expr)
+        }
+        assertEquals(3, statements.filterIsInstance<Case>().size)
+        assertEquals(1, statements.filterIsInstance<Default>().size)
+        val throwingArm = statements.filterIsInstance<Throw>().single()
+        assertFalse(statements.getOrNull(statements.indexOf(throwingArm) + 1) is Break)
+    }
+
+    private fun assertSwitchExpressionWithExplicitYield(method: Method) {
+        val switch = assertIs<Switch>(method.allChildren<Return>().single().returnValue)
+        assertEquals(2, switch.allChildren<Case>().size)
+        val yield = switch.allChildren<While>().single().allChildren<Break>().single()
+        assertTrue(yield.isYield)
+        assertFalse(yield.isImplicit)
+        assertEquals("yield Integer.reverse(value);", yield.code)
+        assertLocalName("reverse", assertIs<Call>(yield.expr))
+        assertEquals(1, switch.allChildren<Throw>().size)
+    }
+
+    @Test
+    fun testUnresolvableExpressionTypes(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Unresolved.java"),
+                """
+                import a.Missing;
+                class Unresolved {
+                    void run(boolean flag, int x) {
+                        var imported = flag ? new Missing() : new Missing();
+                        var unknown = flag ? unknownName : unknownName;
+                        var importedSwitch = switch (x) {
+                            case 1 -> new Missing();
+                            default -> new Missing();
+                        };
+                        var unknownSwitch = switch (x) {
+                            case 1 -> unknownName;
+                            default -> unknownName;
+                        };
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val (imported, unknown) = tu.allChildren<Conditional>()
+        val (importedSwitch, unknownSwitch) = tu.switches
+        assertEquals("a.Missing", imported.type.name.toString())
+        assertEquals("a.Missing", importedSwitch.type.name.toString())
+        assertIs<UnknownType>(unknown.type)
+        assertIs<UnknownType>(unknownSwitch.type)
+    }
+
+    @Test
     fun testCast() {
         val file = File("src/test/resources/components/CastExpr.java")
         val declaration =
@@ -603,6 +734,131 @@ internal class JavaLanguageFrontendTest : BaseTest() {
         val path = Path.of(location.artifactLocation.uri)
         assertEquals("FieldAccess.java", path.fileName.toString())
         assertEquals(Region(7, 3, 10, 4), location.region)
+    }
+
+    @Test
+    fun testExplicitConstructorInvocationLocations(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Square.java"),
+                """
+                class Shape {
+                    Shape(int width, int height) {}
+                }
+                class Square extends Shape {
+                    Square(int size) {
+                        super(size, size);
+                    }
+                    Square() {
+                        this(1);
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val calls = tu.allChildren<Construction>()
+        assertEquals(2, calls.size)
+        assertEquals(
+            mapOf("super(size, size);" to Region(6, 9, 6, 27), "this(1);" to Region(9, 9, 9, 17)),
+            calls.associate { assertNotNull(it.code) to assertNotNull(it.location).region },
+        )
+        assertTrue(calls.all { it.location?.artifactLocation?.uri == file.toUri() })
+    }
+
+    @Test
+    fun testEnumConstantConstructorLocations(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Enums.java"),
+                """
+                import java.util.function.IntUnaryOperator;
+                enum Direction {
+                    UP(0, -1), DOWN(0, /* down */ (1));
+                    Direction(int dx, int dy) {}
+                }
+                enum Operation {
+                    NEGATE(value -> {
+                        return -value;
+                    });
+                    Operation(IntUnaryOperator function) {}
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val calls = tu.allChildren<EnumConstant>().map { assertIs<Construction>(it.initializer) }
+        assertEquals(3, calls.size)
+        assertEquals(
+            mapOf(
+                "(0, -1)" to Region(3, 7, 3, 14),
+                "(0, /* down */ (1))" to Region(3, 20, 3, 39),
+                "(value -> {\n        return -value;\n    })" to Region(7, 11, 9, 7),
+            ),
+            calls.associate { assertNotNull(it.code) to assertNotNull(it.location).region },
+        )
+        assertTrue(calls.all { it.location?.artifactLocation?.uri == file.toUri() })
+    }
+
+    @Test
+    fun testConstructorLocationsWithoutCodeInNodes(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Direction.java"),
+                """
+                enum Direction {
+                    UP(1);
+                    Direction(int dy) {}
+                    Direction() {
+                        this(1);
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+                it.codeInNodes(false)
+            }
+
+        val calls = tu.allChildren<Construction>()
+        assertEquals(
+            setOf(Region(2, 7, 2, 10), Region(5, 9, 5, 17)),
+            calls.map { assertNotNull(it.location).region }.toSet(),
+        )
+        calls.forEach { assertNull(it.code) }
+    }
+
+    @Test
+    fun testEnumConstantLocationIgnoresParenthesesInComments(@TempDir directory: Path) {
+        val file =
+            Files.writeString(
+                directory.resolve("Direction.java"),
+                """
+                enum Direction {
+                    UP /* ( */ (1 /* ) */);
+                    Direction(int dy) {}
+                }
+                """
+                    .trimIndent(),
+            )
+        val tu =
+            analyzeAndGetFirstTU(listOf(file.toFile()), directory, false) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val call = assertNotNull(tu.allChildren<Construction>().singleOrNull())
+        assertEquals("(1 /* ) */)", call.code)
+        assertEquals(Region(2, 16, 2, 27), call.location?.region)
     }
 
     @Test
@@ -994,5 +1250,28 @@ internal class JavaLanguageFrontendTest : BaseTest() {
         assertNotNull(mainMethod.parameters["args"])
         assertNotNull(mainMethod.bodyOrNull<DeclarationStatement>(0))
         assertNotNull(mainMethod.bodyOrNull<DeclarationStatement>(1))
+    }
+
+    @Test
+    fun testDecrementInConditionAccess() {
+        val tempDir =
+            Files.createTempDirectory("cpg-java-unary-access").toFile().apply { deleteOnExit() }
+        val file = File(tempDir, "A.java")
+        file.writeText("class A { void f(int t) { while (t-- > 0) {} } }")
+
+        val tu =
+            analyzeAndGetFirstTU(listOf(file), tempDir.toPath(), true) {
+                it.registerLanguage<JavaLanguage>()
+            }
+
+        val method = tu.records["A"]?.methods["f"]
+        assertNotNull(method)
+
+        val whileStmt = method.whileLoops.firstOrNull()
+        assertNotNull(whileStmt)
+
+        val ref = whileStmt.condition?.refs["t"]
+        assertNotNull(ref)
+        assertEquals(AccessValues.READWRITE, ref.access)
     }
 }
