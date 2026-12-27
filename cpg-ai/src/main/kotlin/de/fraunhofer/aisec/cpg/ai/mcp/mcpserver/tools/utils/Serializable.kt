@@ -96,8 +96,7 @@ data class TypeInfo(val name: String) {
 }
 
 /**
- * A parameter of a [FunctionInfo]. Its [nodeId] lets the model tag the parameter or refer to it,
- * e.g. in a `NodeReference` property of a concept or operation.
+ * A parameter of a [FunctionInfo].
  */
 @Serializable
 data class ParameterInfo(
