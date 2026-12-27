@@ -38,7 +38,7 @@ import org.junit.jupiter.api.io.TempDir
 
 class FunctionInfoTest {
     @Test
-    fun parametersCarryTheirNodeIds(@TempDir dir: Path) {
+    fun testParametersCarryTheirNodeIds(@TempDir dir: Path) {
         val source = dir.resolve("main.c")
         source.writeText("int store(char *data, int size) { return size; }")
         val result =
