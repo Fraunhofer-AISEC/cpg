@@ -95,9 +95,7 @@ data class TypeInfo(val name: String) {
     constructor(type: Type) : this(type.name.toString())
 }
 
-/**
- * A parameter of a [FunctionInfo].
- */
+/** A parameter of a [FunctionInfo]. */
 @Serializable
 data class ParameterInfo(
     val nodeId: String,
