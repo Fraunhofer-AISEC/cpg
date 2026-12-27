@@ -49,7 +49,6 @@ class FunctionInfoTest {
 
         val parameters = FunctionInfo(store).parameters
 
-        // The model can refer to a parameter, e.g. as the data a concept is about, by its id
         assertEquals(listOf("data", "size"), parameters.map { it.name })
         parameters.zip(store.parameters).forEach { (info, parameter) ->
             assertSame(parameter, session.findNodeById(info.nodeId))
