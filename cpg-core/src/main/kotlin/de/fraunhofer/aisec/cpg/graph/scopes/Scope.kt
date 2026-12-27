@@ -101,7 +101,6 @@ enum class SymbolFilter : (Declaration) -> Boolean {
  * Represent semantic scopes in the language. Depending on the language scopes can have visibility
  * restriction and can act as namespaces to avoid name collisions.
  */
-@Suppress("CONTEXT_RECEIVERS_DEPRECATED")
 sealed class Scope(
     @Relationship(value = "SCOPE", direction = Relationship.Direction.INCOMING)
     @JsonBackReference

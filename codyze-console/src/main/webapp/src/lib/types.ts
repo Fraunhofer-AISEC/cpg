@@ -7,6 +7,8 @@ export interface AnalysisResultJSON {
   includeDir: string;
   findings: FindingsJSON[];
   requirementCategories: RequirementsCategoryJSON[];
+  /** The fully qualified names of the passes the analysis ran */
+  registeredPasses: string[];
 }
 
 export interface AnalysisProjectJSON {
@@ -61,6 +63,12 @@ export interface NodeJSON {
   nextDFG: EdgeJSON[];
   translationUnitId?: string;
   componentName?: string;
+  /** Whether the node was inferred by the analysis instead of being parsed from source code */
+  isInferred?: boolean;
+  /** Whether the node is not written in the source code, e.g. an implicit cast */
+  isImplicit?: boolean;
+  /** For a node with a type: the name of its type */
+  typeName?: string | null;
 }
 
 export interface EdgeJSON {
@@ -70,12 +78,103 @@ export interface EdgeJSON {
   end: string;
 }
 
+/** A node that is related to the node it was listed for, e.g. a neighbour in the dataflow. */
+export interface RelatedNodeJSON {
+  node: NodeJSON;
+  /** How the node relates to the listed node, e.g. the granularity of a dataflow */
+  label: string | null;
+}
+
+/** A range of code selected by the user, e.g. to ask the agent about it. */
+export interface CodeSelection {
+  unitId: string;
+  /** The name of the file */
+  fileName: string;
+  text: string;
+  startLine: number;
+  /** 1-based, like the columns of the nodes */
+  startColumn: number;
+  endLine: number;
+  /** 1-based and exclusive */
+  endColumn: number;
+  /** The innermost node containing the whole selection, if there is one */
+  node: NodeJSON | null;
+}
+
+/** How much a diagnostic matters, see `DiagnosticSeverity`. */
+export type DiagnosticSeverity = 'WARNING' | 'INFO';
+
+/** What a diagnostic is about. */
+export type DiagnosticKind = 'UNRESOLVED_CALL' | 'ANALYSIS_PROBLEM' | 'EXTERNAL_CODE';
+
+/**
+ * A place where the analysis is incomplete or uncertain, or where it ends, that some evidence of
+ * the agent relies on.
+ */
+export interface EvidenceDiagnosticJSON {
+  kind: DiagnosticKind;
+  severity: DiagnosticSeverity;
+  /** The node with the diagnostic, e.g. the unresolved call */
+  location: NodeJSON;
+  /** What the evidence relies on, phrased to follow "relies on" */
+  reason: string;
+  /** The IDs of the evidence nodes that rely on [location] */
+  evidence: string[];
+}
+
+/** A function together with its key figures, see `.../translation-unit/{id}/functions`. */
+export interface FunctionCallStatsJSON {
+  function: NodeJSON;
+  callers: number;
+  callees: number;
+  externalCalls: number;
+  unresolvedCalls: number;
+}
+
+/** How well the analysis knows the target of a call. */
+export type CallStatus = 'RESOLVED' | 'EXTERNAL' | 'UNRESOLVED';
+
+/** A call and how well the analysis knows its target, see `.../translation-unit/{id}/calls`. */
+export interface CallSiteJSON {
+  call: NodeJSON;
+  /** The expression naming the target (e.g. `fopen` in `fopen(path, "r")`), if it has a location */
+  callee?: NodeJSON;
+  status: CallStatus;
+}
+
+/** A concept or operation, see `.../translation-unit/{id}/overlays`. */
+export interface OverlayJSON {
+  overlay: NodeJSON;
+  underlyingNode?: NodeJSON;
+  /** For an operation: the concept it belongs to */
+  concept?: NodeJSON;
+}
+
+/** Everything the backend knows about a single node, see `GET /api/nodes/{id}`. */
+export interface NodeDetailsJSON {
+  node: NodeJSON;
+  enclosingFunction?: NodeJSON;
+  overlays: OverlayJSON[];
+  callTargets: NodeJSON[];
+  callers: NodeJSON[];
+  callees: NodeJSON[];
+  dataflowFrom: RelatedNodeJSON[];
+  dataflowTo: RelatedNodeJSON[];
+  warnings: string[];
+  /** The number of nodes of each list before the backend limited it */
+  callTargetCount: number;
+  callerCount: number;
+  calleeCount: number;
+  dataflowFromCount: number;
+  dataflowToCount: number;
+}
+
 // MCP capabilities
 export interface McpToolInfo {
   name: string;
   description?: string;
   inputSchema?: {
-    properties?: Record<string, any>;
+    properties?: Record<string, unknown>;
     required?: string[];
   };
 }
@@ -136,7 +235,7 @@ export interface LLMMessage {
 export interface ToolResult {
   toolName?: string;
   args?: Record<string, unknown>;
-  content: any;
+  content: unknown;
   isError?: boolean;
 }
 
@@ -147,6 +246,8 @@ export interface ChatMessage {
   contentType?: 'text' | 'tool-result';
   toolResult?: ToolResult;
   reasoning?: string;
+  /** For user messages: the selected code the question refers to, which is sent along with it */
+  context?: string;
   timestamp: Date;
 }
 
@@ -255,12 +356,7 @@ export interface ConstructorInfo {
 
 // QueryTree status determination and styling
 export type QueryTreeStatus =
-  | 'FULFILLED'
-  | 'NOT_FULFILLED'
-  | 'REJECTED'
-  | 'UNDECIDED'
-  | 'NOT_YET_EVALUATED'
-  | 'NON_BOOLEAN';
+  'FULFILLED' | 'NOT_FULFILLED' | 'REJECTED' | 'UNDECIDED' | 'NOT_YET_EVALUATED' | 'NON_BOOLEAN';
 
 export interface QueryTreeStatusConfig {
   bgColor: string;
@@ -378,4 +474,70 @@ export function getNodeLocation(
   }
 
   return baseUrl;
+}
+
+/** In which direction the program dependence graph is followed from a node (`SliceDirection`). */
+export type SliceDirection = 'BACKWARD' | 'FORWARD';
+
+/** The kind of a dependence (`DependenceType` of the CPG). */
+export type DependenceType = 'DATA' | 'CONTROL';
+
+export type StatementKind = 'STATEMENT' | 'BRANCH' | 'STUB';
+
+/**
+ * A statement of a graph of statements (`StatementJSON`): the nodes of a slice grouped by the
+ * statement that contains them. Its ID, code and start line are those of `node`.
+ */
+export interface StatementJSON {
+  kind: StatementKind;
+  node: NodeJSON;
+  /** The last line of the statement; for an if or a loop the last line of its header */
+  endLine: number;
+  /** The hops from the root of the slice */
+  depth: number;
+  /** The statements further away that are not part of the slice, to offer expanding it */
+  hiddenStatements: number;
+  concept: boolean;
+  unresolved: boolean;
+  /** A call to code that is not analysed; for a stub: the code is not part of the analysis */
+  external: boolean;
+  warning: boolean;
+}
+
+/** A dependence between two statements, by the IDs of their nodes (`StatementDependenceJSON`). */
+export interface StatementDependenceJSON {
+  from: string;
+  to: string;
+  kind: DependenceType;
+  /** The variable of a data dependence, or `true`/`false` for a control dependence */
+  label: string | null;
+  /** The node of the `from` statement the dependence starts at, if it is not the statement itself */
+  fromPart?: NodeJSON | null;
+  /** The node of the `to` statement the dependence ends at, if it is not the statement itself */
+  toPart?: NodeJSON | null;
+}
+
+/** The graph of statements of a slice (`StatementGraphJSON`). */
+export interface StatementGraphJSON {
+  /** The ID of the node of the statement the slice starts from */
+  root: string;
+  direction: SliceDirection;
+  hops: number;
+  function: NodeJSON | null;
+  nodes: StatementJSON[];
+  edges: StatementDependenceJSON[];
+  /** The number of distinct statements one hop further away that are not shown */
+  hiddenStatements: number;
+  truncated: boolean;
+}
+
+/**
+ * How many statements around a statement affect it or are affected by it, and how many places
+ * outside of its function its slice leads to in each direction.
+ */
+export interface SliceCountsJSON {
+  backward: number;
+  forward: number;
+  backwardOutside: number;
+  forwardOutside: number;
 }

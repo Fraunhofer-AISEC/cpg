@@ -28,7 +28,11 @@ package de.fraunhofer.aisec.cpg.serialization
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.component
 import de.fraunhofer.aisec.cpg.graph.edges.Edge
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
+import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.translationUnit
+import de.fraunhofer.aisec.cpg.graph.types.HasType
+import de.fraunhofer.aisec.cpg.graph.types.Type
 import kotlin.uuid.Uuid
 import kotlinx.serialization.*
 import kotlinx.serialization.descriptors.*
@@ -59,7 +63,14 @@ data class EdgeJSON(
     @Serializable(with = UuidSerializer::class) var end: Uuid,
 )
 
-/** JSON data class for a [Node]. */
+/**
+ * JSON data class for a [Node].
+ *
+ * @property isInferred Whether the node was inferred by the analysis instead of being parsed from
+ *   source code, see [Node.isInferred].
+ * @property isImplicit Whether the node is not written in the source code, see [Node.isImplicit].
+ * @property typeName For a node with a type: the name of its type, see [Type.typeName].
+ */
 @Serializable
 data class NodeJSON(
     @Serializable(with = UuidSerializer::class) val id: Uuid,
@@ -76,10 +87,20 @@ data class NodeJSON(
     @Serializable(with = UuidSerializer::class) val translationUnitId: Uuid? = null,
     val componentName: String? = null,
     val fileName: String? = null,
+    val isInferred: Boolean = false,
+    val isImplicit: Boolean = false,
+    val typeName: String? = null,
 )
 
-/** Converts a [Node] into its JSON representation. */
-fun Node.toJSON(noEdges: Boolean = false): NodeJSON {
+/**
+ * Converts a [Node] into its JSON representation.
+ *
+ * @param noEdges Whether to omit the DFG edges of the node.
+ * @param maxCodeLength If set, [NodeJSON.code] only contains the first line of the code (trimmed),
+ *   shortened to this many characters followed by `…`. This keeps the JSON small when nodes are
+ *   only referenced, e.g. in lists, where the full code of a function would be too much.
+ */
+fun Node.toJSON(noEdges: Boolean = false, maxCodeLength: Int? = null): NodeJSON {
     return NodeJSON(
         id = this.id,
         type = this.javaClass.simpleName,
@@ -87,7 +108,8 @@ fun Node.toJSON(noEdges: Boolean = false): NodeJSON {
         startColumn = location?.region?.startColumn ?: -1,
         endLine = location?.region?.endLine ?: -1,
         endColumn = location?.region?.endColumn ?: -1,
-        code = this.code ?: "",
+        code =
+            (this.code ?: "").let { if (maxCodeLength != null) it.snippet(maxCodeLength) else it },
         name = this.name.toString(),
         fileName =
             this.location?.artifactLocation?.uri?.let { uri ->
@@ -103,7 +125,26 @@ fun Node.toJSON(noEdges: Boolean = false): NodeJSON {
         nextDFG = if (noEdges) emptyList() else this.nextDFGEdges.map { it.toJSON() },
         translationUnitId = this.translationUnit?.id,
         componentName = this.component?.name?.toString(),
+        isInferred = this.isInferred,
+        isImplicit = this.isImplicit,
+        typeName = (this as? HasType)?.type?.typeName,
     )
+}
+
+/** Upper bound for the code of a node that is only referenced, see [toRefJSON]. */
+private const val MAX_SNIPPET_LENGTH = 120
+
+/**
+ * This node as [NodeJSON] for a reference to it, e.g. in a list: without its DFG edges and with
+ * only the first line of its code, so that hub nodes and large functions do not blow up the
+ * response.
+ */
+fun Node.toRefJSON(): NodeJSON = toJSON(noEdges = true, maxCodeLength = MAX_SNIPPET_LENGTH)
+
+/** The first line of this code, trimmed and shortened to at most [maxLength] characters. */
+private fun String.snippet(maxLength: Int): String {
+    val firstLine = lineSequence().firstOrNull()?.trim().orEmpty()
+    return if (firstLine.length > maxLength) firstLine.take(maxLength) + "…" else firstLine
 }
 
 /** Converts an [Edge] into its JSON representation. */
@@ -114,3 +155,91 @@ fun Edge<*>.toJSON(): EdgeJSON {
         end = this.end.id,
     )
 }
+
+/** How well the analysis knows what a [Call] does. */
+enum class CallStatus {
+    /**
+     * At least one target has a body, i.e., is part of the analysed code. For a declaration, the
+     * body of its definition counts, e.g. of a function declared in a header and defined in another
+     * file.
+     */
+    RESOLVED,
+    /**
+     * The targets are known, but none of them has a body, e.g. functions that are only declared in
+     * a header or a library, or that were inferred by the analysis.
+     */
+    EXTERNAL,
+    /** No target could be determined at all. */
+    UNRESOLVED,
+}
+
+/**
+ * How well the analysis knows the targets of this call, see [CallStatus].
+ *
+ * A single target with a body is enough for [CallStatus.RESOLVED], since the targets of a virtual
+ * call can include declarations without a body (e.g. a pure virtual method) next to its overrides.
+ */
+val Call.status: CallStatus
+    get() =
+        when {
+            invokes.isEmpty() -> CallStatus.UNRESOLVED
+            invokes.none { (it.definition ?: it).hasBody() } -> CallStatus.EXTERNAL
+            else -> CallStatus.RESOLVED
+        }
+
+/** In which direction the program dependence graph is followed from a node. */
+enum class SliceDirection {
+    /** To what the node depends on, i.e. what affects it. */
+    BACKWARD,
+    /** To what depends on the node, i.e. what it affects. */
+    FORWARD,
+}
+
+/**
+ * JSON data class for a [SliceDependence]: a dependence between two nodes of a slice, by their IDs.
+ *
+ * @property from The ID of the node that is depended on.
+ * @property to The ID of the node that depends on [from].
+ * @property type Whether it is a data or a control dependence.
+ * @property variable The local name of [SliceDependence.variable].
+ * @property branch See [SliceDependence.branch].
+ * @property through For a summary of a dependence through a called function, the ID of the call
+ *   (see [SliceDependence.through]).
+ */
+@Serializable
+data class SliceDependenceJSON(
+    @Serializable(with = UuidSerializer::class) val from: Uuid,
+    @Serializable(with = UuidSerializer::class) val to: Uuid,
+    val type: DependenceType,
+    val variable: String? = null,
+    val branch: Boolean? = null,
+    @Serializable(with = UuidSerializer::class) val through: Uuid? = null,
+)
+
+/**
+ * JSON data class for a [Slice]: its nodes as references and the dependences between them. The
+ * properties are those of [Slice], with nodes as [NodeJSON] and node IDs where only the identity is
+ * needed.
+ *
+ * @property root The ID of the node the slice was computed for.
+ * @property criterion The IDs of the nodes the slice starts from (see [Slice.criterion]).
+ * @property direction Whether the slice follows what [root] depends on or what depends on it.
+ * @property function The function the slice is limited to, or `null` (see [Slice.function]).
+ * @property nodes The nodes of the [function] in the slice.
+ * @property calleeNodes See [Slice.calleeNodes].
+ * @property boundary See [Slice.boundary].
+ * @property dependences The dependences between the nodes of the slice.
+ * @property truncated See [Slice.truncated].
+ */
+@Serializable
+data class SliceJSON(
+    @Serializable(with = UuidSerializer::class) val root: Uuid,
+    val criterion: List<@Serializable(with = UuidSerializer::class) Uuid>,
+    val direction: SliceDirection,
+    val function: NodeJSON?,
+    val nodes: List<NodeJSON>,
+    val calleeNodes: List<NodeJSON>,
+    val boundary: List<NodeJSON>,
+    val dependences: List<SliceDependenceJSON>,
+    val truncated: Boolean,
+)

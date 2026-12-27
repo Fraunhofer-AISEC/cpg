@@ -2040,17 +2040,19 @@ fun Node.isNullCheck(refersTo: Declaration?): Boolean {
         }
 
         // If we already operate on the innermost BinaryOperator, let's see if it does a
-        // NULL check on our variable
+        // NULL check on our variable.
+        val rhsLit = operator.rhs as? Literal<*>
+        val lhsLit = operator.lhs as? Literal<*>
         if (
             ((operator.rhs.name.localName == "NULL" ||
-                (operator.rhs as? Literal<*>)?.value == 0 ||
+                (rhsLit != null && (rhsLit.value == 0 || rhsLit.value == null)) ||
                 // Hack for now until the CPG correctly parses '\0'
-                (operator.rhs as? Literal<*>)?.value == '\\') &&
+                (rhsLit != null && rhsLit.value == '\\')) &&
                 (operator.lhs as? Reference)?.refersTo == refersTo) ||
                 // the same for the other way round
-                (((operator.lhs as? Literal<*>)?.value == '\\' ||
+                (((lhsLit != null && lhsLit.value == '\\') ||
                     operator.lhs.name.localName == "NULL" ||
-                    (operator.lhs as? Literal<*>)?.value == 0) &&
+                    (lhsLit != null && (lhsLit.value == 0 || lhsLit.value == null))) &&
                     (operator.lhs as? Reference)?.refersTo == refersTo)
         ) {
             operatorPassedCheck = true

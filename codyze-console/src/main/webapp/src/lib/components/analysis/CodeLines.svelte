@@ -20,6 +20,16 @@
     charWidth: number;
     offsetTop: number;
     offsetLeft: number;
+    /** The font size of the code in rem */
+    fontSize?: number;
+    /** The space between the line numbers and the code in rem, e.g. for a lane of the gutter */
+    gutterPadding?: number;
+    /** The lines of the selection (1-based, inclusive): tinted, with emphasized line numbers */
+    selection?: { first: number; last: number } | null;
+    /** The lines of a slice of the dependence graph (1-based): tinted, with a bar at the gutter */
+    sliceLines?: number[];
+    /** The lines of the statement hovered in the dependence graph, tinted more strongly */
+    sliceHover?: { first: number; last: number } | null;
   }
 
   let {
@@ -31,8 +41,29 @@
     lineHeight,
     charWidth,
     offsetTop,
-    offsetLeft
+    offsetLeft,
+    fontSize = 1,
+    gutterPadding = 0.75,
+    selection = null,
+    sliceLines = [],
+    sliceHover = null
   }: Props = $props();
+
+  const isSelected = (line: number) =>
+    !!selection && line >= selection.first && line <= selection.last;
+
+  const inSlice = $derived(new Set(sliceLines));
+
+  // Contiguous runs of the lines of the slice
+  const sliceRanges = $derived.by(() => {
+    const ranges: { first: number; last: number }[] = [];
+    for (const line of [...inSlice].sort((a, b) => a - b)) {
+      const previous = ranges.at(-1);
+      if (previous && previous.last === line - 1) previous.last = line;
+      else ranges.push({ first: line, last: line });
+    }
+    return ranges;
+  });
 
   const lines = $derived(splitHighlightedLines(highlighted));
   const visibleLines = $derived(lines.slice(start, end));
@@ -59,7 +90,8 @@
 </script>
 
 <div
-  class="hljs relative text-base"
+  class="hljs relative min-w-full"
+  style:font-size="{fontSize}rem"
   style:height="{2 * offsetTop + lines.length * lineHeight}rem"
   style:width="{codeStart + maxColumns * charWidth + 2}rem"
 >
@@ -72,20 +104,58 @@
     ></div>
   {/each}
 
+  {#each sliceRanges as range (range.first)}
+    <div
+      class="pointer-events-none absolute right-0 left-0"
+      style:top="{offsetTop + (range.first - 1) * lineHeight}rem"
+      style:height="{(range.last - range.first + 1) * lineHeight}rem"
+      style:background-color="rgba(99, 133, 203, 0.08)"
+    ></div>
+  {/each}
+
+  {#if sliceHover}
+    <div
+      class="pointer-events-none absolute right-0 left-0"
+      style:top="{offsetTop + (sliceHover.first - 1) * lineHeight}rem"
+      style:height="{(sliceHover.last - sliceHover.first + 1) * lineHeight}rem"
+      style:background-color="rgba(99, 133, 203, 0.18)"
+    ></div>
+  {/if}
+
+  {#if selection}
+    <div
+      class="pointer-events-none absolute right-0 left-0 bg-blue-600/5"
+      style:top="{offsetTop + (selection.first - 1) * lineHeight}rem"
+      style:height="{(selection.last - selection.first + 1) * lineHeight}rem"
+    ></div>
+  {/if}
+
   {#each visibleLines as line, i (start + i)}
+    {@const selected = isSelected(start + i + 1)}
     <div
       class="absolute right-0 left-0 flex whitespace-pre"
+      data-line={start + i + 1}
       style:top="{offsetTop + (start + i) * lineHeight}rem"
       style:height="{lineHeight}rem"
       style:line-height="{lineHeight}rem"
     >
+      <!-- The line numbers of the selection are tinted like their lines (blue-600 at 5% on white) -->
       <span
-        class="sticky left-0 z-[25] shrink-0 bg-white pr-3 text-right text-gray-400 select-none"
+        class="sticky left-0 z-[25] shrink-0 text-right select-none {selected
+          ? 'bg-[#f4f7fe] font-semibold text-blue-600'
+          : inSlice.has(start + i + 1)
+            ? 'bg-[#f1f5fb] text-gray-500'
+            : 'bg-white text-gray-400'} {inSlice.has(start + i + 1)
+          ? 'shadow-[inset_3px_0_0_#a9c1ec]'
+          : ''}"
         style:width="{codeStart}rem"
+        style:padding-right="{gutterPadding}rem"
       >
         {start + i + 1}
       </span>
-      <span>{@html line}</span>
+      <!-- The HTML of the syntax highlighter, which escapes the code -->
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+      <span data-code>{@html line}</span>
     </div>
   {/each}
 </div>

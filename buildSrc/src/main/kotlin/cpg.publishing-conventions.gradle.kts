@@ -21,7 +21,7 @@ publishing {
 }
 
 // Only include javadoc if the includeJavadoc property is set to true (required for maven central)
-val includeJavadoc: String? by project
+val includeJavadoc = findProperty("includeJavadoc") as String?
 val javadocJar = if(includeJavadoc.toBoolean()) {
     JavadocJar.Dokka("dokkaGenerateModuleHtml")
 } else {
@@ -32,7 +32,7 @@ val javadocJar = if(includeJavadoc.toBoolean()) {
 mavenPublishing {
     configure(KotlinJvm(
         javadocJar = javadocJar,
-        sourcesJar = true,
+        sourcesJar = SourcesJar.Sources(),
     ))
     coordinates(project.group.toString(), project.name, version.toString())
 
@@ -61,13 +61,13 @@ mavenPublishing {
 }
 
 // Sign the artifacts if the signingRequired property is set to true
-val signingRequired: String? by project
+val signingRequired = findProperty("signingRequired") as String?
 
 signing {
     isRequired = signingRequired.toBoolean()
 
-    val signingInMemoryKey: String? by project
-    val signingInMemoryKeyPassword: String? by project
+    val signingInMemoryKey = findProperty("signingInMemoryKey") as String?
+    val signingInMemoryKeyPassword = findProperty("signingInMemoryKeyPassword") as String?
     useInMemoryPgpKeys(signingInMemoryKey, signingInMemoryKeyPassword)
 
     sign(publishing.publications["maven"])

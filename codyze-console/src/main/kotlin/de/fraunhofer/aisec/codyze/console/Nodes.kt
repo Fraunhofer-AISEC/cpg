@@ -23,8 +23,6 @@
  *                    \______/ \__|       \______/
  *
  */
-@file:Suppress("CONTEXT_RECEIVERS_DEPRECATED")
-
 package de.fraunhofer.aisec.codyze.console
 
 import de.fraunhofer.aisec.codyze.AnalysisProject
@@ -35,7 +33,17 @@ import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.assumptions.Assumption
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
+import de.fraunhofer.aisec.cpg.graph.concepts.Operation
+import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
+import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextIn
+import de.fraunhofer.aisec.cpg.graph.edges.flows.CallingContextOut
+import de.fraunhofer.aisec.cpg.graph.edges.flows.ContextSensitiveDataflow
+import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
+import de.fraunhofer.aisec.cpg.graph.edges.flows.PartialDataflowGranularity
+import de.fraunhofer.aisec.cpg.graph.expressions.Call
+import de.fraunhofer.aisec.cpg.graph.expressions.OperatorCall
 import de.fraunhofer.aisec.cpg.passes.concepts.LoadPersistedConcepts.*
 import de.fraunhofer.aisec.cpg.query.*
 import de.fraunhofer.aisec.cpg.serialization.*
@@ -78,6 +86,9 @@ data class FindingsJSON(
 /**
  * JSON data class for the [AnalysisResult]. It contains a list of components, the total number of
  * nodes, the source directory, and a list of findings.
+ *
+ * @property registeredPasses The fully qualified names of the passes the analysis ran, in their
+ *   order. They include the dependencies of the passes that the project registered.
  */
 @Serializable
 data class AnalysisResultJSON(
@@ -87,6 +98,7 @@ data class AnalysisResultJSON(
     @Transient val analysisResult: AnalysisResult? = null,
     val findings: List<FindingsJSON>,
     val requirementCategories: List<RequirementsCategoryJSON> = emptyList(),
+    val registeredPasses: List<String> = emptyList(),
 )
 
 /**
@@ -278,6 +290,81 @@ data class ConceptRequestJSON(
 /** Request body for the `/api/execute-query` endpoint. */
 @Serializable data class ExecuteQueryRequestJSON(val scriptCode: String)
 
+/**
+ * Upper bound for each list in [NodeDetailsJSON], so that hub nodes do not blow up the response.
+ */
+private const val MAX_RELATED_NODES = 200
+
+/**
+ * A node that is related to the node it was listed for, e.g. a neighbour in the dataflow.
+ *
+ * @property label Describes the relation, if it is not a plain one, e.g. the granularity and
+ *   calling context of a dataflow.
+ */
+@Serializable data class RelatedNodeJSON(val node: NodeJSON, val label: String?)
+
+/**
+ * Everything the console knows about a single node that is relevant when inspecting it: its calls,
+ * its direct dataflows, attached concepts and operations, and where the analysis is uncertain.
+ *
+ * The dataflows only contain the direct neighbours, so that the frontend can expand them lazily
+ * into a tree. Each list holds at most [MAX_RELATED_NODES] nodes; the `…Count` properties have the
+ * number of nodes before this limit, so that the UI can tell that a list is incomplete.
+ *
+ * @property callTargets For a [Call]: the functions it invokes.
+ * @property callers For a [Function]: the calls that invoke it.
+ * @property callees For a [Function]: the calls in its body.
+ * @property warnings Places where the analysis is incomplete or uncertain for this node.
+ */
+@Serializable
+data class NodeDetailsJSON(
+    val node: NodeJSON,
+    val enclosingFunction: NodeJSON?,
+    val overlays: List<OverlayJSON>,
+    val callTargets: List<NodeJSON>,
+    val callers: List<NodeJSON>,
+    val callees: List<NodeJSON>,
+    val dataflowFrom: List<RelatedNodeJSON>,
+    val dataflowTo: List<RelatedNodeJSON>,
+    val warnings: List<String>,
+    val callTargetCount: Int,
+    val callerCount: Int,
+    val calleeCount: Int,
+    val dataflowFromCount: Int,
+    val dataflowToCount: Int,
+)
+
+/** A function together with its key figures. */
+@Serializable
+data class FunctionCallStatsJSON(
+    val function: NodeJSON,
+    val callers: Int,
+    val callees: Int,
+    val externalCalls: Int,
+    val unresolvedCalls: Int,
+)
+
+/**
+ * A call and how well the analysis knows its target.
+ *
+ * @property callee The expression naming the target (e.g. `fopen` in `fopen(path, "r")`), if it has
+ *   a location.
+ */
+@Serializable
+data class CallSiteJSON(val call: NodeJSON, val callee: NodeJSON?, val status: CallStatus)
+
+/**
+ * A concept or operation and the node it is attached to.
+ *
+ * @property concept For an operation: the concept it belongs to. `null` for a concept.
+ */
+@Serializable
+data class OverlayJSON(
+    val overlay: NodeJSON,
+    val underlyingNode: NodeJSON?,
+    val concept: NodeJSON?,
+)
+
 /** Converts a [AnalysisResult] into its JSON representation. */
 fun AnalysisResult.toJSON(): AnalysisResultJSON =
     with(translationResult) {
@@ -289,6 +376,7 @@ fun AnalysisResult.toJSON(): AnalysisResultJSON =
             findings = sarif.runs.flatMap { it.results?.map { it.toJSON() } ?: emptyList() },
             requirementCategories =
                 project.requirementCategoriesToJSON(this@toJSON.requirementsResults),
+            registeredPasses = config.registeredPasses.flatten().mapNotNull { it.qualifiedName },
         )
     }
 
@@ -311,7 +399,14 @@ context(_: ContextProvider)
 fun TranslationUnit.toJSON(): TranslationUnitJSON {
     val localName =
         component?.topLevel()?.let {
-            this.location?.artifactLocation?.uri?.toPath()?.toFile()?.relativeToOrNull(it)
+            // uri.toPath() requires an absolute URI with a scheme (e.g. "file:///...") and throws
+            // IllegalArgumentException("Missing scheme") otherwise - some frontends (e.g. the INI
+            // frontend) populate a relative, scheme-less URI. Fall back to the unqualified name
+            // below rather than crashing the whole analysis over a display-name nicety.
+            runCatching {
+                    this.location?.artifactLocation?.uri?.toPath()?.toFile()?.relativeToOrNull(it)
+                }
+                .getOrNull()
         }
 
     return TranslationUnitJSON(
@@ -536,3 +631,195 @@ fun RequirementBuilder.toJSON(
         queryTree = queryTree?.toJSON(),
     )
 }
+
+/**
+ * Everything relevant to inspect this node, see [NodeDetailsJSON]: its calls, its direct dataflows,
+ * its concepts and operations, and warnings where the analysis is incomplete or uncertain.
+ */
+fun Node.toDetailsJSON(): NodeDetailsJSON {
+    val callTargets = (this as? Call)?.invokes.orEmpty()
+
+    val callers = (this as? Function)?.calledBy.orEmpty()
+    val callees = (this as? Function)?.body?.calls.orEmpty()
+    return NodeDetailsJSON(
+        node = toRefJSON(),
+        enclosingFunction = (this as? Function ?: firstParentOrNull<Function>())?.toRefJSON(),
+        overlays = overlays.mapNotNull { it.toOverlayJSON() },
+        callTargets = callTargets.limited { it.toRefJSON() },
+        callers = callers.limited { it.toRefJSON() },
+        callees = callees.limited { it.toRefJSON() },
+        dataflowFrom =
+            prevDFGEdges.limited { RelatedNodeJSON(it.start.toRefJSON(), it.describe()) },
+        dataflowTo = nextDFGEdges.limited { RelatedNodeJSON(it.end.toRefJSON(), it.describe()) },
+        warnings = diagnostics().map { it.message },
+        callTargetCount = callTargets.size,
+        callerCount = callers.size,
+        calleeCount = callees.size,
+        dataflowFromCount = prevDFGEdges.size,
+        dataflowToCount = nextDFGEdges.size,
+    )
+}
+
+/** Describes the granularity and calling context of a dataflow, if it is not a plain one. */
+private fun Dataflow.describe(): String? {
+    val parts = mutableListOf<String>()
+    (granularity as? PartialDataflowGranularity<*>)?.partialTarget?.let { target ->
+        parts += "partial: ${(target as? Node)?.name ?: target}"
+    }
+    if (this is ContextSensitiveDataflow) {
+        // The contexts in the order of the flow, e.g. out of one call and into the next one
+        for (context in callingContexts) {
+            when (context) {
+                is CallingContextIn -> parts += "into call"
+                is CallingContextOut -> parts += "out of call"
+            }
+        }
+    }
+    return parts.joinToString(", ").ifEmpty { null }
+}
+
+private fun <T, R> Collection<T>.limited(transform: (T) -> R): List<R> =
+    asSequence().take(MAX_RELATED_NODES).map(transform).toList()
+
+/** The functions of this translation unit that have a body, with their key figures. */
+fun TranslationUnit.toFunctionCallStatsJSON(): List<FunctionCallStatsJSON> =
+    functions
+        .filter { !it.isImplicit && it.body != null && it.isInFileOf(this) }
+        .map { function ->
+            // The calls written in the code, like the call sites (see toCallSitesJSON)
+            val statuses =
+                function.body.calls
+                    .filter { it !is OperatorCall && !it.isImplicit }
+                    .map { it.status }
+            FunctionCallStatsJSON(
+                function = function.toRefJSON(),
+                callers = function.calledBy.size,
+                callees = statuses.size,
+                externalCalls = statuses.count { it == CallStatus.EXTERNAL },
+                unresolvedCalls = statuses.count { it == CallStatus.UNRESOLVED },
+            )
+        }
+
+/**
+ * The calls written in this translation unit, with the status of their targets. Operator calls and
+ * implicit calls are left out, since they are not written as calls in the code.
+ */
+fun TranslationUnit.toCallSitesJSON(): List<CallSiteJSON> =
+    nodes
+        .filterIsInstance<Call>()
+        .filter { it !is OperatorCall && !it.isImplicit && it.isInFileOf(this) }
+        .map { call ->
+            CallSiteJSON(
+                call = call.toRefJSON(),
+                callee = call.callee.takeIf { it.location != null }?.toRefJSON(),
+                status = call.status,
+            )
+        }
+
+/** The concepts and operations attached to the nodes of this translation unit. */
+fun TranslationUnit.toOverlaysJSON(): List<OverlayJSON> =
+    nodes
+        .filter { it.isInFileOf(this) }
+        .flatMap { node -> node.overlays.mapNotNull { it.toOverlayJSON() } }
+
+/** This node as [OverlayJSON], or `null` if it is neither a [Concept] nor an [Operation]. */
+fun Node.toOverlayJSON(): OverlayJSON? {
+    if (this !is Concept && this !is Operation) return null
+    return OverlayJSON(
+        overlay = toRefJSON(),
+        underlyingNode = (this as OverlayNode).underlyingNode?.toRefJSON(),
+        concept = (this as? Operation)?.concept?.toRefJSON(),
+    )
+}
+
+/** The kind of a statement of a [StatementGraphJSON]. */
+enum class StatementKind {
+    /** A plain statement. */
+    STATEMENT,
+    /** A statement that branches, i.e. an if, a loop, a switch or a catch clause. */
+    BRANCH,
+    /** Code outside of the function of the slice, in another file or not analysed at all. */
+    STUB,
+}
+
+/**
+ * A statement of a [StatementGraphJSON]: the nodes of a slice grouped by the statement that
+ * contains them (see [enclosingStatement]). Its ID, code and start line are those of [node].
+ *
+ * @property endLine The last line of the statement. For an if, a loop, a switch or a catch clause:
+ *   the last line of its header, without its body.
+ * @property depth The number of hops from the statement of the root of the slice.
+ * @property hiddenStatements The number of statements further away that are not shown because of
+ *   the hop limit, so that the UI can offer to expand it.
+ * @property concept Whether a concept or operation is attached to the statement.
+ * @property unresolved Whether the statement has a call whose target is unknown.
+ * @property external Whether the statement has a call to code that is not analysed. For a stub: the
+ *   code is not part of the analysis at all.
+ * @property warning Whether the analysis could not handle the code of the statement.
+ */
+@Serializable
+data class StatementJSON(
+    val kind: StatementKind,
+    val node: NodeJSON,
+    val endLine: Int,
+    val depth: Int,
+    val hiddenStatements: Int,
+    val concept: Boolean,
+    val unresolved: Boolean,
+    val external: Boolean,
+    val warning: Boolean,
+)
+
+/**
+ * A dependence between two statements of a [StatementGraphJSON], from the statement that is
+ * depended on to the one that depends on it. [from] and [to] are the IDs of their nodes.
+ *
+ * @property label For data dependences the name of the variable, for control dependences `true` or
+ *   `false` for the branch of the condition.
+ * @property fromPart The node of the [from] statement the dependence starts at, if it is not the
+ *   statement itself.
+ * @property toPart The node of the [to] statement the dependence ends at, if it is not the
+ *   statement itself.
+ */
+@Serializable
+data class StatementDependenceJSON(
+    @Serializable(with = UuidSerializer::class) val from: Uuid,
+    @Serializable(with = UuidSerializer::class) val to: Uuid,
+    val kind: DependenceType,
+    val label: String?,
+    val fromPart: NodeJSON? = null,
+    val toPart: NodeJSON? = null,
+)
+
+/**
+ * The graph of statements the console shows for a slice (see [toStatementGraph]).
+ *
+ * @property root The ID of the node of the statement the slice starts from.
+ * @property function The function the slice is limited to.
+ * @property hiddenStatements The number of distinct statements one hop further away that are not
+ *   shown.
+ * @property truncated Whether statements are missing because of an upper bound.
+ */
+@Serializable
+data class StatementGraphJSON(
+    @Serializable(with = UuidSerializer::class) val root: Uuid,
+    val direction: SliceDirection,
+    val hops: Int,
+    val function: NodeJSON?,
+    val nodes: List<StatementJSON>,
+    val edges: List<StatementDependenceJSON>,
+    val hiddenStatements: Int = 0,
+    val truncated: Boolean,
+)
+
+/**
+ * How many statements around a statement affect it ([backward]) or are affected by it ([forward]),
+ * without itself, and how many places outside of its function the slice leads to in each direction.
+ */
+@Serializable
+data class SliceCountsJSON(
+    val backward: Int,
+    val forward: Int,
+    val backwardOutside: Int,
+    val forwardOutside: Int,
+)

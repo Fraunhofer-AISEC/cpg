@@ -29,6 +29,8 @@ import de.fraunhofer.aisec.cpg.ai.ChatRequestJSON
 import de.fraunhofer.aisec.cpg.ai.ChatService
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.listOverlayClasses
+import de.fraunhofer.aisec.cpg.sarif.Region
+import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import io.ktor.http.*
 import io.ktor.server.http.content.*
 import io.ktor.server.request.*
@@ -59,8 +61,30 @@ import kotlinx.serialization.json.JsonObject
  *   for a translation unit.
  * - GET `/api/component/{component_name}/translation-unit/{id}/overlay-nodes`: Retrieves all
  *   overlay nodes for a translation unit.
- * - POST `/api/nodes`: Retrieves the nodes with the given IDs (without DFG edges). Unknown node IDs
- *   are omitted.
+ * - POST `/api/nodes/batch`: Retrieves the nodes with the given IDs (without DFG edges). Unknown
+ *   node IDs are omitted.
+ * - GET `/api/component/{component_name}/translation-unit/{id}/functions`: Retrieves the functions
+ *   of a translation unit with their key figures (callers, callees, external and unresolved calls).
+ * - GET `/api/component/{component_name}/translation-unit/{id}/calls`: Retrieves the calls of a
+ *   translation unit with the status of their targets (resolved, external, unresolved).
+ * - GET `/api/component/{component_name}/translation-unit/{id}/overlays`: Retrieves the concepts
+ *   and operations of a translation unit, with the nodes they are attached to and, for operations,
+ *   their concept. Unlike `overlay-nodes`, which returns the raw overlay nodes (including their DFG
+ *   edges).
+ * - GET `/api/component/{component_name}/overlays`: Retrieves the concepts and operations of all
+ *   translation units of a component.
+ * - GET
+ *   `/api/component/{component_name}/translation-unit/{id}/node-at?line=&column=[&endLine=&endColumn=]`:
+ *   Retrieves the details of the innermost node at the given position, or, with an end position, of
+ *   the innermost node containing the whole range.
+ * - GET `/api/nodes/{id}`: Retrieves the details of a node (calls, direct dataflows, overlays and
+ *   analysis warnings).
+ * - GET `/api/nodes/{id}/pdg?direction=backward|forward&hops=1..3`: Retrieves the slice of the
+ *   program dependence graph around the statement of the node, limited to its function.
+ * - GET `/api/nodes/{id}/slice-counts?hops=1..3`: Retrieves the size of the slice in each
+ *   direction.
+ * - POST `/api/diagnostics`: Retrieves the places where the analysis is incomplete or uncertain
+ *   (unresolved or external calls, analysis problems) that the nodes with the given IDs rely on.
  * - GET `/api/classes/concepts`: Retrieves a list of all available [Concept] classes (as Java class
  *   names).
  * - POST `/api/concept`: Adds a concept node to the current
@@ -176,8 +200,62 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
             call.respond(nodes)
         }
 
+        // The endpoints to get the functions, calls and overlays of a translation unit
+        get("/component/{component_name}/translation-unit/{id}/functions") {
+            respondForTranslationUnit(service::getFunctionCallStats)
+        }
+        get("/component/{component_name}/translation-unit/{id}/calls") {
+            respondForTranslationUnit(service::getCallSites)
+        }
+        get("/component/{component_name}/translation-unit/{id}/overlays") {
+            respondForTranslationUnit(service::getOverlays)
+        }
+
+        // The endpoint to get the concepts and operations of all translation units of a component
+        get("/component/{component_name}/overlays") {
+            val componentName =
+                call.parameters["component_name"]
+                    ?: return@get call.respond(HttpStatusCode.BadRequest)
+
+            val overlays = service.getComponentOverlays(componentName)
+            if (overlays != null) {
+                call.respond(overlays)
+            } else {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Component not found"))
+            }
+        }
+
+        // The endpoint to get the details of the innermost node at a position in a translation unit
+        get("/component/{component_name}/translation-unit/{id}/node-at") {
+            val componentName =
+                call.parameters["component_name"]
+                    ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val line =
+                call.parameters["line"]?.toIntOrNull()
+                    ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val column =
+                call.parameters["column"]?.toIntOrNull()
+                    ?: return@get call.respond(HttpStatusCode.BadRequest)
+
+            // The target is the character at the position, or the range up to the (exclusive) end
+            val endLine = call.parameters["endLine"]?.toIntOrNull() ?: line
+            val endColumn = call.parameters["endColumn"]?.toIntOrNull() ?: (column + 1)
+            val details =
+                service.getNodeDetailsAt(
+                    componentName,
+                    id,
+                    Region(line, column, endLine, endColumn),
+                )
+            if (details != null) {
+                call.respond(details)
+            } else {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "No node at this position"))
+            }
+        }
+
         // The endpoint to get multiple nodes by IDs (batch fetch)
-        post("/nodes") {
+        post("/nodes/batch") {
             try {
                 val nodeIds = call.receive<List<String>>()
                 call.respond(service.getNodes(nodeIds))
@@ -186,6 +264,66 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
                     HttpStatusCode.BadRequest,
                     mapOf("error" to "Invalid request format: ${e.message}"),
                 )
+            }
+        }
+
+        // The endpoint to get the details of a single node (calls, dataflows, overlays, warnings)
+        get("/nodes/{id}") {
+            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val details = service.getNodeDetails(id)
+            if (details != null) {
+                call.respond(details)
+            } else {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Node not found"))
+            }
+        }
+
+        // The endpoint to check where the analysis is uncertain for the evidence of the agent
+        post("/diagnostics") {
+            val nodeIds =
+                try {
+                    call.receive<List<String>>()
+                } catch (e: Exception) {
+                    return@post call.respond(
+                        HttpStatusCode.BadRequest,
+                        mapOf("error" to "Invalid request format: ${e.message}"),
+                    )
+                }
+            call.respond(service.getEvidenceDiagnostics(nodeIds))
+        }
+
+        // The endpoint to get the slice of the program dependence graph around a node
+        get("/nodes/{id}/pdg") {
+            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val direction =
+                when (call.parameters["direction"]?.lowercase()) {
+                    null,
+                    "backward" -> SliceDirection.BACKWARD
+                    "forward" -> SliceDirection.FORWARD
+                    else ->
+                        return@get call.respond(
+                            HttpStatusCode.BadRequest,
+                            mapOf("error" to "direction must be 'backward' or 'forward'"),
+                        )
+                }
+            val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
+            val slice = service.getSlice(id, direction, hops)
+            if (slice != null) {
+                call.respond(slice)
+            } else {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Node not found"))
+            }
+        }
+
+        // The endpoint to get the size of the slices of the program dependence graph of a node
+        get("/nodes/{id}/slice-counts") {
+            val id = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
+            val hops = (call.parameters["hops"]?.toIntOrNull() ?: 2).coerceIn(1, 3)
+            val counts = service.getSliceCounts(id, hops)
+            if (counts != null) {
+                call.respond(counts)
+            } else {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Node not found"))
             }
         }
 
@@ -298,6 +436,25 @@ fun Routing.apiRoutes(service: ConsoleService, chatEnabled: Boolean) {
                 )
             }
         }
+    }
+}
+
+/**
+ * Responds with what [get] returns for the `component_name` and `id` parameters of the request, or
+ * with 404 if there is no such translation unit.
+ */
+private suspend inline fun <reified T : Any> RoutingContext.respondForTranslationUnit(
+    get: (componentName: String, id: String) -> T?
+) {
+    val componentName =
+        call.parameters["component_name"] ?: return call.respond(HttpStatusCode.BadRequest)
+    val id = call.parameters["id"] ?: return call.respond(HttpStatusCode.BadRequest)
+
+    val result = get(componentName, id)
+    if (result != null) {
+        call.respond(result)
+    } else {
+        call.respond(HttpStatusCode.NotFound, mapOf("error" to "Translation unit not found"))
     }
 }
 

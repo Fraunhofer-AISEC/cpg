@@ -33,6 +33,7 @@ import de.fraunhofer.aisec.codyze.AnalysisResult
 import de.fraunhofer.aisec.cpg.TranslationResult.Companion.DEFAULT_APPLICATION_NAME
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.analysisSessions
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.registerSession
+import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.conceptBuildHelper
 import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
@@ -44,10 +45,13 @@ import de.fraunhofer.aisec.cpg.passes.concepts.LoadPersistedConcepts.PersistedCo
 import de.fraunhofer.aisec.cpg.passes.concepts.config.python.PythonStdLibConfigurationPass
 import de.fraunhofer.aisec.cpg.project.Project
 import de.fraunhofer.aisec.cpg.query.QueryTree
+import de.fraunhofer.aisec.cpg.sarif.Region
 import de.fraunhofer.aisec.cpg.serialization.NodeJSON
+import de.fraunhofer.aisec.cpg.serialization.SliceDirection
 import de.fraunhofer.aisec.cpg.serialization.toJSON
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.script.experimental.api.ResultValue
 import kotlin.script.experimental.api.ResultWithDiagnostics
 import kotlin.script.experimental.api.ScriptDiagnostic
@@ -81,6 +85,16 @@ class ConsoleService {
 
     // Cache for parent relationships to support tree expansion
     private var queryTreeParentMap: Map<String, String> = emptyMap()
+
+    // Lookup of nodes (including overlays) by ID, built lazily on the first node request and
+    // rebuilt when a node is missing (see getNodeDetails). Requests are handled concurrently, so
+    // only complete maps are assigned, and @Volatile makes a new map visible to all of them
+    @Volatile private var nodeIndex: Map<Uuid, Node>? = null
+
+    // Cached statement graphs keyed by (enclosingStatement.id, direction, hops); cleared on
+    // reanalysis and when concepts are added
+    private val sliceCache =
+        ConcurrentHashMap<Triple<Uuid, SliceDirection, Int>, StatementGraphJSON>()
 
     /**
      * Analyzes the given source directory and returns the analysis result as [AnalysisResultJSON].
@@ -142,6 +156,8 @@ class ConsoleService {
 
         val json = result.toJSON()
         this@ConsoleService.analysisResult = json
+        nodeIndex = null
+        sliceCache.clear()
         return json
     }
 
@@ -188,10 +204,13 @@ class ConsoleService {
      * [TranslationUnitJSON], including its code.
      */
     fun getTranslationUnit(componentName: String, id: String): TranslationUnitJSON? {
-        return getComponent(componentName)
-            ?.translationUnits
-            ?.find { it.id == Uuid.parse(id) }
-            ?.let { it.copy(code = it.cpgTU?.code ?: "") }
+        return findTranslationUnit(componentName, id)?.let { it.copy(code = it.cpgTU?.code ?: "") }
+    }
+
+    /** Finds the translation unit with the given ID in the specified component. */
+    private fun findTranslationUnit(componentName: String, id: String): TranslationUnitJSON? {
+        val uuid = Uuid.parseOrNull(id) ?: return null
+        return getComponent(componentName)?.translationUnits?.find { it.id == uuid }
     }
 
     /**
@@ -203,11 +222,8 @@ class ConsoleService {
         id: String,
         overlayNodes: Boolean,
     ): List<NodeJSON> {
-        return getComponent(componentName)
-            ?.translationUnits
-            ?.find { it.id == Uuid.parse(id) }
-            ?.cpgTU
-            ?.let { extractNodes(it, overlayNodes) } ?: emptyList()
+        return findTranslationUnit(componentName, id)?.cpgTU?.let { extractNodes(it, overlayNodes) }
+            ?: emptyList()
     }
 
     /**
@@ -221,6 +237,117 @@ class ConsoleService {
 
         return result.nodes.filter { it.id.toString() in wanted }.map { it.toJSON(noEdges = true) }
     }
+
+    /**
+     * Returns the functions of a translation unit with their key figures, or `null` if there is no
+     * such unit.
+     */
+    fun getFunctionCallStats(componentName: String, id: String): List<FunctionCallStatsJSON>? =
+        findTranslationUnit(componentName, id)?.cpgTU?.toFunctionCallStatsJSON()
+
+    /**
+     * Returns the calls of a translation unit with the status of their targets, or `null` if there
+     * is no such unit.
+     */
+    fun getCallSites(componentName: String, id: String): List<CallSiteJSON>? =
+        findTranslationUnit(componentName, id)?.cpgTU?.toCallSitesJSON()
+
+    /**
+     * Returns the concepts and operations of a translation unit, or `null` if there is no such
+     * unit.
+     */
+    fun getOverlays(componentName: String, id: String): List<OverlayJSON>? =
+        findTranslationUnit(componentName, id)?.cpgTU?.toOverlaysJSON()
+
+    /**
+     * Returns the concepts and operations of all translation units of a component, or `null` if
+     * there is no such component.
+     */
+    fun getComponentOverlays(componentName: String): List<OverlayJSON>? {
+        return getComponent(componentName)?.translationUnits?.flatMap {
+            it.cpgTU?.toOverlaysJSON().orEmpty()
+        }
+    }
+
+    /**
+     * Returns the details of the innermost node of a translation unit that contains the [target]
+     * region (e.g. a clicked character), or `null` if there is no such node.
+     */
+    fun getNodeDetailsAt(componentName: String, id: String, target: Region): NodeDetailsJSON? {
+        return findTranslationUnit(componentName, id)?.cpgTU?.nodeAt(target)?.toDetailsJSON()
+    }
+
+    /**
+     * Returns the details of the node with the given ID (calls, direct dataflows, overlays and
+     * analysis warnings), or `null` if there is no such node.
+     */
+    fun getNodeDetails(nodeId: String): NodeDetailsJSON? {
+        return findNode(nodeId)?.toDetailsJSON()
+    }
+
+    /**
+     * Returns the places where the analysis is uncertain that the nodes with the given IDs rely on
+     * (see [evidenceDiagnostics]). IDs of nodes that do not exist are ignored, and only the first
+     * [MAX_EVIDENCE_NODES] distinct IDs are considered.
+     */
+    fun getEvidenceDiagnostics(nodeIds: Collection<String>): List<EvidenceDiagnosticJSON> {
+        return evidenceDiagnostics(
+            nodeIds
+                .asSequence()
+                .distinct()
+                .take(MAX_EVIDENCE_NODES)
+                .mapNotNull { id -> findNode(id)?.let { id to it } }
+                .toMap()
+        )
+    }
+
+    /**
+     * Returns the graph of statements of the slice of the program dependence graph around the node
+     * with the given ID (see [statementGraph]), or `null` if there is no such node. Results are
+     * cached per enclosing statement, direction and hop count.
+     */
+    fun getSlice(nodeId: String, direction: SliceDirection, hops: Int): StatementGraphJSON? {
+        val node = findNode(nodeId) ?: return null
+        val statement = node.enclosingStatement()
+        return sliceCache.computeIfAbsent(Triple(statement.id, direction, hops)) {
+            statementGraph(statement, direction, hops)
+        }
+    }
+
+    /**
+     * Returns how many statements are in the slice of the program dependence graph around the node
+     * with the given ID in each direction, or `null` if there is no such node. Reuses [sliceCache]
+     * so opening the graph right after the context menu does not recompute the slice.
+     */
+    fun getSliceCounts(nodeId: String, hops: Int): SliceCountsJSON? {
+        val node = findNode(nodeId) ?: return null
+        val statement = node.enclosingStatement()
+        return sliceCounts { direction ->
+            sliceCache.computeIfAbsent(Triple(statement.id, direction, hops)) {
+                statementGraph(statement, direction, hops)
+            }
+        }
+    }
+
+    /** Returns the node (or overlay) with the given ID, using [nodeIndex]. */
+    private fun findNode(nodeId: String): Node? {
+        val id = Uuid.parseOrNull(nodeId) ?: return null
+        // Overlays can be added to the graph without the console noticing, e.g. by the MCP tools
+        // that apply the concepts of the agent, so a missing node leads to a fresh index. Unknown
+        // IDs are not remembered: the ID of a node is derived from its hash code and can change
+        // when the node changes, so an ID that is unknown now can belong to a node later
+        return nodeIndex?.get(id) ?: buildNodeIndex()?.get(id)
+    }
+
+    /** Builds [nodeIndex] from the current analysis result, or returns `null` if there is none. */
+    private fun buildNodeIndex(): Map<Uuid, Node>? =
+        analysisResult
+            ?.analysisResult
+            ?.translationResult
+            ?.nodes
+            ?.flatMap { listOf(it) + it.overlays }
+            ?.associateBy { it.id }
+            ?.also { nodeIndex = it }
 
     /** Returns the requirement with the given ID as [RequirementJSON]. */
     fun getRequirement(requirementId: String): RequirementJSON? {
@@ -357,6 +484,7 @@ class ConsoleService {
 
         // Build the new persisted concept entry and store it, so we can export it later
         newPersistedConcepts += request.buildPersistedConcept(concept)
+        sliceCache.clear()
     }
 
     /**

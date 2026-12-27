@@ -851,7 +851,9 @@ open class EvaluationOrderGraphPass(ctx: TranslationContext) : TranslationUnitPa
         attachToEOG(node)
         val label = node.label
         val breakableNode =
-            if (label == null) {
+            if (node.isYield) {
+                node.findYieldTarget()
+            } else if (label == null) {
                 node.firstParentOrNull { it.isBreakable() }
             } else {
                 getLabeledASTNode(node, label)
@@ -1255,7 +1257,8 @@ open class EvaluationOrderGraphPass(ctx: TranslationContext) : TranslationUnitPa
 
         // If we do not have default statement, we also need to put the selector nodes into the
         // currentPredecessors, otherwise we will completely ignore the case where no case matches
-        if (compound.statements.none { it is Default }) {
+        // For switch expressions, frontends must model this case explicitly, e.g. with a Default.
+        if (!node.usedAsExpression && compound.statements.none { it is Default }) {
             currentPredecessors.addAll(tmp)
         }
 

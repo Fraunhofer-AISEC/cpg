@@ -3,16 +3,16 @@ plugins {
     `java-library`
 }
 
-val enableJavaFrontend: Boolean by rootProject.extra
-val enableCXXFrontend: Boolean by rootProject.extra
-val enableGoFrontend: Boolean by rootProject.extra
-val enablePythonFrontend: Boolean by rootProject.extra
-val enableLLVMFrontend: Boolean by rootProject.extra
-val enableTypeScriptFrontend: Boolean by rootProject.extra
-val enableRubyFrontend: Boolean by rootProject.extra
-val enableRustFrontend: Boolean by rootProject.extra
-val enableJVMFrontend: Boolean by rootProject.extra
-val enableINIFrontend: Boolean by rootProject.extra
+val enableJavaFrontend = rootProject.extra["enableJavaFrontend"] as Boolean
+val enableCXXFrontend = rootProject.extra["enableCXXFrontend"] as Boolean
+val enableGoFrontend = rootProject.extra["enableGoFrontend"] as Boolean
+val enablePythonFrontend = rootProject.extra["enablePythonFrontend"] as Boolean
+val enableLLVMFrontend = rootProject.extra["enableLLVMFrontend"] as Boolean
+val enableTypeScriptFrontend = rootProject.extra["enableTypeScriptFrontend"] as Boolean
+val enableRubyFrontend = rootProject.extra["enableRubyFrontend"] as Boolean
+val enableRustFrontend = rootProject.extra["enableRustFrontend"] as Boolean
+val enableJVMFrontend = rootProject.extra["enableJVMFrontend"] as Boolean
+val enableINIFrontend = rootProject.extra["enableINIFrontend"] as Boolean
 
 dependencies {
     if (enableJavaFrontend) {

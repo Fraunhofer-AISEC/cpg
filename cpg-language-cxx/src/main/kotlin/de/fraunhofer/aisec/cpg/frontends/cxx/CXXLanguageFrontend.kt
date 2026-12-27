@@ -30,6 +30,7 @@ import de.fraunhofer.aisec.cpg.ResolveInFrontend
 import de.fraunhofer.aisec.cpg.TranslationContext
 import de.fraunhofer.aisec.cpg.frontends.Language
 import de.fraunhofer.aisec.cpg.frontends.LanguageFrontend
+import de.fraunhofer.aisec.cpg.frontends.SupportsNewParse
 import de.fraunhofer.aisec.cpg.frontends.TranslationException
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.Annotation
@@ -37,6 +38,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.declarations.Method
 import de.fraunhofer.aisec.cpg.graph.expressions.Expression
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.types.*
 import de.fraunhofer.aisec.cpg.helpers.Benchmark
 import de.fraunhofer.aisec.cpg.helpers.CommentMatcher
@@ -50,6 +52,7 @@ import de.fraunhofer.aisec.cpg.sarif.Region
 import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Method as ReflectMethod
+import java.nio.charset.Charset
 import java.nio.file.Path
 import org.eclipse.cdt.core.dom.ast.*
 import org.eclipse.cdt.core.dom.ast.cpp.ICPPASTReferenceOperator
@@ -88,7 +91,7 @@ import org.slf4j.LoggerFactory
 @RegisterExtraPass(CXXMemoryAllocationPass::class)
 @RegisterDefaultProfile(StdlibProfile::class)
 open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLanguageFrontend>) :
-    LanguageFrontend<IASTNode, IASTTypeId>(ctx, language) {
+    LanguageFrontend<IASTNode, IASTTypeId>(ctx, language), SupportsNewParse {
 
     /**
      * The dialect used by this language frontend, either [GCCLanguage] for C or [GPPLanguage] for
@@ -213,7 +216,39 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
 
     @Throws(TranslationException::class)
     override fun parse(file: File): TranslationUnit {
-        val content = FileContent.createForExternalFileLocation(file.absolutePath)
+        // CDT's own file-reading APIs (e.g. the FileContent.createForExternalFileLocation we used
+        // to call here) decode using the JVM's platform-default charset
+        // (InternalParserUtil.SYSTEM_DEFAULT_ENCODING, i.e. System.getProperty("file.encoding")),
+        // not UTF-8. We need to match that here, otherwise non-ASCII source files get silently
+        // corrupted (and AST offsets shifted) on any JVM where the platform default isn't UTF-8.
+        return parse(file.readText(charset = Charset.defaultCharset()), file.toPath())
+    }
+
+    /**
+     * Parses [content] into a [TranslationUnit], using [path] (if given) to determine the C/C++
+     * dialect (by file extension, mirroring [parse]'s file-based dialect selection) and as the
+     * virtual file name/location handed to CDT, e.g. for relative `#include` resolution and
+     * diagnostics. If [path] is null, we fall back to [language] (the [Language] this frontend was
+     * constructed for) to pick the dialect, since CDT always needs *some* file name to select a
+     * dialect but we have none to derive it from; we use a synthetic file name (`<unknown>.cpp` or
+     * `<unknown>.c`) in that case purely as CDT's virtual location.
+     *
+     * Note on include resolution: `#include`s are still resolved via [includeFileContentProvider]
+     * against the component's configured `includePaths` exactly as before, so this works unchanged
+     * for headers that are reachable from those paths. However, [path] here is only used as a
+     * *virtual* location (via [FileContent.create]) and does not need to, and in the `addSource`
+     * case does not, exist on disk. This means CDT cannot resolve `#include`s that are expressed
+     * *relative to the parsed file's own directory* (as opposed to relative to a configured include
+     * path or the component's top level), since there is no real file at [path] whose directory CDT
+     * could search. Content with no relative includes, or with includes resolvable via the
+     * configured include paths, works fine.
+     */
+    @Throws(TranslationException::class)
+    override fun parse(content: String, path: Path?): TranslationUnit {
+        val fileName =
+            path?.toString() ?: if (language is CPPLanguage) "<unknown>.cpp" else "<unknown>.c"
+        val displayName = path?.fileName?.toString() ?: fileName
+        val fileContent = FileContent.create(fileName, content.toCharArray())
 
         // include paths
         val includePaths = mutableSetOf<String>()
@@ -221,7 +256,12 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
             includePaths.add(it.toPath().toAbsolutePath().toString())
         }
 
-        val symbols: HashMap<String, String> = HashMap()
+        /*
+         * Using map with insertion-based iteration order. Thus, symbols set with
+         * [TranslationConfiguration.Builder.symbols] are processed afterward.
+         */
+        val symbols: MutableMap<String, String> = LinkedHashMap()
+        config.profiles.forEach { symbols.putAll(it.symbols(language)) }
         symbols.putAll(config.symbols)
 
         // We aim to behave like clang
@@ -229,7 +269,25 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
 
         includePaths.addAll(config.includePaths.map { it.toAbsolutePath().toString() })
 
-        config.compilationDatabase?.getIncludePaths(file)?.let { includePaths.addAll(it) }
+        // The compilation database keys its entries by file, which only makes sense if we have a
+        // real, on-disk path to look up. For a synthetic/virtual path (e.g. from addSource), this
+        // is skipped, matching the fact that such a file could not have been part of the original
+        // compilation database anyway. Path.toFile() also throws UnsupportedOperationException for
+        // a Path not backed by the default filesystem provider (e.g. some virtual/in-memory
+        // filesystems); we treat that the same way, as "no compilation database entry available".
+        val realFile =
+            try {
+                path?.toFile()
+            } catch (e: UnsupportedOperationException) {
+                null
+            }
+        realFile?.let { f ->
+            config.compilationDatabase?.getIncludePaths(f)?.let { includePaths.addAll(it) }
+        }
+
+        /*
+         * Symbols from compilation databases are processed after profile and user provided ones.
+         */
         if (config.useUnityBuild) {
             // For a unity build, we cannot access the individual symbols per file, but rather only
             // for the whole component
@@ -238,9 +296,9 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
                     ctx.currentComponent?.name?.localName ?: ""
                 ) ?: mutableMapOf()
             )
-        } else {
+        } else if (realFile != null) {
             config.compilationDatabase
-                ?.getSymbols(ctx.currentComponent?.name?.localName ?: "", file)
+                ?.getSymbols(ctx.currentComponent?.name?.localName ?: "", realFile)
                 ?.let { symbols.putAll(it) }
         }
 
@@ -248,20 +306,32 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
         val log = DefaultLogService()
         val opts = ILanguage.OPTION_PARSE_INACTIVE_CODE // | ILanguage.OPTION_ADD_COMMENTS;
         return try {
-            var bench = Benchmark(this.javaClass, "Parsing sourcefile ${file.name}")
+            var bench = Benchmark(this.javaClass, "Parsing sourcefile $displayName")
 
-            // Set parser language, based on file extension
+            // Set parser dialect. If we have a (real or virtual) path, we base this on its
+            // extension, mirroring the historical file-based behavior. Otherwise (no path, e.g.
+            // the content+language addSource overload), we fall back to the Language this
+            // frontend was constructed for -- deriving it from a synthetic ".cpp" extension would
+            // silently force the C++ dialect even for a frontend explicitly configured for C.
             this.dialect =
-                if (file.extension == "c") {
-                    GCCLanguage.getDefault()
-                } else {
+                if (path != null) {
+                    val extension = path.fileName?.toString()?.substringAfterLast('.', "") ?: ""
+                    if (extension == "c") {
+                        GCCLanguage.getDefault()
+                    } else {
+                        GPPLanguage.getDefault()
+                        GPPLanguage()
+                    }
+                } else if (language is CPPLanguage) {
                     GPPLanguage.getDefault()
                     GPPLanguage()
+                } else {
+                    GCCLanguage.getDefault()
                 }
 
             val translationUnit =
                 this.dialect?.getASTTranslationUnit(
-                    content,
+                    fileContent,
                     scannerInfo,
                     newIncludeFileContentProvider(),
                     null,
@@ -270,12 +340,12 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
                 ) as ASTTranslationUnit
             val length = translationUnit.length
             LOGGER.info(
-                "Parsed {} bytes in ${file.name} corresponding roughly to {} LoC",
+                "Parsed {} bytes in $displayName corresponding roughly to {} LoC",
                 length,
                 length / 50,
             )
             bench.stop()
-            bench = Benchmark(this.javaClass, "Transforming ${file.name} to CPG")
+            bench = Benchmark(this.javaClass, "Transforming $displayName to CPG")
             if (config.debugParser) {
                 explore(translationUnit, 0)
             }
@@ -748,6 +818,22 @@ open class CXXLanguageFrontend(ctx: TranslationContext, language: Language<CXXLa
         if (declarator is IASTArrayDeclarator) {
             for (mod in declarator.arrayModifiers) {
                 type = type.array()
+                // A fixed-size array modifier (`char buf[32]`, as opposed to an incomplete one
+                // like `char buf[]`) carries its length as a constant expression; record it on the
+                // resulting PointerType so a consumer can recover the declared size later (e.g.
+                // for buffer-overflow-style analyses), the same way it already can for a `new
+                // T[N]` allocation's ArrayConstruction.dimensions. Only populated when the length
+                // is statically known from the expression alone (see PointerType.arrayLength's
+                // KDoc) -- a named constant's Reference would never get resolved, since this hangs
+                // off a Type, not an AST node a resolution pass visits.
+                //
+                // The check runs on the raw CDT expression, before handle() ever creates a CPG
+                // node for it: handle() registers whatever it creates with the scope and ctx, so
+                // checking afterwards and merely discarding the result would still leave a
+                // Reference a later pass could see, for exactly the case this is trying to avoid.
+                mod.constantExpression
+                    ?.takeIf { it.isLiteralOrArithmeticOverLiterals() }
+                    ?.let { (type as? PointerType)?.arrayLength = expressionHandler.handle(it) }
             }
         } else if (declarator is IASTStandardFunctionDeclarator) {
             // Loop through the parameters
@@ -912,4 +998,30 @@ private val IASTSimpleDeclSpecifier.canonicalName: CharSequence
 val Method.isDestructor: Boolean
     get() {
         return "~" + this.name.parent?.localName == this.name.localName
+    }
+
+/**
+ * Whether this CDT expression's value is fully determined by the expression itself -- a literal, or
+ * arithmetic over such literals -- without needing any symbol resolution. Used to decide whether an
+ * expression is safe to attach as [PointerType.arrayLength]: that property hangs off a [Type],
+ * which resolution passes never visit, so a [Reference] to a named constant would be stuck
+ * unresolved forever if attached there.
+ *
+ * Runs on the raw CDT expression rather than a handled CPG [Expression], so that a disqualified
+ * expression (a named constant, say) never gets turned into a CPG node at all -- `handle()` not
+ * only builds the node but also registers it with the scope and `ctx`, so checking only after
+ * handling and merely discarding the result would still leave a [Reference] a later pass could see.
+ *
+ * Deliberately narrow: an [IASTUnaryExpression] (`char buf[-1]`) and a cast (`char buf[(int)4]`)
+ * are not recognized either, even though both could in principle be constant-folded, so such a
+ * length is left `null` rather than resolved -- a real limitation, not an oversight, and covered by
+ * `testArrayLengthNullForUnaryAndCastExpressions`.
+ */
+private fun IASTExpression.isLiteralOrArithmeticOverLiterals(): Boolean =
+    when (this) {
+        is IASTLiteralExpression -> true
+        is IASTBinaryExpression ->
+            operand1.isLiteralOrArithmeticOverLiterals() &&
+                operand2.isLiteralOrArithmeticOverLiterals()
+        else -> false
     }

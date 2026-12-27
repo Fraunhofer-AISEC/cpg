@@ -49,6 +49,7 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Method
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.expressions.ArrayConstruction
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
+import de.fraunhofer.aisec.cpg.graph.expressions.Construction
 import de.fraunhofer.aisec.cpg.graph.scopes.RecordScope
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType.Companion.computeType
 import de.fraunhofer.aisec.cpg.graph.types.ParameterizedType
@@ -411,7 +412,12 @@ open class DeclarationHandler(lang: JavaLanguageFrontend) :
         processRecordMembers(enumDecl, enumDeclaration)
 
         val entries = enumDecl.entries.mapNotNull { handle(it) as EnumConstant? }
-        entries.forEach { it.type = this.objectType(enumDeclaration.name) }
+        entries.forEach {
+            it.type = this.objectType(enumDeclaration.name)
+            // Add the constant to the scope of the enum, so that we can resolve it (e.g., in
+            // `MyEnum.CONSTANT`)
+            frontend.scopeManager.addDeclaration(it)
+        }
         enumDeclaration.entries = entries.toMutableList()
 
         frontend.scopeManager.leaveScope(enumDeclaration)
@@ -464,12 +470,11 @@ open class DeclarationHandler(lang: JavaLanguageFrontend) :
                     frontend.scopeManager.addDeclaration(c)
                     recordDeclaration.constructors += c
                 }
-                is ClassOrInterfaceDeclaration -> {
-                    val cls = handle(decl) as Record
-                    frontend.scopeManager.addDeclaration(cls)
-                    recordDeclaration.records += cls
-                }
-                is EnumDeclaration -> {
+                // RecordDeclaration is not a ClassOrInterfaceDeclaration but a sibling of it (both
+                // are TypeDeclarations), so nested records need to be listed explicitly
+                is ClassOrInterfaceDeclaration,
+                is EnumDeclaration,
+                is RecordDeclaration -> {
                     val cls = handle(decl) as Record
                     frontend.scopeManager.addDeclaration(cls)
                     recordDeclaration.records += cls
@@ -523,12 +528,35 @@ open class DeclarationHandler(lang: JavaLanguageFrontend) :
                     }
 
                 result.initializer =
-                    newConstruction(matchingConstructor?.name ?: currentEnum?.name) { constructExpr
-                        ->
+                    newConstruction(
+                        matchingConstructor?.name ?: currentEnum?.name,
+                        rawNode = enumConstDecl,
+                    ) { constructExpr ->
+                        setEnumConstructorLocation(constructExpr, enumConstDecl)
                         arguments.forEach { constructExpr.addArgument(it) }
                         matchingConstructor?.let { constructExpr.constructor = matchingConstructor }
                     }
             }
+        }
+    }
+
+    private fun setEnumConstructorLocation(
+        construction: Construction,
+        enumConstant: EnumConstantDeclaration,
+    ) {
+        // JavaParser does not expose a node for the parenthesized argument list.
+        val nameEnd = enumConstant.name.tokenRange.get().end
+        val lastArgumentEnd = enumConstant.arguments.last().tokenRange.get().end
+        val afterLastArgument = lastArgumentEnd.nextToken.get()
+        val statementHandler = frontend.statementHandler
+        val opening = statementHandler.getNextTokenWith("(", nameEnd)
+        val closing = statementHandler.getNextTokenWith(")", afterLastArgument)
+
+        val location =
+            statementHandler.getLocationsFromTokens(construction.location, opening, closing)
+        construction.location = location ?: construction.location
+        if (ctx.config.codeInNodes) {
+            construction.code = statementHandler.getCodeBetweenTokens(opening, closing)
         }
     }
 

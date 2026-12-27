@@ -184,12 +184,20 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
                     raw,
                 )
             RsLiteralType.FLOAT_NUMBER_L -> {
+                // librustast can also emit an uppercase float suffix — which rustc rejects —
+                // as part of a FLOAT_NUMBER_L token; match case-insensitively so such
+                // tokens do not crash the parse. Without a suffix, a float literal is an f64.
+                val suffix =
+                    floatSuffixes.firstOrNull { stringValue.endsWith(it, ignoreCase = true) }
                 val type =
-                    (if (stringValue.endsWith("f32")) language.builtInTypes["f32"]
+                    (if (suffix == "f32") language.builtInTypes["f32"]
                     else language.builtInTypes["f64"]) ?: unknownType()
 
                 val valueString =
-                    stringValue.removeSuffix("f32").removeSuffix("f64").replace("_", "")
+                    (suffix?.let { stringValue.dropLast(it.length) } ?: stringValue).replace(
+                        "_",
+                        "",
+                    )
 
                 newLiteral(
                     if (type == language.builtInTypes["f32"]) valueString.toFloat()
@@ -208,6 +216,36 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
                         newLiteral(stringValue, language.builtInTypes["str"] ?: unknownType(), raw)
                 }
         }
+    }
+
+    /**
+     * The float literal suffixes of the Rust reference: f32 and f64. Rust only accepts these in
+     * lowercase, but librustast also emits the uppercase forms (which rustc rejects) as literal
+     * tokens, so suffix matching is case-insensitive and this list carries the canonical lowercase
+     * spellings.
+     */
+    private val floatSuffixes = listOf("f32", "f64")
+
+    /**
+     * Detects an inline float suffix (f32/f64, case-insensitive) at the end of an INT_NUMBER_L
+     * token and returns the suffix together with the decimal integer part before it ("_" separators
+     * removed), or null if the token is not such a float literal.
+     *
+     * A trailing suffix alone is not enough: the hex literals 0x1f32 and 0xf32 are valid integers
+     * that end with "f32". Only a remainder that is empty or consists solely of decimal digits
+     * identifies the integer part of a float literal; anything else, in particular a radix prefix,
+     * falls through to integer parsing.
+     */
+    private fun inlineFloatSuffix(literal: String): Pair<String, String>? {
+        for (suffix in floatSuffixes) {
+            if (literal.endsWith(suffix, ignoreCase = true)) {
+                val remainder = literal.dropLast(suffix.length).replace("_", "")
+                if (remainder.isEmpty() || remainder.all { it in '0'..'9' }) {
+                    return suffix to remainder
+                }
+            }
+        }
+        return null
     }
 
     private val escapes =
@@ -232,6 +270,22 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
         }
 
     fun buildIntType(literal: String, raw: Any): Literal<*> {
+        // A float literal may be a decimal integer part followed directly by the f32/f64
+        // suffix, e.g. 10f32, and librustast reports such tokens as INT_NUMBER_L.
+        inlineFloatSuffix(literal)?.let { (suffix, digits) ->
+            val type = language.builtInTypes[suffix] ?: unknownType()
+            // The remainder of a bare "f32"/"f64" token is empty. No source construct
+            // producing such a token is known, so it defaults to zero of the suffixed type.
+            val value: Any =
+                if (digits.isEmpty()) {
+                    if (suffix == "f32") 0.0f else 0.0
+                } else {
+                    val big = BigInteger(digits, 10)
+                    if (suffix == "f32") big.toFloat() else big.toDouble()
+                }
+            return newLiteral(value, type, raw)
+        }
+
         val suffixes =
             listOf(
                 "isize",

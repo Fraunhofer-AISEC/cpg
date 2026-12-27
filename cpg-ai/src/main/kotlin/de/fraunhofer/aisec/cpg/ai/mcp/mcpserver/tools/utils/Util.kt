@@ -56,6 +56,8 @@ import kotlin.reflect.full.memberProperties
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -118,12 +120,33 @@ internal inline fun <reified T> decodeArguments(
 
 /**
  * The answer to a call whose argument string was not a JSON object ([UNPARSABLE_ARGUMENTS_KEY]).
+ *
+ * Reports either the actual JSON type if the string parsed to something other than an object, or
+ * the parser's first-line error (which distinguishes unexpected EOF / cut-off input from syntax
+ * errors).
  */
 @PublishedApi
-internal fun describeUnparsableArguments(tool: String, received: String?): String =
-    "Invalid arguments for $tool: the arguments did not arrive as complete JSON (received: " +
-        "${received?.take(200)?.let { "`$it`" } ?: "nothing"}; probably cut off). " +
-        "Send the complete call again."
+internal fun describeUnparsableArguments(tool: String, received: String?): String {
+    if (received.isNullOrBlank()) {
+        return "Invalid arguments for $tool: no JSON arguments were received. Send the call again."
+    }
+    val shown = "`${received.take(200)}`"
+    val reason =
+        try {
+            when (val element = Json.parseToJsonElement(received)) {
+                is JsonObject -> "unexpectedly valid JSON object"
+                is JsonArray -> "expected a JSON object, got a JSON array"
+                is JsonNull -> "expected a JSON object, got null"
+                is JsonPrimitive ->
+                    if (element.isString) "expected a JSON object, got a JSON string"
+                    else "expected a JSON object, got a JSON primitive"
+            }
+        } catch (e: SerializationException) {
+            e.message?.lineSequence()?.firstOrNull() ?: "it does not parse as JSON"
+        }
+    return "Invalid arguments for $tool: the arguments are not a valid JSON object " +
+        "(received: $shown; $reason). Send the corrected call again."
+}
 
 /** [description] followed by one line per parameter in [schema], if it has any. */
 @PublishedApi
@@ -497,6 +520,8 @@ inline fun <reified T> JsonObject?.toPayload(): T = (this ?: JsonObject(emptyMap
  * The [lock] guards the graph of this session, and [nodeIndex] looks nodes up by id (see
  * [findNodeById]). Whatever replaces or changes the AST of the session must call
  * [NodeIndex.invalidate]; [nodeToPass] is keyed by the session's nodes and so belongs to its graph.
+ * Every mutating tool call runs under [lock]'s exclusive [CpgLock.write], which already serializes
+ * access to [nodeToPass] across tool calls, so it does not need its own synchronization.
  */
 open class CpgSession(
     var translationResult: TranslationResult?,

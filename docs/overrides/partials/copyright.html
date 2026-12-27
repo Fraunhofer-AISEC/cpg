@@ -1,0 +1,21 @@
+{#-
+  Overrides Material's partials/copyright.html to render the privacy policy link
+  relative to the current page via the `url` filter. This keeps the link working
+  regardless of the base path the site is deployed under.
+-#}
+<div class="md-copyright">
+  <div class="md-copyright__highlight">
+    <p>
+      <a href="{{ 'privacy/' | url }}">Privacy Policy</a>, <a href="#__consent">Change cookie settings</a>
+    </p>
+    {% if config.copyright %}
+      {{ config.copyright }}
+    {% endif %}
+  </div>
+  {% if not config.extra.generator == false %}
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  {% endif %}
+</div>

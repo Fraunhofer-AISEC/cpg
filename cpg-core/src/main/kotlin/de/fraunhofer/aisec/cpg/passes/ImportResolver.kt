@@ -55,6 +55,7 @@ import de.fraunhofer.aisec.cpg.passes.Pass.Companion.log
 import de.fraunhofer.aisec.cpg.passes.inference.tryNamespaceInference
 import de.fraunhofer.aisec.cpg.processing.strategy.Strategy
 import java.util.IdentityHashMap
+import java.util.TreeSet
 
 /**
  * This class holds the information about import dependencies between nodes that represent some kind
@@ -68,10 +69,14 @@ import java.util.IdentityHashMap
 )
 class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T, IdentitySet<T>>() {
 
+    /** The original position of each module, since the order of the map differs between runs. */
+    private val positions = IdentityHashMap<T, Int>()
+
     init {
         // Populate the map with all modules so that we have an entry in our list
         // for all
         this += modules.map { Pair(it, identitySetOf()) }
+        modules.forEach { positions.putIfAbsent(it, positions.size) }
     }
 
     /**
@@ -87,6 +92,7 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
             return false
         }
 
+        positions.putIfAbsent(importer, positions.size)
         val list = this.computeIfAbsent(importer) { identitySetOf<T>() }
         return list.add(imported)
     }
@@ -119,6 +125,26 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
                 }
         }
 
+        /** For each module, the modules which depend on it. */
+        private val dependents = IdentityHashMap<T, MutableList<T>>()
+
+        /**
+         * The modules which are not yet done, ordered by their number of open dependencies and then
+         * by their original position. A module must be removed from this set before its
+         * dependencies change.
+         */
+        private val pending =
+            TreeSet(compareBy<T> { getValue(it).size }.thenBy { start.positions.getValue(it) })
+
+        init {
+            forEach { (module, imported) ->
+                // Modules which were put into the map directly do not have a position yet
+                start.positions.putIfAbsent(module, start.positions.size)
+                imported.forEach { dependents.getOrPut(it) { mutableListOf() } += module }
+            }
+            pending.addAll(keys)
+        }
+
         /**
          * Resolves the import dependencies and returns the list in which modules should be
          * processed. The algorithm is as follows:
@@ -128,8 +154,8 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
          *   module as dependency from the map
          * - If there is none, we are either finished (if no modules are left) -- or we ran into a
          *   problem
-         * - If we ran into a problem, we add all leftover modules in a nondeterministic order to
-         *   the list
+         * - If we ran into a problem, we continue with the leftover module which has the least
+         *   dependencies, preferring the one that comes first in the original order
          */
         fun resolveDependencies(): List<T> {
             val list = mutableListOf<T>()
@@ -138,10 +164,9 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
                 // Try to get the next module
                 var tu = nextWithoutDependencies()
                 if (tu == null) {
-                    val remaining = keys
                     // No modules without dependencies found. If there are no modules left, this
                     // means we are done
-                    if (remaining.isEmpty()) {
+                    if (pending.isEmpty()) {
                         break
                     } else {
                         // If there are still modules left, we have a problem. This might
@@ -150,12 +175,9 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
                         // dependencies, hoping that this could unlock more
                         log.warn(
                             "We still have {} items with import dependency problems. We will just pick the one with the least dependencies",
-                            remaining.size,
+                            pending.size,
                         )
-                        tu = remaining.sortedBy { this[it]?.size }.firstOrNull()
-                        if (tu == null) {
-                            break
-                        }
+                        tu = pending.first()
                     }
                 }
 
@@ -173,14 +195,7 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
          * WITH dependencies are left.
          */
         fun nextWithoutDependencies(): T? {
-            // Loop through all entries to find one without a dependency
-            for (entry in entries) {
-                if (entry.value.isEmpty()) {
-                    return entry.key
-                }
-            }
-
-            return null
+            return pending.firstOrNull()?.takeIf { getValue(it).isEmpty() }
         }
 
         /**
@@ -190,10 +205,17 @@ class ImportDependencies<T : Node>(modules: MutableList<T>) : IdentityHashMap<T,
         private fun markAsDone(tu: T) {
             log.debug("Next suitable item is {}", tu.name)
             // Remove it from the map
+            pending.remove(tu)
             remove(tu)
 
-            // And also remove it from all lists
-            values.forEach { it.remove(tu) }
+            // And also remove it from the lists of the modules which depend on it
+            dependents[tu]?.forEach {
+                // In a cycle, a dependent might already be done
+                if (containsKey(it) && pending.remove(it)) {
+                    getValue(it).remove(tu)
+                    pending.add(it)
+                }
+            }
         }
     }
 }
