@@ -69,7 +69,8 @@ open class GoLanguage :
      * e.g. if we do not know that a type implements an interface (Go's interfaces are satisfied
      * implicitly) or if the type of an argument is unknown because a dependency was not parsed.
      * Inferring a function instead would create a duplicate, body-less function next to the real
-     * one.
+     * one. The result is [CallResolutionResult.SuccessKind.PROBLEMATIC], because the target is a
+     * best guess: parts of the graph may be missing or have been parsed incorrectly.
      */
     context(provider: ContextProvider)
     override fun bestViableResolution(
@@ -87,7 +88,7 @@ open class GoLanguage :
         // resolveWithArguments already stops as PROBLEMATIC
         val targets = result.candidateFunctions
         return if (targets.size == 1) {
-            Pair(targets, CallResolutionResult.SuccessKind.SUCCESSFUL)
+            Pair(targets, CallResolutionResult.SuccessKind.PROBLEMATIC)
         } else {
             resolution
         }
