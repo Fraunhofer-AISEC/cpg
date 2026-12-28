@@ -851,7 +851,9 @@ open class EvaluationOrderGraphPass(ctx: TranslationContext) : TranslationUnitPa
         attachToEOG(node)
         val label = node.label
         val breakableNode =
-            if (label == null) {
+            if (node.isYield) {
+                node.findYieldTarget()
+            } else if (label == null) {
                 node.firstParentOrNull { it.isBreakable() }
             } else {
                 getLabeledASTNode(node, label)
@@ -1030,6 +1032,26 @@ open class EvaluationOrderGraphPass(ctx: TranslationContext) : TranslationUnitPa
     }
 
     /**
+     * Handles the part of a pre-tested [loop] that follows the evaluation of its condition (or
+     * iterable): the [body] nodes on the `true` branch with a back edge to [Loop.starts], then the
+     * [Loop.elseStatement] on the `false` branch, the contained breaks and continues, and finally
+     * the [loop] node itself. Must be called while [currentPredecessors] are the exits of the
+     * condition.
+     */
+    protected fun handleLoopBodyAndExit(loop: Loop, vararg body: Node?) {
+        nextEdgeBranch = true
+        val conditionExits = currentPredecessors.toMutableList()
+        body.forEach { handleEOG(it) }
+        connectCurrentEOGToLoopStart(loop)
+
+        setCurrentEOGs(conditionExits)
+        nextEdgeBranch = false
+        handleEOG(loop.elseStatement)
+        handleContainedBreaksAndContinues(loop)
+        attachToEOG(loop)
+    }
+
+    /**
      * Builds an EOG edge from prev to next. And returns the edge that was created.
      *
      * @param prev the previous node
@@ -1172,16 +1194,7 @@ open class EvaluationOrderGraphPass(ctx: TranslationContext) : TranslationUnitPa
     protected fun handleForEach(node: ForEach) {
         handleEOG(node.iterable)
         handleEOG(node.variable)
-        nextEdgeBranch = true
-        val tmpEOGNodes = currentPredecessors.toMutableList()
-        handleEOG(node.statement)
-        connectCurrentEOGToLoopStart(node)
-        currentPredecessors.clear()
-        currentPredecessors.addAll(tmpEOGNodes)
-        nextEdgeBranch = false
-        node.elseStatement?.let { handleEOG(it) }
-        handleContainedBreaksAndContinues(node)
-        attachToEOG(node)
+        handleLoopBodyAndExit(node, node.statement)
     }
 
     /** See [Specification for For](https://fraunhofer-aisec.github.io/cpg/CPG/specs/eog/#for) */
@@ -1189,21 +1202,7 @@ open class EvaluationOrderGraphPass(ctx: TranslationContext) : TranslationUnitPa
         handleEOG(node.initializerStatement)
         handleEOG(node.conditionDeclaration)
         handleEOG(node.condition)
-
-        nextEdgeBranch = true
-        val tmpEOGNodes = currentPredecessors.toMutableList()
-
-        handleEOG(node.statement)
-        handleEOG(node.iterationStatement)
-
-        connectCurrentEOGToLoopStart(node)
-
-        currentPredecessors.clear()
-        currentPredecessors.addAll(tmpEOGNodes)
-        nextEdgeBranch = false
-        node.elseStatement?.let { handleEOG(it) }
-        handleContainedBreaksAndContinues(node)
-        attachToEOG(node)
+        handleLoopBodyAndExit(node, node.statement, node.iterationStatement)
     }
 
     /** See [Specification for If](https://fraunhofer-aisec.github.io/cpg/CPG/specs/eog/#if) */
@@ -1255,7 +1254,8 @@ open class EvaluationOrderGraphPass(ctx: TranslationContext) : TranslationUnitPa
 
         // If we do not have default statement, we also need to put the selector nodes into the
         // currentPredecessors, otherwise we will completely ignore the case where no case matches
-        if (compound.statements.none { it is Default }) {
+        // For switch expressions, frontends must model this case explicitly, e.g. with a Default.
+        if (!node.usedAsExpression && compound.statements.none { it is Default }) {
             currentPredecessors.addAll(tmp)
         }
 
@@ -1271,18 +1271,7 @@ open class EvaluationOrderGraphPass(ctx: TranslationContext) : TranslationUnitPa
     protected fun handleWhile(node: While) {
         handleEOG(node.conditionDeclaration)
         handleEOG(node.condition)
-        nextEdgeBranch = true
-        val tmpEOGNodes = currentPredecessors.toMutableList()
-        handleEOG(node.statement)
-        connectCurrentEOGToLoopStart(node)
-
-        // Replace current EOG nodes without triggering post setEOG ... processing
-        currentPredecessors.clear()
-        currentPredecessors.addAll(tmpEOGNodes)
-        nextEdgeBranch = false
-        node.elseStatement?.let { handleEOG(it) }
-        handleContainedBreaksAndContinues(node)
-        attachToEOG(node)
+        handleLoopBodyAndExit(node, node.statement)
     }
 
     /**

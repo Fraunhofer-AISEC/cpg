@@ -38,4 +38,6 @@ mavenPublishing {
 dependencies {
     api(project(":cpg-core"))
     api(libs.kotlinx.serialization.json)
+
+    testImplementation(testFixtures(projects.cpgCore))
 }
