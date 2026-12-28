@@ -50,7 +50,7 @@ jobs:
           COMMENT: ${{ github.event.comment.id }}
         run: gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content=eyes --silent || true
       # For a comment, the PR head is not checked out by default. Its code is only read, never run.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', steps.pr.outputs.number) || '' }}
           fetch-depth: 0
