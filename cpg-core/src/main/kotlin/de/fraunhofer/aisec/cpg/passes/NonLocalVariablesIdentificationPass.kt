@@ -37,12 +37,6 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Tuple
 import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
-import java.util.IdentityHashMap
-
-val isNonLocalVariablesMap = IdentityHashMap<ValueDeclaration, Boolean>()
-
-val Variable.isNonLocal: Boolean
-    get() = isNonLocalVariablesMap[this] ?: false
 
 @DependsOn(SymbolResolver::class)
 @DependsOn(EvaluationOrderGraphPass::class)
@@ -71,7 +65,7 @@ class NonLocalVariablesIdentificationPass(ctx: TranslationContext) : EOGStarterP
                 (it is Variable && !it.isGlobal && it !is Field && it !is Tuple) || it is Parameter
             }) {
             (varDecl as? ValueDeclaration)?.let {
-                isNonLocalVariablesMap[it] = it.usages.any { it !in allChildrenOfFunction }
+                it.isNonLocal = it.usages.any { it !in allChildrenOfFunction }
             }
         }
     }

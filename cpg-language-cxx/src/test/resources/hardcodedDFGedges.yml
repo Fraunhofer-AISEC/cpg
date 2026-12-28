@@ -1,5 +1,5 @@
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: strcpy
   dataFlows:
     - from: param1.deref
@@ -18,7 +18,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: memcpy
   dataFlows:
     - from: param1.deref
@@ -29,7 +29,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: memcpy_verw
   dataFlows:
     - from: param1.deref
@@ -40,7 +40,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: memcpy_s
   dataFlows:
     - from: param2.deref
@@ -48,7 +48,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: memcpy_verw_s
   dataFlows:
     - from: param2.deref
@@ -57,7 +57,7 @@
 
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: sgx_sha256_update
   dataFlows:
     - from: param0.deref
@@ -65,7 +65,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: sgx_sha256_init
   dataFlows:
     - from: param0.deref
@@ -73,7 +73,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: sgx_ocall
   dataFlows:
     - from: param1.deref
@@ -81,7 +81,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: fread
   dataFlows:
     - from: param1.deref
@@ -89,7 +89,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: memset
   dataFlows:
     - from: param1
@@ -97,7 +97,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: malloc
   dataFlows:
     - from: NewMemoryAddress0
@@ -105,7 +105,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: ocall_malloc
   dataFlows:
     - from: param0.deref
@@ -113,7 +113,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: sgx_get_key
   dataFlows:
     - from: sgx_get_key.secret
@@ -121,7 +121,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: sgx_read_rand
   dataFlows:
     - from: sgx_read_rand.secret
@@ -129,7 +129,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: sgx_ra_get_keys
   dataFlows:
     - from: sgx_ra_get_keys.secret
@@ -137,7 +137,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: sgx_unseal_data
   dataFlows:
     - from: sgx_unseal_data.secret
@@ -145,7 +145,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: strncpy
   dataFlows:
     - from: param1.deref
@@ -153,7 +153,7 @@
       dfgType: full
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: strlcpy
   dataFlows:
     - from: param1.deref
@@ -162,7 +162,7 @@
 
 
 - functionDeclaration:
-    language: CPPLanguage
+    language: CLanguage
     methodName: allocTest
     signature:
       - void
