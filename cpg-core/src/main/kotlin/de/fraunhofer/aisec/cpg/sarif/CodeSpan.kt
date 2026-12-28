@@ -25,13 +25,23 @@
  */
 package de.fraunhofer.aisec.cpg.sarif
 
+import com.fasterxml.jackson.annotation.JsonIgnore
+
 /**
  * A `[start, end)` char range into [content], shared by every node whose `code` happens to be
  * exactly that range of the file. Storing this instead of a dedicated copy of the substring avoids
  * the O(depth) duplication that otherwise comes from nested AST nodes each holding an overlapping
  * copy of their ancestors' code.
+ *
+ * On JSON serialization, only [start] and [end] are written; [content] is `@JsonIgnore`d because it
+ * is the entire source file. After deserialization, [content] is recovered from the
+ * [TranslationUnit]'s `code` via [PhysicalLocation.ArtifactLocation.indexedContent] (see
+ * [de.fraunhofer.aisec.cpg.persistence.restoreCodeSpans]).
  */
-internal class CodeSpan(val content: String, val start: Int, val end: Int) {
+internal class CodeSpan(@get:JsonIgnore var content: String, val start: Int, val end: Int) {
+    /** No-arg constructor for Jackson field-based deserialization. [content] is restored later. */
+    @Suppress("unused") private constructor() : this("", 0, 0)
+
     fun materialize(): String = content.substring(start, end)
 }
 

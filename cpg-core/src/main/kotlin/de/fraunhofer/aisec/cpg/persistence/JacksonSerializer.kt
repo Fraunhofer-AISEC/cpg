@@ -69,6 +69,7 @@ import de.fraunhofer.aisec.cpg.graph.OverlayNode
 import de.fraunhofer.aisec.cpg.graph.PointerAccess
 import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
 import de.fraunhofer.aisec.cpg.graph.declarations.Field as DeclarationField
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.graph.edges.Edge
 import de.fraunhofer.aisec.cpg.graph.edges.collections.EdgeCollection
 import de.fraunhofer.aisec.cpg.graph.edges.collections.EdgeSingletonList
@@ -95,6 +96,8 @@ import de.fraunhofer.aisec.cpg.helpers.IdentitySet
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.persistence.converters.LocationConverter
 import de.fraunhofer.aisec.cpg.persistence.converters.NameConverter
+import de.fraunhofer.aisec.cpg.sarif.CodeSpan
+import de.fraunhofer.aisec.cpg.sarif.IndexedContent
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import java.io.IOException
 import java.lang.reflect.Field
@@ -806,6 +809,12 @@ fun deserializeFromJson(json: String): TranslationResult {
         )
     }
 
+    // Restore interned [CodeSpan.content] before any phase that might access [Node.code]
+    // (e.g. via [Node.equals], which includes `code` and is called during edge relinking in
+    // phase 2). [CodeSpan] is serialized as `{start, end}` only; `content` is recovered from each
+    // [TranslationUnit]'s `literalCode` via [PhysicalLocation.ArtifactLocation.indexedContent].
+    restoreCodeSpans(registry.all)
+
     // Phase 2: rebuild the graph's connectivity from the flat `edges` array and the per-node edge
     // containers, restoring each edge's own scalar properties (e.g. the EOG `branch`), and
     // reconnect
@@ -851,20 +860,10 @@ fun deserializeFromJson(json: String): TranslationResult {
             ?: error("Deserialized graph contained no TranslationResult to return.")
     val resultJson = nodesJson.firstOrNull { registry.lookup(it.id) === result }
     if (resultJson != null) {
-        // If finalCtx was not populated during phase 1 (e.g. because the TranslationResult was
-        // created via Unsafe.allocateInstance, bypassing the constructor), try to deserialize
-        // it from the nested JSON now.
-        if (result.finalCtx == null) {
-            val ctxJson = resultJson.get("finalCtx")
-            if (ctxJson != null) {
-                try {
-                    result.finalCtx =
-                        objectMapper.treeToValue(ctxJson, TranslationContext::class.java)
-                } catch (_: Exception) {
-                    // Best-effort: relinkTranslationContext will handle the null case.
-                }
-            }
-        }
+        // Note: finalCtx is NOT restored here. It is initialized to a non-null default by the
+        // TranslationResult constructor, so a null-check is always false. Phase 1's populateNode
+        // populates it (via readerForUpdating), and relinkTranslationContext below handles the
+        // case where that population was incomplete.
         relinkTranslationContext(result, resultJson, registry, objectMapper)
     }
 
@@ -879,6 +878,54 @@ fun deserializeFromJson(json: String): TranslationResult {
     }
 
     return result
+}
+
+/**
+ * Restores [CodeSpan.content] for all interned nodes after deserialization.
+ *
+ * [CodeSpan] is serialized as `{start, end}` only — `content` (the full source file text) is
+ * `@JsonIgnore`d to avoid duplicating the file once per node. After deserialization, `content` is
+ * empty. This function recovers it in two steps:
+ * 1. For each [TranslationUnit]: populate [PhysicalLocation.ArtifactLocation.indexedContent] from
+ *    the TU's `literalCode` (which holds the full file text, serialized directly). Because
+ *    [ArtifactLocation] is interned by URI, one assignment covers every node in the same file.
+ * 2. For each node whose `codeSpan` is non-null: set `codeSpan.content` to the file text from the
+ *    node's own [ArtifactLocation.indexedContent].
+ */
+private fun restoreCodeSpans(nodes: Collection<Node>) {
+    val codeSpanField = Node::class.java.getDeclaredField("codeSpan").apply { isAccessible = true }
+    val literalCodeField =
+        Node::class.java.getDeclaredField("literalCode").apply { isAccessible = true }
+
+    // Step 1: populate indexedContent from each TU's file content. The TU usually stores the full
+    // file text as literalCode; when it doesn't (its code is interned as a codeSpan), fall back to
+    // reading the file from disk via its location URI.
+    for (tu in nodes.filterIsInstance<TranslationUnit>()) {
+        val code = (literalCodeField.get(tu) as? String) ?: tu.readCodeFromDisk() ?: continue
+        val artLocation = tu.location?.artifactLocation ?: continue
+        if (artLocation.indexedContent == null) {
+            artLocation.indexedContent = IndexedContent(code)
+        }
+    }
+
+    // Step 2: restore content on each interned CodeSpan.
+    for (node in nodes) {
+        val span = codeSpanField.get(node) as? CodeSpan ?: continue
+        val indexed = node.location?.artifactLocation?.indexedContent ?: continue
+        span.content = indexed.text
+    }
+}
+
+/** Reads the source file text from disk via the node's [PhysicalLocation] URI. */
+private fun TranslationUnit.readCodeFromDisk(): String? {
+    val uri = location?.artifactLocation?.uri ?: return null
+    return try {
+        val path = Path.of(uri)
+        val file = path.toFile()
+        if (file.isFile) file.readText() else null
+    } catch (_: Exception) {
+        null
+    }
 }
 
 /** Every serialized edge (from the flat `edges` array), indexed by its `@id`. */
@@ -1251,7 +1298,24 @@ private fun relinkNodeReferences(
         val jsonValue = nodeJson.get(name) ?: nodeJson.get(name.removePrefix("_")) ?: continue
         if (jsonValue.isNull) continue
         val fieldType = objectMapper.constructType(field.genericType)
-        if (!isNodeReachable(fieldType)) continue
+        if (!isNodeReachable(fieldType)) {
+            // Interface-typed fields (e.g. Reference.resolutionHelper: HasType?,
+            // Type.declaredFrom: DeclaresType?) hold Node instances at runtime, but
+            // isNodeReachable returns false because the static type is an interface. The writer
+            // serialized them as bare @id strings; resolve those through the registry so the
+            // resuming passes see the same helper/target node as the in-memory graph.
+            if (!jsonValue.isTextual) continue
+            val resolved = registry.lookup(jsonValue.asText()) ?: continue
+            try {
+                field.isAccessible = true
+                if (!Modifier.isFinal(field.modifiers)) {
+                    field.set(node, resolved)
+                }
+            } catch (_: Exception) {
+                // Best-effort: skip any property we cannot assign.
+            }
+            continue
+        }
         try {
             field.isAccessible = true
             val value = resolveNodeValue(fieldType, jsonValue, registry, objectMapper)
@@ -1814,8 +1878,8 @@ private fun relinkTranslationContext(
         }
     }
 
-    // Ensure the scope manager's ctxNonNull back-reference points to the restored context.
-    setField(scopeManager, "ctxNonNull", ctxNonNull)
+    // Ensure the scope manager's ctx back-reference points to the restored context.
+    setField(scopeManager, "ctx", ctxNonNull)
 
     // Rebuild the scope manager's internal lookup maps from the already-restored scope tree.
     // These maps (scopeMap, nameScopeMap) are private and not serialized, but they can be
@@ -1874,6 +1938,10 @@ private fun rebuildScopeManagerMaps(scopeManager: ScopeManager, registry: NodeRe
     scopeMap[null] = globalScope
 
     for (scope in registry.all.filterIsInstance<Scope>()) {
+        // GlobalScope is only registered under the null key (matching pushScope semantics);
+        // registering it under its astNode (a TranslationUnit) would overwrite the FileScope for
+        // that TranslationUnit, breaking fileScopeOf().
+        if (scope is GlobalScope) continue
         // Register the scope in scopeMap under its astNode (if it has one).
         scope.astNode?.let { scopeMap[it] = scope }
 

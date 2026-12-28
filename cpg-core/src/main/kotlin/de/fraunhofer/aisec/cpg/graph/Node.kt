@@ -104,15 +104,30 @@ abstract class Node() :
             cachedHashCode = 0
         }
 
-    /** Backing storage for [code] when it is not interned as a [codeSpan]. */
-    @DoNotPersist @JsonIgnore private var literalCode: String? = null
+    /**
+     * Backing storage for [code] when it is not interned as a [codeSpan]. Serialized directly: for
+     * most nodes this is `null` (their code is interned via [codeSpan]); for the [TranslationUnit]
+     * it holds the full source file text, which is the source from which [codeSpan.content] is
+     * recovered after deserialization.
+     */
+    @DoNotPersist
+    @field:JsonProperty("literalCode")
+    @get:JsonProperty("literalCode")
+    private var literalCode: String? = null
 
     /**
      * Lazily-populated pointer into a shared, cached copy of this node's source file, used instead
      * of a dedicated copy of [code] when the code exactly matches a range of that file. Only ever
      * populated via [setCodeSpan]. See [de.fraunhofer.aisec.cpg.sarif.tryInternCode].
+     *
+     * Serialized as `{start, end}` only — [CodeSpan.content] is `@JsonIgnore`d because it is the
+     * entire source file. After deserialization, [content] is recovered from the
+     * [TranslationUnit]'s `code` (see [restoreCodeSpans]).
      */
-    @DoNotPersist @JsonIgnore private var codeSpan: CodeSpan? = null
+    @DoNotPersist
+    @field:JsonProperty("codeSpan")
+    @get:JsonProperty("codeSpan")
+    private var codeSpan: CodeSpan? = null
 
     /**
      * Original code snippet of this node. Most nodes will have a corresponding "code", but in cases
@@ -124,6 +139,7 @@ abstract class Node() :
      * ancestors' code. This is purely a storage optimization: the value returned/accepted here is
      * unaffected by which representation is used.
      */
+    @get:JsonIgnore
     var code: String?
         get() = codeSpan?.materialize() ?: literalCode
         set(value) {
