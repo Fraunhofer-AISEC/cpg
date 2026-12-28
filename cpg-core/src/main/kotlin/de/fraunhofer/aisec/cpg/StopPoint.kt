@@ -31,24 +31,26 @@ import de.fraunhofer.aisec.cpg.passes.Pass
 import kotlin.reflect.KClass
 
 /**
- * A targetable stop point for CPG translation. When set on a [TranslationConfiguration] via
- * [TranslationConfiguration.Builder.stopAfter] or [TranslationConfiguration.Builder.stopBefore],
- * the translation stops at the specified point: either after a particular [LanguageFrontend] has
- * parsed a software component ([AfterFrontend]), before a particular [Pass] is about to execute
- * ([BeforePass]), or after a particular [Pass] has executed a given number of times ([AfterPass]).
- * The result is returned early (without [TranslationResult.isCancelled] being set), so it can be
- * serialized and later resumed via [TranslationManager.resume].
+ * A targetable point in the CPG translation pipeline at which translation can stop. When set on a
+ * [TranslationConfiguration] via [TranslationConfiguration.Builder.stopAfter] or
+ * [TranslationConfiguration.Builder.stopBefore], the translation stops at the specified point:
+ * either after a particular [LanguageFrontend] has parsed a software component ([AfterFrontend]),
+ * before a particular [Pass] is about to execute ([BeforePass]), or after a particular [Pass] has
+ * executed a given number of times ([AfterPass]). The result is returned early (without
+ * [TranslationResult.isCancelled] being set), so it can be serialized and later resumed via
+ * [TranslationManager.resume].
  *
- * This is a sealed interface for the typed API. For persistence, [StopPointHolder] stores the same
- * information as a plain class with a no-arg constructor and `var` fields, so it round-trips
- * through the field-based Jackson serializer (see [ExecutionPlan] for the same pattern).
+ * This is a sealed interface for the typed API. For persistence, [TranslationPointHolder] stores
+ * the same information as a plain class with a no-arg constructor and `var` fields, so it
+ * round-trips through the field-based Jackson serializer (see [ExecutionPlan] for the same
+ * pattern).
  */
-sealed interface StopPoint {
+sealed interface TranslationPoint {
     /**
      * Stop after the frontend has parsed the software component named [componentName]. If
      * [componentName] is `null`, stop after the entire frontend/parsing phase has completed.
      */
-    data class AfterFrontend(val componentName: String? = null) : StopPoint
+    data class AfterFrontend(val componentName: String? = null) : TranslationPoint
 
     /**
      * Stop before [pass] is about to execute for the [occurrence]-th time (i.e. before the
@@ -56,89 +58,92 @@ sealed interface StopPoint {
      * execution ([occurrence] = 1). The pass itself does NOT run; the result reflects the graph
      * state as of just before [pass] would have executed.
      */
-    data class BeforePass(val pass: KClass<out Pass<*>>, val occurrence: Int = 1) : StopPoint
+    data class BeforePass(val pass: KClass<out Pass<*>>, val occurrence: Int = 1) :
+        TranslationPoint
 
     /**
      * Stop after [pass] has executed [occurrence] times (i.e. after the [occurrence]-th DONE step
      * for [pass] in the [ExecutionPlan]). Defaults to the first execution ([occurrence] = 1).
      */
-    data class AfterPass(val pass: KClass<out Pass<*>>, val occurrence: Int = 1) : StopPoint
+    data class AfterPass(val pass: KClass<out Pass<*>>, val occurrence: Int = 1) : TranslationPoint
 }
 
 /**
- * Persistable holder for a [StopPoint]. Stored on [TranslationConfiguration] so that the stop point
- * round-trips through JSON serialization. Follows the same pattern as [PassStep]: a plain class
- * with a no-arg constructor and `var` fields, with the pass class stored by its fully-qualified JVM
- * name ([passClassName]) and resolved back via [Class.forName].
+ * Persistable holder for a [TranslationPoint]. Stored on [TranslationConfiguration] so that the
+ * translation point round-trips through JSON serialization. Follows the same pattern as [PassStep]:
+ * a plain class with a no-arg constructor and `var` fields, with the pass class stored by its
+ * fully-qualified JVM name ([passClassName]) and resolved back via [Class.forName].
  *
- * The typed [StopPoint] is accessed via [toStopPoint], which is [JsonIgnore]'d because the sealed
- * hierarchy itself is not directly serializable by the field-based Jackson reader.
+ * The typed [TranslationPoint] is accessed via [translationPoint], which is [JsonIgnore]'d because
+ * the sealed hierarchy itself is not directly serializable by the field-based Jackson reader.
  */
-class StopPointHolder {
+class TranslationPointHolder {
     /**
-     * The kind of stop point: `"AfterFrontend"`, `"BeforePass"`, or `"AfterPass"`. Empty means no
-     * stop point.
+     * The kind of translation point: `"AfterFrontend"`, `"BeforePass"`, or `"AfterPass"`. Empty
+     * means no translation point.
      */
     var type: String = ""
 
-    /** Component name for [StopPoint.AfterFrontend]; `null` means the whole frontend phase. */
+    /**
+     * Component name for [TranslationPoint.AfterFrontend]; `null` means the whole frontend phase.
+     */
     var componentName: String? = null
 
-    /** Fully-qualified JVM name of the pass class for [StopPoint.AfterPass]. */
+    /** Fully-qualified JVM name of the pass class for [TranslationPoint.AfterPass]. */
     var passClassName: String = ""
 
-    /** Which occurrence of the pass to stop after (1-based). */
+    /** Which occurrence of the pass to stop at (1-based). */
     var occurrence: Int = 1
 
     constructor()
 
-    constructor(stopPoint: StopPoint) {
-        when (stopPoint) {
-            is StopPoint.AfterFrontend -> {
+    constructor(translationPoint: TranslationPoint) {
+        when (translationPoint) {
+            is TranslationPoint.AfterFrontend -> {
                 type = "AfterFrontend"
-                componentName = stopPoint.componentName
+                componentName = translationPoint.componentName
             }
-            is StopPoint.BeforePass -> {
+            is TranslationPoint.BeforePass -> {
                 type = "BeforePass"
-                passClassName = stopPoint.pass.java.name
-                occurrence = stopPoint.occurrence
+                passClassName = translationPoint.pass.java.name
+                occurrence = translationPoint.occurrence
             }
-            is StopPoint.AfterPass -> {
+            is TranslationPoint.AfterPass -> {
                 type = "AfterPass"
-                passClassName = stopPoint.pass.java.name
-                occurrence = stopPoint.occurrence
+                passClassName = translationPoint.pass.java.name
+                occurrence = translationPoint.occurrence
             }
         }
     }
 
     /**
-     * Converts this holder back to a typed [StopPoint], or `null` if [type] is empty/unknown or the
-     * referenced pass class cannot be found on the classpath.
+     * Converts this holder back to a typed [TranslationPoint], or `null` if [type] is empty/unknown
+     * or the referenced pass class cannot be found on the classpath.
      */
     @get:JsonIgnore
-    val stopPoint: StopPoint?
+    val translationPoint: TranslationPoint?
         get() =
             try {
                 when (type) {
-                    "AfterFrontend" -> StopPoint.AfterFrontend(componentName)
+                    "AfterFrontend" -> TranslationPoint.AfterFrontend(componentName)
                     "BeforePass" ->
                         @Suppress("UNCHECKED_CAST")
-                        StopPoint.BeforePass(
+                        TranslationPoint.BeforePass(
                             Class.forName(passClassName).kotlin as KClass<out Pass<out Node>>,
                             occurrence,
                         )
                     "AfterPass" ->
                         @Suppress("UNCHECKED_CAST")
-                        StopPoint.AfterPass(
+                        TranslationPoint.AfterPass(
                             Class.forName(passClassName).kotlin as KClass<out Pass<out Node>>,
                             occurrence,
                         )
                     else -> null
                 }
             } catch (e: ClassNotFoundException) {
-                org.slf4j.LoggerFactory.getLogger(StopPointHolder::class.java)
+                org.slf4j.LoggerFactory.getLogger(TranslationPointHolder::class.java)
                     .warn(
-                        "Could not resolve pass class {} for stop point type {}; ignoring stop point",
+                        "Could not resolve pass class {} for translation point type {}; ignoring translation point",
                         passClassName,
                         type,
                         e,

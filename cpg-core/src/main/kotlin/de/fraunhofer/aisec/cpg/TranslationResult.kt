@@ -270,7 +270,7 @@ constructor(
      * `serializeToJson`/`deserializeFromJson` and lets a loaded snapshot report which passes are
      * still pending via [ExecutionPlan.remainingPassSteps].
      */
-    var executionPlan: ExecutionPlan? = null
+    @DoNotPersist var executionPlan: ExecutionPlan? = null
 
     /**
      * Marks a node as dirty for a specific pass. This is used to indicate that the node needs to be

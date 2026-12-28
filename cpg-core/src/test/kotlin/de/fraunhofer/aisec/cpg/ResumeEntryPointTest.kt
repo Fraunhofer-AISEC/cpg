@@ -44,7 +44,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Tests for the targetable [StopPoint] and the [TranslationManager.resume] entry point: stopping
+ * Tests for the targetable [TranslationPoint] and the [TranslationManager.resume] entry point:
  * after a pass, stopping after the frontend phase, and resuming (including after
  * serialize/deserialize) to produce a graph equivalent to a one-shot analyze.
  */
@@ -99,7 +99,7 @@ class ResumeEntryPointTest {
                 .registerLanguage<StaleStubTestLanguage>()
                 .minimalPasses()
                 .disableCleanup()
-                .stopAfter(StopPoint.AfterPass(SymbolResolver::class, 1))
+                .stopAfter(TranslationPoint.AfterPass(SymbolResolver::class, 1))
                 .build()
         val tm = TranslationManager.builder().config(config).build()
         val stopped = tm.analyze().get()
@@ -142,7 +142,7 @@ class ResumeEntryPointTest {
         // it stays PENDING. Passes before it (TypeHierarchyResolver, SymbolResolver,
         // ImportResolver) are DONE.
         val topLevel =
-            Files.createTempDirectory("cpg-resume-stop-before-pass").toFile().apply {
+            Files.createTempDirectory("cpg-resume-stop-resume-before").toFile().apply {
                 deleteOnExit()
             }
         tempSource(topLevel, "caller.stale", "call:foo")
@@ -153,7 +153,7 @@ class ResumeEntryPointTest {
                 .registerLanguage<StaleStubTestLanguage>()
                 .minimalPasses()
                 .disableCleanup()
-                .stopBefore(StopPoint.BeforePass(DFGPass::class, 1))
+                .stopBefore(TranslationPoint.BeforePass(DFGPass::class, 1))
                 .build()
         val tm = TranslationManager.builder().config(config).build()
         val stopped = tm.analyze().get()
@@ -244,7 +244,7 @@ class ResumeEntryPointTest {
                 .registerLanguage<StaleStubTestLanguage>()
                 .minimalPasses()
                 .disableCleanup()
-                .stopAfter(StopPoint.AfterFrontend())
+                .stopAfter(TranslationPoint.AfterFrontend())
                 .build()
         val tm = TranslationManager.builder().config(config).build()
         val stopped = tm.analyze().get()

@@ -265,33 +265,48 @@ class Application : Callable<Int> {
 
     @CommandLine.Option(
         names = ["--deserialize"],
-        description = ["Deserialize the cpg from json file"],
+        description =
+            [
+                "Deserialize the cpg from json file. Loads the graph as-is without running any " +
+                    "remaining passes. Use --resume instead to continue translation."
+            ],
     )
     private var deserializeFrom: File? = null
 
     @CommandLine.Option(
-        names = ["--stop-before-pass"],
+        names = ["--resume"],
+        description =
+            [
+                "Deserialize the cpg from json file and resume translation, running any remaining " +
+                    "passes from the execution plan. Combine with --stop-resume-before (or --stop-before) / " +
+                    "--stop-resume-after (or --stop-after) / --stop-after-frontend to stop at a new point."
+            ],
+    )
+    private var resumeFrom: File? = null
+
+    @CommandLine.Option(
+        names = ["--stop-resume-before", "--stop-before", "--resume-before"],
         description =
             [
                 "Stop translation *before* the given pass executes and return the (serializable) result early. " +
                     "Give either the pass simple name (e.g. DFGPass) or its fully-qualified class name. " +
-                    "Use --serialize to save the partial graph; resume later with --deserialize. " +
-                    "Mutually exclusive with --stop-after-pass and --stop-after-frontend."
+                    "Use --serialize to save the partial graph; resume later with --resume. " +
+                    "Mutually exclusive with --stop-resume-after and --stop-after-frontend."
             ],
     )
-    private var stopBeforePass: String? = null
+    private var stopResumeBefore: String? = null
 
     @CommandLine.Option(
-        names = ["--stop-after-pass"],
+        names = ["--stop-resume-after", "--stop-after", "--resume-after"],
         description =
             [
                 "Stop translation *after* the given pass has executed and return the (serializable) result early. " +
                     "Give either the pass simple name (e.g. DFGPass) or its fully-qualified class name. " +
-                    "Use --serialize to save the partial graph; resume later with --deserialize. " +
-                    "Mutually exclusive with --stop-before-pass and --stop-after-frontend."
+                    "Use --serialize to save the partial graph; resume later with --resume. " +
+                    "Mutually exclusive with --stop-resume-before and --stop-after-frontend."
             ],
     )
-    private var stopAfterPass: String? = null
+    private var stopResumeAfter: String? = null
 
     @CommandLine.Option(
         names = ["--stop-after-frontend"],
@@ -299,8 +314,8 @@ class Application : Callable<Int> {
             [
                 "Stop translation after the frontend/parsing phase has completed and return the (serializable) " +
                     "result early, before any pass runs. Optionally specify a component name to stop after that " +
-                    "component is parsed. Use --serialize to save the partial graph; resume later with --deserialize. " +
-                    "Mutually exclusive with --stop-before-pass and --stop-after-pass."
+                    "component is parsed. Use --serialize to save the partial graph; resume later with --resume. " +
+                    "Mutually exclusive with --stop-resume-before and --stop-resume-after."
             ],
     )
     private var stopAfterFrontend: String? = null
@@ -478,18 +493,18 @@ class Application : Callable<Int> {
                     )
                 }
 
-                // Wire the stop point (if any) from the CLI options.
-                resolveStopPoint()?.let { sp ->
+                // Wire the translation point (if any) from the CLI options.
+                resolveTranslationPoint()?.let { sp ->
                     when (sp) {
-                        is StopPoint.BeforePass -> {
+                        is TranslationPoint.BeforePass -> {
                             builder.stopBefore(sp)
                             log.info("Translation will stop before pass {}", sp.pass.simpleName)
                         }
-                        is StopPoint.AfterPass -> {
+                        is TranslationPoint.AfterPass -> {
                             builder.stopAfter(sp)
                             log.info("Translation will stop after pass {}", sp.pass.simpleName)
                         }
-                        is StopPoint.AfterFrontend -> {
+                        is TranslationPoint.AfterFrontend -> {
                             builder.stopAfter(sp)
                             log.info(
                                 "Translation will stop after frontend phase{}",
@@ -523,27 +538,28 @@ class Application : Callable<Int> {
     }
 
     /**
-     * Resolves the [StopPoint] from the --stop-before-pass / --stop-after-pass /
+     * Resolves the [TranslationPoint] from the --stop-resume-before / --stop-before /
+     * --resume-before, --stop-resume-after / --stop-after / --resume-after, or
      * --stop-after-frontend CLI options, or `null` if none was given. Only one may be set; if
      * multiple are given, a [ConfigurationException] is thrown.
      */
-    private fun resolveStopPoint(): StopPoint? {
-        val setOptions = listOfNotNull(stopBeforePass, stopAfterPass, stopAfterFrontend)
+    private fun resolveTranslationPoint(): TranslationPoint? {
+        val setOptions = listOfNotNull(stopResumeBefore, stopResumeAfter, stopAfterFrontend)
         if (setOptions.size > 1) {
             throw ConfigurationException(
-                "Only one of --stop-before-pass, --stop-after-pass, --stop-after-frontend may be set at a time."
+                "Only one of --stop-resume-before, --stop-resume-after, --stop-after-frontend may be set at a time."
             )
         }
-        stopBeforePass?.let {
-            return StopPoint.BeforePass(resolvePassClass(it))
+        stopResumeBefore?.let {
+            return TranslationPoint.BeforePass(resolvePassClass(it))
         }
-        stopAfterPass?.let {
-            return StopPoint.AfterPass(resolvePassClass(it))
+        stopResumeAfter?.let {
+            return TranslationPoint.AfterPass(resolvePassClass(it))
         }
         stopAfterFrontend?.let {
             // "" means the whole frontend phase; a non-empty value is the component name.
             val componentName = it.takeIf { it.isNotEmpty() && it != "all" }
-            return StopPoint.AfterFrontend(componentName)
+            return TranslationPoint.AfterFrontend(componentName)
         }
         return null
     }
@@ -592,18 +608,25 @@ class Application : Callable<Int> {
 
         val startTime = System.currentTimeMillis()
         val deserializeFrom = deserializeFrom
+        val resumeFrom = resumeFrom
+        if (deserializeFrom != null && resumeFrom != null) {
+            throw ConfigurationException(
+                "--deserialize and --resume are mutually exclusive. Use --deserialize to load a graph as-is, or --resume to load and continue translation."
+            )
+        }
         val translationResult =
-            if (deserializeFrom != null) {
-                val restored = deserializeFromJson(deserializeFrom.readText())
-                // If a stop point is set alongside --deserialize, resume from the snapshot and
-                // stop at the requested point. Without a stop point, the deserialized result is
-                // used as-is (the caller just wants to export/push an existing graph).
-                val stopPoint = resolveStopPoint()
-                if (stopPoint != null) {
-                    restored.translationManager.resume(restored, stopPoint)
-                } else {
-                    restored
-                }
+            if (resumeFrom != null) {
+                val restored = deserializeFromJson(resumeFrom.readText())
+                // Resume from the snapshot: run any remaining passes in the execution plan. If a
+                // translation point is set (--stop-resume-before / --stop-before / --resume-before,
+                // --stop-resume-after / --stop-after / --resume-after,
+                // --stop-after-frontend), resume stops there; otherwise it runs to completion.
+                val resumePoint = resolveTranslationPoint()
+                restored.translationManager.resume(restored, resumePoint)
+                restored
+            } else if (deserializeFrom != null) {
+                // Load the graph as-is — no passes run, no resume.
+                deserializeFromJson(deserializeFrom.readText())
             } else {
                 val result =
                     TranslationManager.builder()

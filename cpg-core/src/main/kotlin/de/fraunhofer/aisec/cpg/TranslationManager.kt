@@ -140,7 +140,7 @@ private constructor(
             // (AfterFrontend with componentName == null); if a specific component was requested,
             // runFrontends returned early and the phase is incomplete.
             val sp = ctx.config.stopPoint
-            if (sp is StopPoint.AfterFrontend) {
+            if (sp is TranslationPoint.AfterFrontend) {
                 result.executionPlan?.frontendsExecuted = sp.componentName == null
                 succeeded = true
                 return result
@@ -361,7 +361,7 @@ private constructor(
             // return early. The remaining components and include-path processing are deferred to
             // a later resume call.
             val sp = ctx.config.stopPoint
-            if (sp is StopPoint.AfterFrontend && sp.componentName == sc) {
+            if (sp is TranslationPoint.AfterFrontend && sp.componentName == sc) {
                 return usedFrontends
             }
         }
@@ -895,10 +895,11 @@ private constructor(
      *   markers for the passes that already ran. Just call this function; only the not-yet-DONE
      *   steps execute, so the graph continues exactly where it left off.
      *
-     * By default, any [StopPoint] that caused the translation to stop is *cleared*: resume means
-     * "continue to completion", not "stop again at the same point". Without this, a
-     * [StopPoint.BeforePass] would re-trigger on every resume since the targeted pass is still
-     * PENDING. Pass a non-null [stopPoint] to set a *new* stop point for this resume run instead.
+     * By default, any [TranslationPoint] that caused the translation to stop is *cleared*: resume
+     * means "continue to completion", not "stop again at the same point". Without this, a
+     * [TranslationPoint.BeforePass] would re-trigger on every resume since the targeted pass is
+     * still PENDING. Pass a non-null [resumePoint] to set a *new* translation point for this resume
+     * run instead.
      *
      * If the frontend phase did not complete ([ExecutionPlan.frontendsExecuted] != `true`),
      * [runFrontends] is called first for components not already present in [result] (components
@@ -907,17 +908,21 @@ private constructor(
      *
      * @param result a [TranslationResult] previously returned by [analyze] (possibly serialized and
      *   deserialized) whose [TranslationResult.executionPlan] is set.
-     * @param stopPoint an optional new [StopPoint] to stop at during this resume. `null` (default)
-     *   clears any previous stop point and runs to completion.
+     * @param resumePoint an optional new [TranslationPoint] to stop at during this resume. `null`
+     *   (default) clears any previous translation point and runs to completion.
      * @return [result], mutated in place.
      */
-    fun resume(result: TranslationResult, stopPoint: StopPoint? = null): TranslationResult {
+    fun resume(
+        result: TranslationResult,
+        resumePoint: TranslationPoint? = null,
+    ): TranslationResult {
         val ctx = result.finalCtx
         val plan = result.executionPlan
 
-        // Clear or replace the stop point: resume means "continue from where we stopped", not
+        // Clear or replace the translation point: resume means "continue from where we stopped",
+        // not
         // "stop again at the same point".
-        ctx.config.stopPointHolder = stopPoint?.let { StopPointHolder(it) }
+        ctx.config.translationPointHolder = resumePoint?.let { TranslationPointHolder(it) }
 
         if (plan?.frontendsExecuted != true) {
             val newFrontends = runFrontends(ctx, result)

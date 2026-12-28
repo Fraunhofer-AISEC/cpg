@@ -359,7 +359,7 @@ fun executePassesSequentially(
         // re-evaluates it.
         val sp = ctx.config.stopPoint
         if (
-            sp is StopPoint.BeforePass &&
+            sp is TranslationPoint.BeforePass &&
                 step.passClassName == sp.pass.java.name &&
                 plan.executedCount(step.pass) + 1 == sp.occurrence
         ) {
@@ -377,7 +377,8 @@ fun executePassesSequentially(
         step.state = StepState.DONE
 
         // After each pass execution, identify "dirty" nodes and identify which passes
-        // should be run afterward. This must happen *before* the stop-after-pass check below:
+        // should be run afterward. This must happen *before* the AfterPass translation point
+        // check below:
         // dirty re-injections are appended as PENDING PassSteps to the (persistable) plan, so they
         // survive serialization and are re-evaluated on resume. If we broke before this, the
         // dirty entries (which are @DoNotPersist) would be lost on serialize, and passes that
@@ -405,7 +406,7 @@ fun executePassesSequentially(
         // already recorded as PENDING steps in the plan and survive serialization.
         val spAfter = ctx.config.stopPoint
         if (
-            spAfter is StopPoint.AfterPass &&
+            spAfter is TranslationPoint.AfterPass &&
                 step.passClassName == spAfter.pass.java.name &&
                 plan.executedCount(step.pass) == spAfter.occurrence
         ) {
