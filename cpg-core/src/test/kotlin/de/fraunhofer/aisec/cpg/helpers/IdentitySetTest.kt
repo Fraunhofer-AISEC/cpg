@@ -218,4 +218,43 @@ class IdentitySetTest {
     fun testToSortedListOfEmptySet() {
         assertEquals(emptyList(), IdentitySet<String>().toSortedList())
     }
+
+    /**
+     * [IdentitySet.iterator] must return elements in insertion order, not in [IdentityHashMap]'s
+     * hash-table order (which is non-deterministic across JVM runs). This is a deterministic test:
+     * it asserts exact iteration order, so it fails reliably without the insertion-order iterator.
+     */
+    @Test
+    fun testIteratorReturnsInsertionOrder() {
+        val set = IdentitySet<String>()
+        // Insert in an order deliberately different from any natural sort, with enough elements
+        // that the IdentityHashMap's internal hash-table order cannot accidentally match.
+        val inserted = listOf("c", "a", "g", "b", "f", "d", "e", "h", "j", "i")
+        inserted.forEach { set.add(it) }
+
+        val iterated = mutableListOf<String>()
+        val iter = set.iterator()
+        while (iter.hasNext()) iterated.add(iter.next())
+
+        assertEquals(inserted, iterated)
+    }
+
+    /**
+     * [MutableIterator.remove] via [IdentitySet.iterator] must remove the last-returned element
+     * from the live set.
+     */
+    @Test
+    fun testIteratorRemove() {
+        val set = IdentitySet<String>()
+        listOf("a", "b", "c").forEach { set.add(it) }
+
+        val iter = set.iterator()
+        iter.next() // "a"
+        iter.remove()
+
+        assertFalse(set.contains("a"))
+        assertTrue(set.contains("b"))
+        assertTrue(set.contains("c"))
+        assertEquals(2, set.size)
+    }
 }

@@ -136,8 +136,32 @@ open class IdentitySet<T>(private val expectedMaxSize: Int = 4) : MutableSet<T> 
     }
 
     override fun iterator(): MutableIterator<T> {
-        @Suppress("UNCHECKED_CAST")
-        return map?.keys?.iterator() ?: (EmptyMutableIterator as MutableIterator<T>)
+        // Iterate in insertion order (tracked by `counter`), not in IdentityHashMap's hash-table
+        // order, which is non-deterministic across JVM runs (it depends on
+        // System.identityHashCode, which varies with ASLR). This is essential for typeObservers,
+        // where iteration order determines the order in which type propagation cascades fire —
+        // and thus which inference nodes get created.
+        //
+        // The iterator walks a snapshot of the set (via [toSortedList]); concurrent modifications
+        // are not detected (no CME). [remove] delegates to [IdentitySet.remove] so it mutates the
+        // live set, but the snapshot is not updated.
+        val sorted = toSortedList()
+        return object : MutableIterator<T> {
+            private val inner = sorted.iterator()
+            private var last: T? = null
+
+            override fun hasNext() = inner.hasNext()
+
+            override fun next(): T {
+                last = inner.next()
+                return last!!
+            }
+
+            override fun remove() {
+                val l = last ?: throw IllegalStateException()
+                this@IdentitySet.remove(l)
+            }
+        }
     }
 
     /**
