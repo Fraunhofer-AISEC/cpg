@@ -907,7 +907,8 @@ private constructor(
      * [de.fraunhofer.aisec.cpg.passes.executePassesSequentially] runs the remaining pass steps.
      *
      * @param result a [TranslationResult] previously returned by [analyze] (possibly serialized and
-     *   deserialized) whose [TranslationResult.executionPlan] is set.
+     *   deserialized) whose [TranslationResult.executionPlan] is set; resume() will fail if it is
+     *   null (e.g. a snapshot whose plan could not be restored).
      * @param resumePoint an optional new [TranslationPoint] to stop at during this resume. `null`
      *   (default) clears any previous translation point and runs to completion.
      * @return [result], mutated in place.
@@ -920,8 +921,8 @@ private constructor(
         val plan =
             result.executionPlan
                 ?: error(
-                    "resume requires an execution plan; the snapshot did not carry one (or it " +
-                        "could not be deserialized), so there is no record of which passes already ran."
+                    "resume() will fail because the snapshot has no execution plan; there is " +
+                        "no record of which passes already ran."
                 )
 
         // Apply the effective stop point only for the duration of this resume, without mutating

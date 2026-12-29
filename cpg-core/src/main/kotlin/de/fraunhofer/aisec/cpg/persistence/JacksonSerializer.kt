@@ -884,13 +884,11 @@ fun deserializeFromJson(json: String): TranslationResult {
                     result.executionPlan =
                         objectMapper.treeToValue(planJson, ExecutionPlan::class.java)
                 } catch (e: Exception) {
-                    // The plan was serialized but cannot be read back. A null plan makes
-                    // executePassesSequentially silently rebuild a fresh one, so every pass
-                    // would re-run on an already-processed graph (and some passes, e.g.
-                    // DFGPass, are not edge-idempotent). Warn loudly so this is visible.
+                    // The plan was serialized but cannot be read back. resume() fails fast on a
+                    // null plan, so this snapshot cannot be resumed until the plan is restored.
                     log.warn(
-                        "Could not restore executionPlan from snapshot; resume will rebuild a " +
-                            "fresh plan and re-run all passes: {}",
+                        "Could not restore executionPlan from snapshot; resume() will fail " +
+                            "because the snapshot has no execution plan: {}",
                         e.message,
                     )
                 }
