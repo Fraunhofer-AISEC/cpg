@@ -175,9 +175,9 @@ class ApplicationSetupProjectTest {
     }
 
     /**
-     * The --stop-before / --stop-resume-before option resolves a pass by its simple name to a
-     * [TranslationPoint.BeforePass] and wires it onto the [TranslationConfiguration] via
-     * [TranslationConfiguration.Builder.stopBefore].
+     * The --stop-before option (an alias of --stop-resume-before / --resume-before) resolves a pass
+     * by its simple name to a [TranslationPoint.BeforePass] and wires it onto the
+     * [TranslationConfiguration] via [TranslationConfiguration.Builder.stopBefore].
      */
     @Test
     fun testStopBeforePassResolvesSimpleName(@TempDir tmp: Path) {
@@ -222,13 +222,15 @@ class ApplicationSetupProjectTest {
         assertEquals("myComponent", afterFrontendNamed.componentName)
 
         // "all" normalizes to the whole frontend phase (null component name).
-        val stopPoint =
-            application("--stop-after-frontend", "all", file.toString())
-                .setupProject()
-                .config
-                .stopPoint
-        assertIs<TranslationPoint.AfterFrontend>(stopPoint)
-        assertEquals(null, stopPoint.componentName)
+        for (value in listOf("all", "")) {
+            val stopPoint =
+                application("--stop-after-frontend", value, file.toString())
+                    .setupProject()
+                    .config
+                    .stopPoint
+            assertIs<TranslationPoint.AfterFrontend>(stopPoint)
+            assertEquals(null, stopPoint.componentName)
+        }
     }
 
     /**
