@@ -101,6 +101,7 @@ import de.fraunhofer.aisec.cpg.sarif.IndexedContent
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import java.io.IOException
 import java.lang.reflect.Field
+import java.lang.reflect.InaccessibleObjectException
 import java.lang.reflect.Modifier
 import java.nio.file.Path
 import java.util.IdentityHashMap
@@ -657,6 +658,10 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
             } catch (e: IllegalAccessException) {
                 log.debug("Cannot access property {} on {}", prop.name, this::class.simpleName, e)
                 null
+            } catch (e: InaccessibleObjectException) {
+                // isAccessible can be denied on sealed/JDK modules; skip the property.
+                log.debug("Cannot access property {} on {}", prop.name, this::class.simpleName, e)
+                null
             }
         val toUnwrapp = mutableListOf(value)
         while (toUnwrapp.isNotEmpty()) {
@@ -908,11 +913,18 @@ private fun restoreCodeSpans(nodes: Collection<Node>) {
         }
     }
 
-    // Step 2: restore content on each interned CodeSpan.
+    // Step 2: restore content on each interned CodeSpan. If the source text could
+    // not be recovered (no literalCode, file not on disk — e.g. graph loaded on
+    // another machine), null out the span so Node.code falls back to literalCode
+    // (null) instead of materializing an empty content and throwing.
     for (node in nodes) {
         val span = codeSpanField.get(node) as? CodeSpan ?: continue
-        val indexed = node.location?.artifactLocation?.indexedContent ?: continue
-        span.content = indexed.text
+        val indexed = node.location?.artifactLocation?.indexedContent
+        if (indexed != null) {
+            span.content = indexed.text
+        } else {
+            codeSpanField.set(node, null)
+        }
     }
 }
 
@@ -1163,6 +1175,10 @@ private fun initOverlayNodeDelegates(instance: Node, type: Class<*>) {
         }
     } catch (e: ReflectiveOperationException) {
         log.debug("Failed to init overlay node delegates for {}", type.simpleName, e)
+    } catch (e: RuntimeException) {
+        // Unsafe-allocated nodes have run no constructor; setters can throw IAE/CCE/NPE,
+        // none of which are ReflectiveOperationException. Keep this best-effort.
+        log.debug("Failed to init overlay node delegates for {}", type.simpleName, e)
     }
 }
 
@@ -1178,6 +1194,11 @@ private fun populateNode(
             .readerForUpdating(instance)
             .readValue<Node>(objectMapper.treeAsTokens(nodeJson))
     } catch (e: JacksonException) {
+        log.debug("Failed to populate scalar properties for {}", type.simpleName, e)
+    } catch (e: RuntimeException) {
+        // readerForUpdating runs on Unsafe-allocated nodes whose setters can throw
+        // NPE/IllegalArgumentException/ClassCastException; keep this best-effort so one
+        // half-populated node does not abort the whole deserialization.
         log.debug("Failed to populate scalar properties for {}", type.simpleName, e)
     }
 }
@@ -1225,6 +1246,8 @@ private fun buildScope(
     try {
         objectMapper.readerForUpdating(scope).readValue<Scope>(objectMapper.treeAsTokens(scopeJson))
     } catch (e: JacksonException) {
+        log.debug("Failed to populate scalar properties for scope {}", scope.name, e)
+    } catch (e: RuntimeException) {
         log.debug("Failed to populate scalar properties for scope {}", scope.name, e)
     }
     return scope
@@ -1304,8 +1327,17 @@ private fun relinkNodeReferences(
             // isNodeReachable returns false because the static type is an interface. The writer
             // serialized them as bare @id strings; resolve those through the registry so the
             // resuming passes see the same helper/target node as the in-memory graph.
+            //
+            // Restrict to interface-typed fields whose declared type the resolved Node
+            // satisfies: this avoids a per-field registry lookup for every textual
+            // (String/enum/Any) field on every node, and prevents a textual value that
+            // happens to match a node id from being written into a non-node field (e.g.
+            // a String or Any field — Object.isAssignableFrom(Node) is always true, so the
+            // isInterface check is what excludes it).
             if (!jsonValue.isTextual) continue
+            if (!field.type.isInterface) continue
             val resolved = registry.lookup(jsonValue.asText()) ?: continue
+            if (!field.type.isAssignableFrom(resolved::class.java)) continue
             try {
                 field.isAccessible = true
                 if (!Modifier.isFinal(field.modifiers)) {
