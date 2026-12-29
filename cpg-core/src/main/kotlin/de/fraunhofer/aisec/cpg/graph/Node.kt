@@ -69,13 +69,9 @@ import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
 /** The base class for all graph objects that are going to be persisted in the database. */
-// @JsonIdentityInfo(generator = ObjectIdGenerators.PropertyGenerator::class, property = "id")
-
 @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, include = JsonTypeInfo.As.PROPERTY, property = "@class")
 @JsonIdentityInfo(generator = ObjectIdGenerators.UUIDGenerator::class, property = "@id")
 @JsonIdentityReference(alwaysAsId = true)
-// @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, include = JsonTypeInfo.As.PROPERTY, property =
-// "@class")
 abstract class Node() :
     IVisitable,
     Persistable,
@@ -182,7 +178,6 @@ abstract class Node() :
      * [LanguageProvider] at the time when the node is created.
      */
     @Relationship(value = "LANGUAGE", direction = Relationship.Direction.OUTGOING)
-    // @JsonBackReference THis should not be necessary when serializing with JSON Identity info
     override var language: Language<*> = UnknownLanguage
 
     /**
@@ -195,7 +190,6 @@ abstract class Node() :
      * the [Record].
      */
     @Relationship(value = "SCOPE", direction = Relationship.Direction.OUTGOING)
-    // @JsonBackReference THis should not be necessary when serializing with JSON Identity info
     override var scope: Scope? = null
 
     /** Optional comment of this node. */
