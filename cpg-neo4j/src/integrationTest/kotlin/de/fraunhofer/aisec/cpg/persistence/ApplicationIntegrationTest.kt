@@ -38,6 +38,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.GraphDatabase
+import org.neo4j.driver.Session
 import picocli.CommandLine
 
 /**
@@ -76,7 +77,7 @@ class ApplicationIntegrationTest {
     }
 
     /** Runs a [block] against a Neo4j session, closing the driver and session safely. */
-    private fun withSession(block: (org.neo4j.driver.Session) -> Unit) {
+    private fun withSession(block: (Session) -> Unit) {
         GraphDatabase.driver("bolt://localhost:7687", AuthTokens.basic("neo4j", "password")).use {
             driver ->
             driver.session().use { block(it) }
