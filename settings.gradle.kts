@@ -89,4 +89,9 @@ if (enableCodyzeConsole) include(":codyze-console")
 
 kover {
     enableCoverage()
+    instrumentation {
+        // Kotlin 2.5.0's PsiTokenUtils hard-casts KtNodeTypes fields to IElementType and breaks on
+        // Kover's injected field. Can be removed again with Kotlin 2.5.1.
+        excludedClasses.add("org.jetbrains.kotlin.*")
+    }
 }
