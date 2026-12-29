@@ -50,6 +50,7 @@ dependencies {
 
     implementation(libs.bundles.log4j)
     implementation(libs.kotlin.reflect)
+    api(libs.jackson)
     implementation(libs.jacksonyml)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.collections.immutable)

@@ -1,5 +1,6 @@
 import org.gradle.accessors.dm.LibrariesForLibs
 import org.gradle.api.services.BuildServiceParameters.None
+import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
@@ -160,5 +161,22 @@ val libs = the<LibrariesForLibs>()  // necessary to be able to use the version c
 dependencies {
     implementation(libs.apache.commons.lang3)
     implementation(libs.jackson)
+}
+
+//
+// JaCoCo coverage configuration
+//
+// The default jacocoTestReport task only uses execution data from the "test" task. We extend it
+// to also include the "integrationTest" execution data so that the coverage report reflects
+// the real test coverage (many code paths are only exercised by integration tests with real
+// language frontends, not by the unit tests with TestLanguage).
+//
+tasks.named<JacocoReport>("jacocoTestReport") {
+    executionData.from(fileTree(layout.buildDirectory.dir("jacoco")).include("*.exec"))
+    // Use a lazy provider so the dependency is set even though the integrationTest task is
+    // registered lazily by the testing block above.
+    tasks.matching { it.name == "integrationTest" }.configureEach {
+        dependsOn(this)
+    }
 }
 
