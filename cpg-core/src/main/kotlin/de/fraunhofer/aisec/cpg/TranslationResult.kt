@@ -266,9 +266,10 @@ constructor(
      * The execution plan for this translation: the ordered pass steps and their current state
      * ([StepState]), plus the planned components and the frontends that ran. Computed once in
      * [TranslationManager.analyzeNonAsync] via [ExecutionPlan.fromConfig] and updated as passes
-     * execute. Persistable (not [DoNotPersist]), so it round-trips through
-     * `serializeToJson`/`deserializeFromJson` and lets a loaded snapshot report which passes are
-     * still pending via [ExecutionPlan.remainingPassSteps].
+     * execute. Excluded from Neo4j via [DoNotPersist], but it still round-trips through
+     * `serializeToJson`/`deserializeFromJson` because the JSON serializer restores it explicitly
+     * (see `deserializeFromJson`), so a loaded snapshot can report which passes are still pending
+     * via [ExecutionPlan.remainingPassSteps].
      */
     @DoNotPersist var executionPlan: ExecutionPlan? = null
 

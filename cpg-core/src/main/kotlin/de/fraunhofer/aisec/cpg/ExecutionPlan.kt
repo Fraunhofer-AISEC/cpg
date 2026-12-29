@@ -30,9 +30,6 @@ import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.passes.Pass
 import java.io.File
 import kotlin.reflect.KClass
-import org.slf4j.LoggerFactory
-
-private val log = LoggerFactory.getLogger("de.fraunhofer.aisec.cpg.ExecutionPlan")
 
 /**
  * State of a single [PassStep] within an [ExecutionPlan].
@@ -77,7 +74,13 @@ class PassStep {
         this.state = state
     }
 
-    /** Resolves [passClassName] back to a [KClass]. */
+    /**
+     * Resolves [passClassName] back to a [KClass]. Throws [IllegalStateException] if the class is
+     * not on the classpath (e.g. a snapshot from a build with different passes, or a renamed pass)
+     * instead of returning a placeholder: the driver would otherwise try to instantiate the sealed
+     * [Pass] base class or match stop points against the wrong class name, producing obscure
+     * failures much later.
+     */
     @get:JsonIgnore
     val pass: KClass<out Pass<out Node>>
         get() {
@@ -85,14 +88,11 @@ class PassStep {
             return try {
                 Class.forName(passClassName).kotlin as KClass<out Pass<out Node>>
             } catch (e: ClassNotFoundException) {
-                log.warn(
-                    "Could not find pass class {} on the classpath; returning {} as a placeholder",
-                    passClassName,
-                    Pass::class.java.name,
+                throw IllegalStateException(
+                    "Pass class $passClassName from the execution plan is not on the classpath; " +
+                        "the snapshot cannot be resumed with the current set of registered passes.",
                     e,
                 )
-                @Suppress("UNCHECKED_CAST")
-                Pass::class as KClass<out Pass<out Node>>
             }
         }
 

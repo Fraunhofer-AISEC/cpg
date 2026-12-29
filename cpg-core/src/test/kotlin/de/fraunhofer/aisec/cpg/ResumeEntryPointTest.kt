@@ -39,6 +39,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -75,6 +76,26 @@ class ResumeEntryPointTest {
             TranslationConfiguration.builder()
                 .topLevels(mapOf("app" to topLevel))
                 .softwareComponents(mutableMapOf("app" to listOf(File(topLevel, "caller.stale"))))
+                .registerLanguage<StaleStubTestLanguage>()
+                .minimalPasses()
+                .disableCleanup()
+                .build()
+        return TranslationManager.builder().config(config).build().analyze().get()
+    }
+
+    /**
+     * Same as [oneShotResult] but with two components ("app" and "lib"), so component-level stop
+     * points can be exercised. "app" calls foo, "lib" defines it.
+     */
+    private fun twoComponentOneShotResult(): TranslationResult {
+        val topLevel =
+            Files.createTempDirectory("cpg-resume-two-comp-test").toFile().apply { deleteOnExit() }
+        val caller = tempSource(topLevel, "caller.stale", "call:foo")
+        val def = tempSource(topLevel, "foo.stale", "define:foo")
+        val config =
+            TranslationConfiguration.builder()
+                .topLevels(mapOf("app" to topLevel, "lib" to topLevel))
+                .softwareComponents(mutableMapOf("app" to listOf(caller), "lib" to listOf(def)))
                 .registerLanguage<StaleStubTestLanguage>()
                 .minimalPasses()
                 .disableCleanup()
@@ -279,6 +300,103 @@ class ResumeEntryPointTest {
         assertTrue(plan.passSteps.all { it.state == StepState.DONE })
 
         // The resumed graph should be structurally equivalent to the one-shot result.
+        assertGraphSimilar(oneShotMetrics, stopped.metrics(), "resumed vs one-shot")
+    }
+
+    @Test
+    fun testResumeFailsWhenExecutionPlanIsMissing() {
+        // A snapshot that was supposed to carry a plan but has none (e.g. because restoring it
+        // failed during deserialization) must not silently re-run every pass on an
+        // already-processed graph. resume() requires an execution plan and fails fast.
+        val result = oneShotResult()
+        val tm = result.translationManager
+        result.executionPlan = null
+
+        assertFailsWith<IllegalStateException> { tm.resume(result) }
+    }
+
+    @Test
+    fun testResumeWithNonNullResumePointStopsAtNewPoint() {
+        val oneShot = oneShotResult()
+        val oneShotMetrics = oneShot.metrics()
+
+        // First, stop after the frontend phase (no passes run).
+        val topLevel =
+            Files.createTempDirectory("cpg-resume-resume-point").toFile().apply { deleteOnExit() }
+        tempSource(topLevel, "caller.stale", "call:foo")
+        val config =
+            TranslationConfiguration.builder()
+                .topLevels(mapOf("app" to topLevel))
+                .softwareComponents(mutableMapOf("app" to listOf(File(topLevel, "caller.stale"))))
+                .registerLanguage<StaleStubTestLanguage>()
+                .minimalPasses()
+                .disableCleanup()
+                .stopAfter(TranslationPoint.AfterFrontend())
+                .build()
+        val tm = TranslationManager.builder().config(config).build()
+        val stopped = tm.analyze().get()
+        val plan = stopped.executionPlan!!
+        assertTrue(plan.passSteps.all { it.state == StepState.PENDING })
+
+        // Resume with a non-null resumePoint: stop again after SymbolResolver (occurrence 1).
+        tm.resume(stopped, TranslationPoint.AfterPass(SymbolResolver::class, 1))
+
+        // SymbolResolver is DONE; DFGPass (later in the order) is still PENDING — the resumePoint
+        // stopped the resume before it ran.
+        assertEquals(
+            StepState.DONE,
+            plan.passSteps.first { it.passClassName == SymbolResolver::class.java.name }.state,
+        )
+        assertEquals(
+            StepState.PENDING,
+            plan.passSteps.first { it.passClassName == DFGPass::class.java.name }.state,
+        )
+
+        // The original stop point (AfterFrontend) is restored on the shared config, so a second
+        // resume() with no resumePoint runs to completion.
+        tm.resume(stopped)
+        assertTrue(plan.passSteps.all { it.state == StepState.DONE })
+        assertGraphSimilar(oneShotMetrics, stopped.metrics(), "resumed vs one-shot")
+    }
+
+    @Test
+    fun testStopAfterOneComponentFrontendThenResumeSkipsAlreadyParsedComponent() {
+        val oneShot = twoComponentOneShotResult()
+        val oneShotMetrics = oneShot.metrics()
+
+        // Two components: stop after the "app" component's frontend only. The "lib" component is
+        // not parsed yet, and no passes have run.
+        val topLevel =
+            Files.createTempDirectory("cpg-resume-comp-skip").toFile().apply { deleteOnExit() }
+        val caller = tempSource(topLevel, "caller.stale", "call:foo")
+        val def = tempSource(topLevel, "foo.stale", "define:foo")
+        val config =
+            TranslationConfiguration.builder()
+                .topLevels(mapOf("app" to topLevel, "lib" to topLevel))
+                .softwareComponents(mutableMapOf("app" to listOf(caller), "lib" to listOf(def)))
+                .registerLanguage<StaleStubTestLanguage>()
+                .minimalPasses()
+                .disableCleanup()
+                .stopAfter(TranslationPoint.AfterFrontend("app"))
+                .build()
+        val tm = TranslationManager.builder().config(config).build()
+        val stopped = tm.analyze().get()
+        val plan = stopped.executionPlan!!
+
+        // Only the "app" component was parsed; frontendsExecuted is false because the whole
+        // frontend phase did not complete.
+        assertFalse(plan.frontendsExecuted)
+        assertEquals(1, stopped.components.size)
+        assertEquals("app", stopped.components.single().name.localName)
+        assertTrue(plan.passSteps.all { it.state == StepState.PENDING })
+
+        // Resume: runFrontends skips the already-present "app" component and parses "lib"; then
+        // all passes run.
+        tm.resume(stopped)
+
+        assertTrue(plan.frontendsExecuted)
+        assertTrue(plan.passSteps.all { it.state == StepState.DONE })
+        assertEquals(setOf("app", "lib"), stopped.components.map { it.name.localName }.toSet())
         assertGraphSimilar(oneShotMetrics, stopped.metrics(), "resumed vs one-shot")
     }
 }

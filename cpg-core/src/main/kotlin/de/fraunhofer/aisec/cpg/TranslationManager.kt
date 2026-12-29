@@ -917,19 +917,26 @@ private constructor(
         resumePoint: TranslationPoint? = null,
     ): TranslationResult {
         val ctx = result.finalCtx
-        val plan = result.executionPlan
+        val plan =
+            result.executionPlan
+                ?: error(
+                    "resume requires an execution plan; the snapshot did not carry one (or it " +
+                        "could not be deserialized), so there is no record of which passes already ran."
+                )
 
-        // Clear or replace the translation point: resume means "continue from where we stopped",
-        // not
-        // "stop again at the same point".
-        ctx.config.translationPointHolder = resumePoint?.let { TranslationPointHolder(it) }
-
-        if (plan?.frontendsExecuted != true) {
-            val newFrontends = runFrontends(ctx, result)
-            ctx.executedFrontends.addAll(newFrontends)
-            plan?.let { p ->
-                p.frontendsExecuted = true
-                p.frontends =
+        // Apply the effective stop point only for the duration of this resume, without mutating
+        // the shared config beyond it: resume means "continue from where we stopped", not "stop
+        // again at the same point". Restoring the original holder in a finally keeps the config
+        // usable for a later analyze()/resume() even if resume throws.
+        val config = ctx.config
+        val originalHolder = config.translationPointHolder
+        config.translationPointHolder = resumePoint?.let { TranslationPointHolder(it) }
+        try {
+            if (plan.frontendsExecuted != true) {
+                val newFrontends = runFrontends(ctx, result)
+                ctx.executedFrontends.addAll(newFrontends)
+                plan.frontendsExecuted = true
+                plan.frontends =
                     ctx.executedFrontends
                         .map {
                             FrontendPlan(
@@ -940,10 +947,12 @@ private constructor(
                         }
                         .toMutableList()
             }
-        }
 
-        executePassesSequentially(ctx, result, ctx.executedFrontends)
-        return result
+            executePassesSequentially(ctx, result, ctx.executedFrontends)
+            return result
+        } finally {
+            config.translationPointHolder = originalHolder
+        }
     }
 
     class Builder {
