@@ -25,13 +25,17 @@
  */
 package de.fraunhofer.aisec.cpg_vis_neo4j
 
+import de.fraunhofer.aisec.cpg.ConfigurationException
+import de.fraunhofer.aisec.cpg.TranslationPoint
 import de.fraunhofer.aisec.cpg.passes.ControlDependenceGraphPass
+import de.fraunhofer.aisec.cpg.passes.DFGPass
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.io.TempDir
@@ -168,5 +172,101 @@ class ApplicationSetupProjectTest {
         assertFailsWith<IllegalArgumentException> {
             application("--json-compilation-database", cc.toString()).setupProject()
         }
+    }
+
+    /**
+     * The --stop-before / --stop-resume-before option resolves a pass by its simple name to a
+     * [TranslationPoint.BeforePass] and wires it onto the [TranslationConfiguration] via
+     * [TranslationConfiguration.Builder.stopBefore].
+     */
+    @Test
+    fun testStopBeforePassResolvesSimpleName(@TempDir tmp: Path) {
+        val file = tmp.resolve("main.c")
+        file.writeText("int main() { return 0; }")
+
+        val project = application("--stop-before", "DFGPass", file.toString()).setupProject()
+
+        val stopPoint = project.config.stopPoint
+        assertIs<TranslationPoint.BeforePass>(stopPoint)
+        assertEquals(DFGPass::class, stopPoint.pass)
+        assertEquals(1, stopPoint.occurrence)
+    }
+
+    /**
+     * The --stop-after option accepts a fully-qualified class name and resolves it via the
+     * classpath, producing an [TranslationPoint.AfterPass]. The --stop-after-frontend option
+     * produces an [TranslationPoint.AfterFrontend]; "all" and the empty string normalize to a
+     * `null` component name (whole frontend phase), while any other value is kept verbatim.
+     */
+    @Test
+    fun testStopAfterPassAndAfterFrontendResolveTranslationPoint(@TempDir tmp: Path) {
+        val file = tmp.resolve("main.c")
+        file.writeText("int main() { return 0; }")
+
+        // Fully-qualified class name is resolved through Class.forName.
+        val afterPass =
+            application("--stop-after", "de.fraunhofer.aisec.cpg.passes.DFGPass", file.toString())
+                .setupProject()
+                .config
+                .stopPoint
+        assertIs<TranslationPoint.AfterPass>(afterPass)
+        assertEquals(DFGPass::class, afterPass.pass)
+
+        // A named component is preserved verbatim.
+        val afterFrontendNamed =
+            application("--stop-after-frontend", "myComponent", file.toString())
+                .setupProject()
+                .config
+                .stopPoint
+        assertIs<TranslationPoint.AfterFrontend>(afterFrontendNamed)
+        assertEquals("myComponent", afterFrontendNamed.componentName)
+
+        // "all" normalizes to the whole frontend phase (null component name).
+        val stopPoint =
+            application("--stop-after-frontend", "all", file.toString())
+                .setupProject()
+                .config
+                .stopPoint
+        assertIs<TranslationPoint.AfterFrontend>(stopPoint)
+        assertEquals(null, stopPoint.componentName)
+    }
+
+    /**
+     * [Application.resolveTranslationPoint] rejects more than one stop option at a time, and
+     * [Application.resolvePassClass] rejects unknown pass names (both simple and fully-qualified).
+     */
+    @Test
+    fun testResolveTranslationPointErrors(@TempDir tmp: Path) {
+        val file = tmp.resolve("main.c")
+        file.writeText("int main() { return 0; }")
+
+        // More than one stop option is a configuration error.
+        assertFailsWith<ConfigurationException> {
+            application(
+                    file.toString(),
+                    "--stop-before",
+                    "DFGPass",
+                    "--stop-after-frontend",
+                    "myComponent",
+                )
+                .setupProject()
+        }
+
+        // An unknown simple pass name is rejected with a helpful message.
+        val unknownSimple =
+            assertFailsWith<ConfigurationException> {
+                application("--stop-before", "NotARealPass", file.toString()).setupProject()
+            }
+        val simpleMessage = assertNotNull(unknownSimple.message)
+        assertTrue(simpleMessage.contains("--list-passes"))
+
+        // A fully-qualified class name that is not on the classpath is rejected.
+        val unknownFqcn =
+            assertFailsWith<ConfigurationException> {
+                application("--stop-after", "com.example.NoSuchPass", file.toString())
+                    .setupProject()
+            }
+        val fqcnMessage = assertNotNull(unknownFqcn.message)
+        assertTrue(fqcnMessage.contains("class not found"))
     }
 }
