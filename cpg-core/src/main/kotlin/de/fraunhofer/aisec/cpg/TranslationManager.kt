@@ -94,6 +94,10 @@ private constructor(
 
         // Build a new translation result
         val result = TranslationResult(this, ctx)
+        // Compute the execution plan up front (components + ordered pass steps). The frontend
+        // portion is filled in after runFrontends, once the file→frontend mapping is known. The
+        // plan is storable, so a serialized snapshot carries which passes already ran.
+        result.executionPlan = ExecutionPlan.fromConfig(ctx.config)
 
         val outerBench =
             Benchmark(TranslationManager::class.java, "Translation into full graph", false, result)
@@ -114,7 +118,33 @@ private constructor(
                     }
             }
             ctx.executedFrontends.addAll(executedFrontends)
+            // Record the frontends that ran in the plan. This part of the plan can only be
+            // determined during the file walk (file → language/frontend), not at config time.
+            result.executionPlan?.let { plan ->
+                plan.frontendsExecuted = true
+                plan.frontends =
+                    executedFrontends
+                        .map {
+                            FrontendPlan(
+                                it.language::class.java.name,
+                                it::class.java.name,
+                                emptyList(),
+                            )
+                        }
+                        .toMutableList()
+            }
             bench.addMeasurement()
+
+            // If the caller requested a stop after the frontend phase, return early without
+            // running passes. frontendsExecuted is true only if the whole phase completed
+            // (AfterFrontend with componentName == null); if a specific component was requested,
+            // runFrontends returned early and the phase is incomplete.
+            val sp = ctx.config.stopPoint
+            if (sp is TranslationPoint.AfterFrontend) {
+                result.executionPlan?.frontendsExecuted = sp.componentName == null
+                succeeded = true
+                return result
+            }
 
             executePassesSequentially(ctx, result, executedFrontends, callbacks)
             succeeded = true
@@ -194,6 +224,11 @@ private constructor(
         var useParallelFrontends = ctx.config.useParallelFrontends
 
         for (sc in ctx.config.softwareComponents.keys) {
+            // When resuming, skip components that already exist in the result (their files
+            // were already parsed in the original run).
+            if (result.components.any { it.name.toString() == sc }) {
+                continue
+            }
             val component = Component()
             component.name = Name(sc)
             component.location = with(ctx) { component.topLevel()?.toPath()?.toLocation() }
@@ -321,6 +356,14 @@ private constructor(
 
             // Collects all used languages used in the main analysis code
             result.usedLanguages.addAll(sourceLocations.mapNotNull { with(ctx) { it.language } })
+
+            // If the caller requested a stop after this specific component's frontend parsing,
+            // return early. The remaining components and include-path processing are deferred to
+            // a later resume call.
+            val sp = ctx.config.stopPoint
+            if (sp is TranslationPoint.AfterFrontend && sp.componentName == sc) {
+                return usedFrontends
+            }
         }
 
         // Adds all languages provided as additional sources that may be relevant in the main code
@@ -837,6 +880,80 @@ private constructor(
          */
         val absolute: File
             get() = includePath.resolve(relative).canonicalFile
+    }
+
+    /**
+     * Resumes a previously stopped (or serialized-and-deserialized) [TranslationResult] to
+     * completion.
+     *
+     * Two use cases:
+     * - **UC4 — re-execute the whole plan**: reset all [PassStep]s in
+     *   [TranslationResult.executionPlan] to [StepState.PENDING], then call this function. Every
+     *   pass runs again from scratch, producing a fresh graph (useful after patching the graph
+     *   between runs).
+     * - **UC5 — resume after a persisted snapshot**: the [ExecutionPlan] was serialized with DONE
+     *   markers for the passes that already ran. Just call this function; only the not-yet-DONE
+     *   steps execute, so the graph continues exactly where it left off.
+     *
+     * By default, any [TranslationPoint] that caused the translation to stop is *cleared*: resume
+     * means "continue to completion", not "stop again at the same point". Without this, a
+     * [TranslationPoint.BeforePass] would re-trigger on every resume since the targeted pass is
+     * still PENDING. Pass a non-null [resumePoint] to set a *new* translation point for this resume
+     * run instead.
+     *
+     * If the frontend phase did not complete ([ExecutionPlan.frontendsExecuted] != `true`),
+     * [runFrontends] is called first for components not already present in [result] (components
+     * whose name is already in [result.components] are skipped). Then
+     * [de.fraunhofer.aisec.cpg.passes.executePassesSequentially] runs the remaining pass steps.
+     *
+     * @param result a [TranslationResult] previously returned by [analyze] (possibly serialized and
+     *   deserialized) whose [TranslationResult.executionPlan] is set; resume() will fail if it is
+     *   null (e.g. a snapshot whose plan could not be restored).
+     * @param resumePoint an optional new [TranslationPoint] to stop at during this resume. `null`
+     *   (default) clears any previous translation point and runs to completion.
+     * @return [result], mutated in place.
+     */
+    fun resume(
+        result: TranslationResult,
+        resumePoint: TranslationPoint? = null,
+    ): TranslationResult {
+        val ctx = result.finalCtx
+        val plan =
+            result.executionPlan
+                ?: error(
+                    "resume() will fail because the snapshot has no execution plan; there is " +
+                        "no record of which passes already ran."
+                )
+
+        // Apply the effective stop point only for the duration of this resume, without mutating
+        // the shared config beyond it: resume means "continue from where we stopped", not "stop
+        // again at the same point". Restoring the original holder in a finally keeps the config
+        // usable for a later analyze()/resume() even if resume throws.
+        val config = ctx.config
+        val originalHolder = config.translationPointHolder
+        config.translationPointHolder = resumePoint?.let { TranslationPointHolder(it) }
+        try {
+            if (plan.frontendsExecuted != true) {
+                val newFrontends = runFrontends(ctx, result)
+                ctx.executedFrontends.addAll(newFrontends)
+                plan.frontendsExecuted = true
+                plan.frontends =
+                    ctx.executedFrontends
+                        .map {
+                            FrontendPlan(
+                                it.language::class.java.name,
+                                it::class.java.name,
+                                emptyList(),
+                            )
+                        }
+                        .toMutableList()
+            }
+
+            executePassesSequentially(ctx, result, ctx.executedFrontends)
+            return result
+        } finally {
+            config.translationPointHolder = originalHolder
+        }
     }
 
     class Builder {

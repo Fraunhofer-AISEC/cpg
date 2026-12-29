@@ -55,6 +55,7 @@ import com.fasterxml.jackson.databind.ser.SerializerFactory
 import com.fasterxml.jackson.databind.ser.impl.WritableObjectId
 import com.fasterxml.jackson.databind.ser.std.StdSerializer
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import de.fraunhofer.aisec.cpg.ExecutionPlan
 import de.fraunhofer.aisec.cpg.ScopeManager
 import de.fraunhofer.aisec.cpg.TranslationContext
 import de.fraunhofer.aisec.cpg.TranslationManager
@@ -869,6 +870,30 @@ fun deserializeFromJson(json: String): TranslationResult {
         // TranslationResult constructor, so a null-check is always false. Phase 1's populateNode
         // populates it (via readerForUpdating), and relinkTranslationContext below handles the
         // case where that population was incomplete.
+        //
+        // Restore the execution plan explicitly. Like finalCtx, it is a non-Node sub-object:
+        // phase 1's populateNode can abort partway through TranslationResult's properties
+        // (e.g. on the un-deserializable `Map<String, List<File>>` in the nested config), so the
+        // plan field may be left null even though it was serialized. Deserializing it directly
+        // from its nested JSON is reliable because ExecutionPlan is a plain bean with a no-arg
+        // constructor and no node-reference properties.
+        if (result.executionPlan == null) {
+            val planJson = resultJson.get("executionPlan")
+            if (planJson != null && !planJson.isNull) {
+                try {
+                    result.executionPlan =
+                        objectMapper.treeToValue(planJson, ExecutionPlan::class.java)
+                } catch (e: Exception) {
+                    // The plan was serialized but cannot be read back. resume() fails fast on a
+                    // null plan, so this snapshot cannot be resumed until the plan is restored.
+                    log.warn(
+                        "Could not restore executionPlan from snapshot; resume() will fail " +
+                            "because the snapshot has no execution plan: {}",
+                        e.message,
+                    )
+                }
+            }
+        }
         relinkTranslationContext(result, resultJson, registry, objectMapper)
     }
 

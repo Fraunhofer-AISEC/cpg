@@ -302,8 +302,20 @@ sealed class Pass<T : Node>(final override val ctx: TranslationContext, val sort
 }
 
 /**
- * Executes all passes in [TranslationConfiguration.registeredPasses] of [ctx] sequentially. This
- * also takes care of re-running passes using the [markDirty] / [markClean] system.
+ * Executes the passes of [ctx] sequentially, driving off [TranslationResult.executionPlan] when one
+ * is present. This also takes care of re-running passes using the [markDirty] / [markClean] system.
+ *
+ * When [TranslationResult.executionPlan] is set, the queue is seeded from the plan's
+ * [ExecutionPlan.remainingPassSteps] instead of the full
+ * [TranslationConfiguration.registeredPasses]. This is what makes resume work: a plan deserialized
+ * from a snapshot already carries [StepState.DONE] markers, so only the not-yet-run passes execute.
+ * Each step's [PassStep.state] is updated as it runs, and dirty re-injection appends a new
+ * [StepState.PENDING] step for the re-run — so the plan is also an execution log: the number of
+ * times a pass ran is the number of its [StepState.DONE] steps.
+ *
+ * If no execution plan is present (e.g. a [TranslationResult] not created via
+ * [TranslationManager.analyze]), one is built from the config so that the pass set and ordering are
+ * the same as today.
  */
 fun executePassesSequentially(
     ctx: TranslationContext,
@@ -311,21 +323,28 @@ fun executePassesSequentially(
     executedFrontends: Set<LanguageFrontend<*, *>>,
     callbacks: Collection<TranslationProgressCallback>? = null,
 ) {
-    // Execute all passes in sequence. First convert the list of passes to a queue
-    val queue = ArrayDeque<KClass<out Pass<out Node>>>()
-    queue.addAll(ctx.config.registeredPasses.flatten())
+    // Ensure an execution plan exists. When resuming from a serialized snapshot, the plan (with
+    // its DONE markers) is already attached; otherwise build a fresh one from the config.
+    val plan =
+        result.executionPlan
+            ?: ExecutionPlan.fromConfig(ctx.config).also { result.executionPlan = it }
 
-    // Keep a map of pass executions, in order to prevent loops
-    val executions = mutableMapOf<KClass<out Pass<out Node>>, Int>()
+    // Seed the queue from the remaining steps. When starting fresh these are all PENDING; when
+    // resuming they are the not-yet-DONE suffix of the plan.
+    val queue = ArrayDeque<PassStep>()
+    queue.addAll(plan.remainingPassSteps)
 
     while (queue.isNotEmpty()) {
-        // Get the next pass from the queue
-        val pass = queue.removeFirst()
+        val step = queue.removeFirst()
+        val pass = step.pass
 
-        // Check, if we pass the max executions
-        val numExec = executions[pass] ?: 0
+        // Check, if we pass the max executions. Count how many times this pass has already run to
+        // completion (its DONE steps); the count is part of the storable plan, so a resumed run
+        // keeps counting from where it left off.
+        val numExec = plan.executedCount(pass)
         if (numExec >= ctx.config.maxPassExecutions) {
             TranslationManager.log.warn("Pass {} reached max executions, skipping", pass.simpleName)
+            step.state = StepState.SKIPPED
             result.assume(
                 AssumptionType.CompletenessAssumption,
                 "We assume that after $numExec repeated executions of the ${pass.simpleName} no new information is obtained and skip further executions.",
@@ -333,23 +352,70 @@ fun executePassesSequentially(
             continue
         }
 
-        // Execute it
-        executePass(pass, ctx, result, executedFrontends, callbacks)
+        // Check if the caller requested a stop *before* this pass occurrence. Unlike cancellation,
+        // this is a graceful stop: isCancelled is NOT set, the pass does NOT run, and the result
+        // can be serialized and resumed later via
+        // [de.fraunhofer.aisec.cpg.TranslationManager.resume]. The step stays PENDING so a resume
+        // re-evaluates it.
+        val sp = ctx.config.stopPoint
+        if (
+            sp is TranslationPoint.BeforePass &&
+                step.passClassName == sp.pass.java.name &&
+                plan.executedCount(step.pass) + 1 == sp.occurrence
+        ) {
+            TranslationManager.log.info(
+                "Translation stopped at requested point: before pass {} (occurrence {})",
+                sp.pass.simpleName,
+                sp.occurrence,
+            )
+            break
+        }
 
-        // Increment executions
-        executions[pass] = numExec + 1
+        // Execute it
+        step.state = StepState.RUNNING
+        executePass(pass, ctx, result, executedFrontends, callbacks)
+        step.state = StepState.DONE
 
         // After each pass execution, identify "dirty" nodes and identify which passes
-        // should be run afterward
+        // should be run afterward. This must happen *before* the AfterPass translation point
+        // check below:
+        // dirty re-injections are appended as PENDING PassSteps to the (persistable) plan, so they
+        // survive serialization and are re-evaluated on resume. If we broke before this, the
+        // dirty entries (which are @DoNotPersist) would be lost on serialize, and passes that
+        // should have been re-scheduled would silently be skipped after resume.
         val scheduledPasses = result.dirtyNodes.values.flatten()
         for (scheduledPass in scheduledPasses) {
             // If the pass is already in the queue, ignore it
-            if (scheduledPass in queue) {
+            if (queue.any { it.pass == scheduledPass }) {
                 continue
             }
 
-            // Otherwise, add it to the queue
-            queue.addFirst(scheduledPass)
+            // Append a new execution entry for the re-run (one [PassStep] per execution attempt,
+            // so the plan doubles as an execution log). A dirty pass that wasn't part of the
+            // configured plan (e.g. an extra pass injected by a tool) simply gets its first entry
+            // here.
+            val dirtyStep = PassStep(scheduledPass.java.name)
+            plan.passSteps.add(dirtyStep)
+            queue.addFirst(dirtyStep)
+        }
+
+        // Check if the caller requested a stop *after* this pass occurrence. Unlike cancellation,
+        // this is a graceful stop: isCancelled is NOT set, so the result can be serialized and
+        // resumed later via [de.fraunhofer.aisec.cpg.TranslationManager.resume]. This check is
+        // intentionally placed *after* dirty-node processing so that dirty re-injections are
+        // already recorded as PENDING steps in the plan and survive serialization.
+        val spAfter = ctx.config.stopPoint
+        if (
+            spAfter is TranslationPoint.AfterPass &&
+                step.passClassName == spAfter.pass.java.name &&
+                plan.executedCount(step.pass) == spAfter.occurrence
+        ) {
+            TranslationManager.log.info(
+                "Translation stopped at requested point: after pass {} (occurrence {})",
+                spAfter.pass.simpleName,
+                spAfter.occurrence,
+            )
+            break
         }
 
         if (result.isCancelled) {
