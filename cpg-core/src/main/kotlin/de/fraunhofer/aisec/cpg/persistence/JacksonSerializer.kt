@@ -102,6 +102,7 @@ import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import java.io.IOException
 import java.lang.reflect.Field
 import java.lang.reflect.InaccessibleObjectException
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
 import java.nio.file.Path
 import java.util.IdentityHashMap
@@ -943,7 +944,7 @@ private fun buildNodeViaSimplestConstructor(
                 return instance
             }
         } catch (e: Exception) {
-            val cause = (e as? java.lang.reflect.InvocationTargetException)?.cause ?: e
+            val cause = (e as? InvocationTargetException)?.cause ?: e
             log.debug(
                 "Constructor for {} ({} params) failed, trying Unsafe: {}",
                 type.simpleName,
@@ -1054,7 +1055,11 @@ private fun initOverlayNodeDelegates(instance: Node, type: Class<*>) {
     }
 }
 
-/** Populates scalar properties from [nodeJson] into [instance]; best-effort, never throws. */
+/**
+ * Populates scalar properties from [nodeJson] into [instance]. Best-effort: catches all exceptions
+ * (including [RuntimeException]s from Unsafe-allocated nodes' setters) so one half-populated node
+ * does not abort the whole deserialization.
+ */
 private fun populateNode(
     instance: Node,
     nodeJson: JacksonNode,
@@ -1068,9 +1073,8 @@ private fun populateNode(
     } catch (e: JacksonException) {
         log.debug("Failed to populate scalar properties for {}", type.simpleName, e)
     } catch (e: RuntimeException) {
-        // readerForUpdating runs on Unsafe-allocated nodes whose setters can throw
-        // NPE/IllegalArgumentException/ClassCastException; keep this best-effort so one
-        // half-populated node does not abort the whole deserialization.
+        // Unsafe-allocated nodes' setters can throw
+        // NPE/IllegalArgumentException/ClassCastException.
         log.debug("Failed to populate scalar properties for {}", type.simpleName, e)
     }
 }

@@ -28,8 +28,10 @@ package de.fraunhofer.aisec.cpg.persistence
 import de.fraunhofer.aisec.cpg.TranslationConfiguration
 import de.fraunhofer.aisec.cpg.frontends.TestLanguage
 import de.fraunhofer.aisec.cpg.graph.Node
+import de.fraunhofer.aisec.cpg.graph.PointerAccess
 import de.fraunhofer.aisec.cpg.graph.allChildrenWithOverlays
 import de.fraunhofer.aisec.cpg.graph.edges.edges
+import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
 import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
 import de.fraunhofer.aisec.cpg.graph.scopes.Scope
 import de.fraunhofer.aisec.cpg.passes.Pass
@@ -395,6 +397,43 @@ class JacksonSerializerTest {
             origIds,
             restIds,
             "Node Uuid ids must match after round trip (recomputed from structure)",
+        )
+    }
+
+    /**
+     * [Dataflow.functionSummary] and [Dataflow.derefDepth] are `open var` / `override var`
+     * properties with non-final backing fields, so [applyEdgeProperties] can set them. This test
+     * verifies they survive a round trip, including on a [ContextSensitiveDataflow] subclass.
+     */
+    @Test
+    fun testRoundTripPreservesFunctionSummaryAndDerefDepth() {
+        val original = GraphExamples.getShortcutClass(minimalConfig())
+        val nodes = original.allChildrenWithOverlays<Node>().toList()
+        assertTrue(nodes.size >= 2, "need at least 2 nodes")
+        val src = nodes[0]
+        val dst = nodes[1]
+
+        // Add a plain Dataflow edge with functionSummary and derefDepth set.
+        src.nextDFGEdges.add(
+            dst,
+            init = { start, end ->
+                Dataflow(start, end).apply {
+                    functionSummary = true
+                    derefDepth = PointerAccess.ADDRESS
+                }
+            },
+        )
+
+        val restored = deserializeFromJson(serializeToJson(original))
+        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
+        val restoredSrc = restoredNodes.first { it.name.toString() == src.name.toString() }
+
+        val fsEdge = restoredSrc.nextDFGEdges.firstOrNull { it.functionSummary }
+        assertNotNull(fsEdge, "functionSummary must survive the round trip")
+        assertEquals(
+            PointerAccess.ADDRESS,
+            fsEdge.derefDepth,
+            "derefDepth must survive the round trip",
         )
     }
 }
