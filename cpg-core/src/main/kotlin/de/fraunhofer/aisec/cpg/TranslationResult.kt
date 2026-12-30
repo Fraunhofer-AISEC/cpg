@@ -246,7 +246,7 @@ class TranslationResult(
      * Returns the [PassExecutionMarks] of the current execution of [pass]. The first call during an
      * execution creates them, so the nodes dirty for [pass] at that point count as processed by it;
      * a pass should therefore call this before it processes its first target. The pass driver
-     * applies the marks after the execution (see [finishPassExecution]).
+     * applies the marks after the execution (see [startPassExecution], [finishPassExecution]).
      */
     fun passExecutionMarks(pass: KClass<out Pass<*>>): PassExecutionMarks =
         synchronized(passExecutionMarks) {
@@ -259,6 +259,14 @@ class TranslationResult(
                 )
             }
         }
+
+    /**
+     * Discards the [PassExecutionMarks] of [pass] that an execution left behind without being
+     * finished by [finishPassExecution], e.g., because it threw or ran outside of a pass driver.
+     */
+    internal fun startPassExecution(pass: KClass<out Pass<*>>) {
+        synchronized(passExecutionMarks) { passExecutionMarks.remove(pass) }
+    }
 
     /**
      * Ends the current execution of [pass], if it used [passExecutionMarks]: removes the marks for

@@ -164,6 +164,7 @@ private fun runPassOnDirtyNodes(
     val prototype =
         cls.primaryConstructor?.call(ctx)
             ?: throw TranslationException("Could not create prototype pass")
+    result.startPassExecution(cls)
 
     val seen = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
 

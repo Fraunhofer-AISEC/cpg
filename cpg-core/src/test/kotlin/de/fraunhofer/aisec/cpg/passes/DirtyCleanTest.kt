@@ -155,5 +155,14 @@ class DirtyCleanTest {
         result.finishPassExecution(LoopingPass1::class)
         assertFalse(isDirty(result))
         assertFalse(isDirty(component))
+
+        // Marks of an execution that was not finished are discarded when the next one starts
+        result.passExecutionMarks(LoopingPass1::class).markDirtyAfterwards(component)
+        result.markDirty(result, LoopingPass1::class)
+        result.startPassExecution(LoopingPass1::class)
+        result.passExecutionMarks(LoopingPass1::class)
+        result.finishPassExecution(LoopingPass1::class)
+        assertFalse(isDirty(result))
+        assertFalse(isDirty(component))
     }
 }
