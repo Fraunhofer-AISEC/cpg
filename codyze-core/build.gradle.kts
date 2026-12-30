@@ -44,6 +44,7 @@ dependencies {
     testImplementation(kotlin("test"))
 
     // Script definition
+    api(libs.kotlin.script.runtime)
     api(libs.kotlin.scripting.common)
     api(libs.kotlin.scripting.dependencies)
     api(libs.kotlin.scripting.jvm)
