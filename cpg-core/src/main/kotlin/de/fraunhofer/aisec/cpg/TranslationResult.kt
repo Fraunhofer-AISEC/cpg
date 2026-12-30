@@ -35,9 +35,11 @@ import de.fraunhofer.aisec.cpg.graph.edges.ast.astEdgesOf
 import de.fraunhofer.aisec.cpg.graph.edges.unwrapping
 import de.fraunhofer.aisec.cpg.helpers.MeasurementHolder
 import de.fraunhofer.aisec.cpg.helpers.StatisticsHolder
+import de.fraunhofer.aisec.cpg.helpers.toIdentitySet
 import de.fraunhofer.aisec.cpg.passes.ImportDependencies
 import de.fraunhofer.aisec.cpg.passes.ImportResolver
 import de.fraunhofer.aisec.cpg.passes.Pass
+import de.fraunhofer.aisec.cpg.passes.PassExecutionMarks
 import de.fraunhofer.aisec.cpg.passes.executePassesSequentially
 import de.fraunhofer.aisec.cpg.passes.markClean
 import de.fraunhofer.aisec.cpg.passes.markDirty
@@ -234,5 +236,38 @@ class TranslationResult(
      */
     fun markClean(node: Node, pass: KClass<out Pass<*>>) {
         dirtyNodes.computeIfAbsent(node) { mutableListOf() }.remove(pass)
+    }
+
+    /** The [PassExecutionMarks] of the passes currently executing, see [passExecutionMarks]. */
+    @DoNotPersist
+    private val passExecutionMarks = HashMap<KClass<out Pass<*>>, PassExecutionMarks>()
+
+    /**
+     * Returns the [PassExecutionMarks] of the current execution of [pass]. The first call during an
+     * execution creates them, so the nodes dirty for [pass] at that point count as processed by it;
+     * a pass should therefore call this before it processes its first target. The pass driver
+     * applies the marks after the execution (see [finishPassExecution]).
+     */
+    fun passExecutionMarks(pass: KClass<out Pass<*>>): PassExecutionMarks =
+        synchronized(passExecutionMarks) {
+            passExecutionMarks.getOrPut(pass) {
+                PassExecutionMarks(
+                    dirtyNodes.entries
+                        .filter { (_, passes) -> pass in passes }
+                        .map { it.key }
+                        .toIdentitySet()
+                )
+            }
+        }
+
+    /**
+     * Ends the current execution of [pass], if it used [passExecutionMarks]: removes the marks for
+     * [pass] that it processed, then sets the ones requested via
+     * [PassExecutionMarks.markDirtyAfterwards]. A node in both stays dirty.
+     */
+    internal fun finishPassExecution(pass: KClass<out Pass<*>>) {
+        val marks = synchronized(passExecutionMarks) { passExecutionMarks.remove(pass) } ?: return
+        marks.processed.forEach { markClean(it, pass) }
+        marks.toMarkDirty.forEach { markDirty(it, pass) }
     }
 }

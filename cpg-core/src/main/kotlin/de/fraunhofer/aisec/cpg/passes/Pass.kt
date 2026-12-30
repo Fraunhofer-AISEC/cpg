@@ -428,6 +428,7 @@ fun executePass(
     }
 
     prototype.finalCleanup()
+    result.finishPassExecution(cls)
     bench.stop()
 }
 

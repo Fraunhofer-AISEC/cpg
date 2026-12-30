@@ -223,6 +223,7 @@ private fun runPassOnDirtyNodes(
     }
 
     prototype.finalCleanup()
+    result.finishPassExecution(cls)
 }
 
 /**

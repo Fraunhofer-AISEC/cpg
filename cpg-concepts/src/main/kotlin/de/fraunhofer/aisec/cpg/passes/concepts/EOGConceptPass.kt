@@ -37,14 +37,9 @@ import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
 import de.fraunhofer.aisec.cpg.helpers.functional.ConcurrentMapLattice
 import de.fraunhofer.aisec.cpg.helpers.functional.Lattice
 import de.fraunhofer.aisec.cpg.helpers.functional.PowersetLattice
-import de.fraunhofer.aisec.cpg.helpers.identitySetOf
-import de.fraunhofer.aisec.cpg.helpers.toIdentitySet
 import de.fraunhofer.aisec.cpg.passes.*
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
-import java.util.Collections
 import java.util.IdentityHashMap
-import java.util.WeakHashMap
-import kotlin.reflect.KClass
 import kotlinx.coroutines.runBlocking
 
 typealias NodeToOverlayStateElement =
@@ -167,10 +162,11 @@ open class EOGConceptPass(ctx: TranslationContext) :
      * (e.g., via [getOverlaysByPrevDFG]) misses it if the other one belongs to an EOG starter that
      * is processed later, e.g., a function declared further down. The next execution finds it.
      *
-     * An execution marks the nodes that got new overlays dirty for this pass (see [markDirty]),
-     * which schedules the next execution, bounded by
-     * [de.fraunhofer.aisec.cpg.TranslationConfiguration.maxPassExecutions]. An overlay only counts
-     * as new if no equal overlay is attached to the node already, so overlays that bypass
+     * An execution marks the nodes that got new overlays dirty for this pass (see
+     * [TranslationResult.passExecutionMarks]), which schedules the next execution, bounded by
+     * [de.fraunhofer.aisec.cpg.TranslationConfiguration.maxPassExecutions]. If the bound is
+     * reached, the nodes tagged by the last execution stay dirty. An overlay only counts as new if
+     * no equal overlay is attached to the node already, so overlays that bypass
      * [NodeToOverlayState.addOverlays] (and are therefore attached again) do not keep the iteration
      * going.
      *
@@ -189,32 +185,13 @@ open class EOGConceptPass(ctx: TranslationContext) :
         // Nothing to do
     }
 
-    /**
-     * If [iterateToFixpoint] is set, removes the dirty marks for this pass that this execution
-     * processed and schedules the next execution if it attached new overlay nodes. This runs once
-     * after all EOG starters of an execution (each of which gets its own instance of the pass) and
-     * before the dirty nodes are evaluated.
-     */
     override fun finalCleanup() {
-        val execution =
-            synchronized(fixpointExecutions) { fixpointExecutions.remove(ctx) } ?: return
-        val result = execution.result ?: return
-
-        execution.processedMarks.forEach { result.markClean(it, this::class) }
-        execution.newlyTagged.forEach { result.markDirty(it, this::class) }
+        // Nothing to do
     }
 
     override fun accept(node: Node) {
-        val execution =
-            if (iterateToFixpoint) {
-                synchronized(fixpointExecutions) {
-                    fixpointExecutions.getOrPut(ctx) {
-                        FixpointExecution(node.translationResult, this::class)
-                    }
-                }
-            } else {
-                null
-            }
+        val marks =
+            if (iterateToFixpoint) node.translationResult?.passExecutionMarks(this::class) else null
 
         ctx.currentComponent = node.component
         currentComponent = ctx.currentComponent
@@ -231,13 +208,13 @@ open class EOGConceptPass(ctx: TranslationContext) :
 
         // We set the underlying node based on the final state
         for ((underlyingNode, overlayNodes) in finalState) {
-            val attachedBefore = execution?.let { underlyingNode.overlays.toList() }
+            val attachedBefore = marks?.let { underlyingNode.overlays.toList() }
             val attached = attachOverlays(underlyingNode, overlayNodes)
             if (
                 attachedBefore != null &&
                     attached.any { overlay -> attachedBefore.none { it == overlay } }
             ) {
-                execution.newlyTagged += underlyingNode
+                marks.markDirtyAfterwards(underlyingNode)
             }
         }
     }
@@ -408,38 +385,6 @@ open class EOGConceptPass(ctx: TranslationContext) :
             ctx.currentComponent?.ifdsSummaryCache?.markSink(currentNode)
         }
         return currentState
-    }
-
-    /**
-     * What one execution of a pass with [iterateToFixpoint] collects across its EOG starters, for
-     * [finalCleanup].
-     */
-    private class FixpointExecution(val result: TranslationResult?, pass: KClass<out Pass<*>>) {
-        /**
-         * The nodes that were dirty for this pass when the execution started. The execution
-         * processes them, so [finalCleanup] removes their marks, also if they were marked again
-         * during the execution. Marks that the execution sets on other nodes (e.g. in a tagging
-         * rule) stay and schedule another one.
-         */
-        val processedMarks: Set<Node> =
-            result
-                ?.dirtyNodes
-                ?.entries
-                ?.filter { (_, passes) -> pass in passes }
-                ?.map { it.key }
-                ?.toIdentitySet() ?: identitySetOf()
-
-        /** The nodes that got new overlay nodes, to be marked dirty in [finalCleanup]. */
-        val newlyTagged: MutableSet<Node> = Collections.synchronizedSet(identitySetOf())
-    }
-
-    companion object {
-        /**
-         * The current [FixpointExecution] of each [TranslationContext]. [finalCleanup] removes it;
-         * it only stays if an execution aborts with an exception before.
-         */
-        private val fixpointExecutions: MutableMap<TranslationContext, FixpointExecution> =
-            Collections.synchronizedMap(WeakHashMap())
     }
 }
 
