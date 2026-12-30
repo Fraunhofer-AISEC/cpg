@@ -68,9 +68,11 @@ class NodeToOverlayState(innerLattice: Lattice<PowersetLattice.Element<OverlayNo
      * [getOverlaysByPrevDFG]) refer to the instance that is attached in the end. Overlays are
      * compared with `==` and not via hash-based collections, see [OverlayNode.hashCode].
      *
-     * Overlays are not attached while the pass runs, so concepts of different nodes are equal, and
-     * so are operations on one node that differ only in their concept. Such operations are interned
-     * to one instance: if several concepts reach a node, only one of them gets its operation.
+     * Overlays are not attached while the pass runs, so concepts of different nodes are equal
+     * unless they carry the code or location of their node (as those built by
+     * [de.fraunhofer.aisec.cpg.graph.concepts.newConcept] do), and so are operations on one node
+     * that differ only in such a concept. These operations are interned to one instance: if several
+     * such concepts reach a node, only one of them gets its operation.
      *
      * An operation keeps the concept it was built with. If a handler returns a new concept together
      * with an operation on it and the concept is interned to an earlier instance, the operation
