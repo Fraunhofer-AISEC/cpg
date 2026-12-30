@@ -41,6 +41,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class OverlaysAfterLoopsTest {
     class Tagged(underlyingNode: Node? = null) : Concept(underlyingNode) {
@@ -94,39 +95,43 @@ class OverlaysAfterLoopsTest {
     @Test
     fun testOperationsAfterLoopsReferToTheAttachedConcept() {
         // The acquire after the loop is evaluated again once the overlay of the log.Printf in the
-        // loop reaches it, each time creating an equal resource. Which of them a release referred
-        // to depended on the
-        // iteration order, which varies between analyses.
-        repeat(10) {
-            val result =
-                analyze(
-                    listOf(topLevel.resolve("overlays_after_loops.go").toFile()),
-                    topLevel,
-                    true,
-                ) {
-                    it.registerLanguage<GoLanguage>()
-                    it.registerPass<TagOverlaysPass>()
-                    it.configurePass<TagOverlaysPass>(
-                        TagOverlaysPass.Configuration(
-                            tag =
-                                tag {
-                                    each<Call>("log.Printf").with { Tagged() }
-                                    each<Call>("acquire").with { Resource() }
-                                    each<Call>("release").withMultiple {
-                                        node.arguments
-                                            .first()
-                                            .getOverlaysByPrevDFG<Resource>(state)
-                                            .map { Release(it) }
-                                    }
+        // loop reaches it, each time creating an equal resource. Whether the release attached in
+        // the end refers to the attached resource depends on the iteration order, which varies
+        // between analyses, so we check every release that is built and not only the attached one.
+        val releasedResources = mutableListOf<Resource>()
+        val result =
+            analyze(listOf(topLevel.resolve("overlays_after_loops.go").toFile()), topLevel, true) {
+                it.registerLanguage<GoLanguage>()
+                it.registerPass<TagOverlaysPass>()
+                it.configurePass<TagOverlaysPass>(
+                    TagOverlaysPass.Configuration(
+                        tag =
+                            tag {
+                                each<Call>("log.Printf").with { Tagged() }
+                                each<Call>("acquire").with { Resource() }
+                                each<Call>("release").withMultiple {
+                                    node.arguments
+                                        .first()
+                                        .getOverlaysByPrevDFG<Resource>(state)
+                                        .map {
+                                            releasedResources += it
+                                            Release(it)
+                                        }
                                 }
-                        )
+                            }
                     )
-                }
+                )
+            }
 
-            val function = result.functions["useAfterLoop"]
-            assertNotNull(function)
-            assertReleaseRefersToTheAttachedResource(function)
-        }
+        val function = result.functions["useAfterLoop"]
+        assertNotNull(function)
+        val resource = function.calls["acquire"]?.overlays?.filterIsInstance<Resource>()?.single()
+        assertTrue(releasedResources.isNotEmpty())
+        assertTrue(
+            releasedResources.all { it === resource },
+            "A release was built for a resource that is not attached",
+        )
+        assertReleaseRefersToTheAttachedResource(function)
     }
 
     @Test
