@@ -82,24 +82,33 @@ abstract class OverlayNode() : Node() {
         if (this === other) {
             return true
         }
+        // Code and location are copied from the underlying node when it is set (see
+        // propagateNodePropertiesFromUnderlyingNode), so we only compare them if both overlays
+        // have them: an attached overlay is equal to an unattached one with the same properties.
         return other is OverlayNode &&
             name == other.name &&
-            code == other.code &&
+            (code == null || other.code == null || code == other.code) &&
+            (location == null || other.location == null || location == other.location) &&
             comment == other.comment &&
-            location == other.location &&
             isImplicit == other.isImplicit &&
-            // If the underlying node is null, we don't care about it. We also cannot compare the
-            // location in this case.
+            // If the underlying node is null, we don't care about it.
             (this.underlyingNode == null ||
                 other.underlyingNode == null ||
                 // If both have an underlying node, it should be the same one.
-                (this.underlyingNode == other.underlyingNode && this.location == other.location))
+                this.underlyingNode == other.underlyingNode)
     }
 
     /**
      * Returns the hash code of this [OverlayNode].
      *
      * See [equals] for the properties that are included in this process.
+     *
+     * This deliberately breaks the contract of [Any.hashCode] that equal objects have equal hash
+     * codes: unlike [equals], it includes the [underlyingNode] (and the location copied from it)
+     * even if the other overlay has none, because [Node.id] is derived from the hash code and must
+     * tell overlays of different nodes apart. An unattached overlay and an equal attached one
+     * therefore have different hash codes, so compare overlays that may not be attached yet with
+     * `==` and not via hash-based collections.
      */
     override fun hashCode(): Int {
         return Objects.hash(super.hashCode(), underlyingNode)
