@@ -114,17 +114,17 @@ class ComplexJavaSerializationTest {
         )
     }
 
-    /** The distribution of node types (by simple class name) must be identical. */
+    /** The distribution of node types (by qualified class name) must be identical. */
     private fun assertNodeTypeDistributionEqual(original: Node, restored: Node) {
         val origTypes =
             original
                 .allChildrenWithOverlays<Node>()
-                .groupingBy { it::class.simpleName ?: "unknown" }
+                .groupingBy { it::class.qualifiedName ?: "unknown" }
                 .eachCount()
         val restTypes =
             restored
                 .allChildrenWithOverlays<Node>()
-                .groupingBy { it::class.simpleName ?: "unknown" }
+                .groupingBy { it::class.qualifiedName ?: "unknown" }
                 .eachCount()
         assertEquals(origTypes, restTypes, "Node type distribution must match after round trip.")
     }
