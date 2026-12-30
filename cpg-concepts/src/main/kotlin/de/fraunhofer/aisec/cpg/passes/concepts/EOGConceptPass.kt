@@ -71,6 +71,11 @@ class NodeToOverlayState(innerLattice: Lattice<PowersetLattice.Element<OverlayNo
      * Overlays are not attached while the pass runs, so concepts of different nodes are equal, and
      * so are operations on one node that differ only in their concept. Such operations are interned
      * to one instance: if several concepts reach a node, only one of them gets its operation.
+     *
+     * An operation keeps the concept it was built with. If a handler returns a new concept together
+     * with an operation on it and the concept is interned to an earlier instance, the operation
+     * still refers to the new one, unless an equal operation was interned before. Build operations
+     * on concepts from the state (e.g. via [getOverlaysByPrevDFG]) or returned by this function.
      */
     fun intern(node: Node, overlay: OverlayNode): OverlayNode {
         node.overlays
