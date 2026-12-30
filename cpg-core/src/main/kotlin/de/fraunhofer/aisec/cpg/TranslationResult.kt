@@ -25,6 +25,8 @@
  */
 package de.fraunhofer.aisec.cpg
 
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonMerge
 import de.fraunhofer.aisec.cpg.TranslationResult.Companion.DEFAULT_APPLICATION_NAME
 import de.fraunhofer.aisec.cpg.frontends.Language
 import de.fraunhofer.aisec.cpg.frontends.LanguageFrontend
@@ -54,22 +56,55 @@ import kotlin.reflect.KClass
  * The global (intermediate) result of the translation. A [LanguageFrontend] will initially populate
  * it and a [Pass] can extend it.
  */
-class TranslationResult(
-    /**
-     * A reference to our [TranslationManager]. Exposed so that callers holding only a
-     * [TranslationResult] can still reach [TranslationManager.addSource] without separately keeping
-     * track of the [TranslationManager] that produced it.
-     */
-    @DoNotPersist val translationManager: TranslationManager,
+class TranslationResult
+@JvmOverloads
+constructor(
     /**
      * The final [TranslationContext] of this translation result. Currently, for parallel
      * processing, we are creating one translation context for each parsed file (containing a
      * dedicated [ScopeManager] each). This property will contain the final, merged context.
      */
-    var finalCtx: TranslationContext,
+    var finalCtx: TranslationContext = TranslationContext()
 ) : AstNode(), StatisticsHolder, ContextProvider {
+    /**
+     * Backing field for [translationManager]. Null until the manager is set (via the secondary
+     * constructor or by the deserializer) or lazily created on first access.
+     */
+    @field:JsonIgnore private var _translationManager: TranslationManager? = null
 
-    @Relationship("COMPONENTS") val componentEdges = astEdgesOf<Component>()
+    /**
+     * A reference to our [TranslationManager]. Exposed so that callers holding only a
+     * [TranslationResult] can still reach [TranslationManager.addSource] without separately keeping
+     * track of the [TranslationManager] that produced it.
+     *
+     * Runtime-only state (excluded from JSON): set directly by [TranslationManager.analyze], or
+     * lazily and thread-safely created on first access from [finalCtx.config] when missing (e.g.
+     * during deserialization). [isCancelled] reads the backing field directly, so checking it on an
+     * un-set result returns `false` without triggering creation.
+     */
+    @DoNotPersist
+    @get:JsonIgnore
+    var translationManager: TranslationManager
+        get() =
+            synchronized(this) {
+                _translationManager
+                    ?: TranslationManager.builder().config(finalCtx.config).build().also {
+                        _translationManager = it
+                    }
+            }
+        set(value) {
+            _translationManager = value
+        }
+
+    /** Secondary constructor that sets the [translationManager] and [finalCtx]. */
+    constructor(
+        translationManager: TranslationManager,
+        finalCtx: TranslationContext,
+    ) : this(finalCtx) {
+        this.translationManager = translationManager
+    }
+
+    @JsonMerge @Relationship("COMPONENTS") val componentEdges = astEdgesOf<Component>()
     /**
      * Entry points to the CPG: "SoftwareComponent" refer to programs, application, other "bundles"
      * of software.
@@ -95,17 +130,23 @@ class TranslationResult(
      * @return the scratch storage
      */
     /** A free-for-use HashMap where passes can store whatever they want. */
-    val scratch: MutableMap<String, Any> = ConcurrentHashMap()
+    @get:JsonIgnore val scratch: MutableMap<String, Any> = ConcurrentHashMap()
 
     /**
      * A free-for-use collection of unique nodes. Nodes stored here will be exported to Neo4j, too.
      */
     val additionalNodes = mutableSetOf<Node>()
 
-    override val benchmarks: MutableSet<MeasurementHolder> = LinkedHashSet()
+    /**
+     * Excluded from JSON serialization for now: They are serialized in a shape (a
+     * [MeasurementHolder] renders as a JSON array) that Jackson cannot read back. Should be
+     * implemented in the future.
+     */
+    @get:JsonIgnore override val benchmarks: MutableSet<MeasurementHolder> = LinkedHashSet()
 
+    @get:JsonIgnore
     val isCancelled: Boolean
-        get() = translationManager.isCancelled()
+        get() = _translationManager?.isCancelled() ?: false
 
     /**
      * True if this [TranslationResult] was produced by a [TranslationManager.analyze] run with
@@ -189,6 +230,7 @@ class TranslationResult(
     override val config: TranslationConfiguration
         get() = finalCtx.config
 
+    @get:JsonIgnore
     override var language: Language<*>
         get() {
             return multiLanguage()

@@ -43,8 +43,11 @@ class Assignment(
     /** The target(s) of this assignment. */
     val target: HasType,
 
-    /** The holder of this assignment */
-    @JsonIgnore val holder: AssignmentHolder,
+    /**
+     * The holder of this assignment. Excluded from JSON serialization: it is redundant and not
+     * needed to reconstruct the graph.
+     */
+    @get:JsonIgnore val holder: AssignmentHolder,
 ) : Edge<Node>(value, target as Node) {
     override var labels = setOf("ASSIGMENT")
 }
