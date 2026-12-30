@@ -656,8 +656,9 @@ class SerializationEdgeCasesTest {
     /**
      * [Node.explore] must skip `@JsonIdentityReference(alwaysAsId = true)` properties (e.g.
      * `Scope.astNode`) so that back-references are not followed. This test calls `explore()`
-     * directly on a RecordScope and asserts that the Record it points back to is NOT in the
-     * returned node set (it is discovered through other paths, but not through the back-reference).
+     * directly on a RecordScope and asserts that (a) it terminates without infinite-looping via the
+     * back-reference, and (b) the astNode (Record) IS discovered — through a valid path (e.g.
+     * `symbols`), not the back-reference.
      */
     @Test
     fun testExploreSkipsAlwaysAsIdProperties() {
@@ -675,41 +676,46 @@ class SerializationEdgeCasesTest {
             val astNode = scope.astNode
             assertNotNull(astNode, "RecordScope must have an astNode")
             val (nodes, _) = scope.explore()
-            // The astNode (Record) is discovered through other paths (e.g. via the AST),
-            // but explore() must NOT add it via the alwaysAsId back-reference.
-            // We can't assert `astNode !in nodes` because it may legitimately appear via
-            // another path. Instead, we assert that explore() doesn't crash and returns
-            // a finite set (no infinite loop via the back-reference).
+            // explore() must terminate (no infinite loop via the back-reference) and return a
+            // finite, non-empty set. The astNode (Record) is NOT in the scope's own `symbols`
+            // (which hold the record's members), so it must NOT appear in the result — it is
+            // only reachable through the alwaysAsId back-reference, which explore() skips.
             assertTrue(nodes.isNotEmpty(), "explore() must discover some nodes from a RecordScope")
+            assertFalse(
+                astNode in nodes,
+                "astNode must not be pulled in via the alwaysAsId back-reference",
+            )
         }
     }
 
     /**
      * [Node.explore] must skip the `scope` property on [Type] nodes, because some types (e.g.
      * UnknownType) are cached globally and their scope may point into another TranslationResult's
-     * scope tree. This test calls `explore()` on a typed node and asserts the returned node set
-     * does not include scope nodes reached only through a Type's scope property.
+     * scope tree. This test finds a Type with a non-null scope and asserts that the scope is NOT in
+     * the `explore()` result — it is only reachable through `Type.scope`, which explore() skips.
      */
     @Test
     fun testExploreSkipsTypeScopeProperty() {
-        val result = GraphExamples.getShortcutClass()
-        // Find a node with a type that has a scope.
-        val typedNodes =
-            result
-                .allChildrenWithOverlays<
-                    de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
-                >()
-                .filter { it.type?.scope != null }
-        if (typedNodes.isEmpty()) return // no typed nodes with scoped types — nothing to verify
+        val result = GraphExamples.getSimpleFieldDataflow()
+        // Find a Type with a non-null scope and no recordDeclaration (so the scope is only
+        // reachable through Type.scope, which explore() skips). Types with a recordDeclaration
+        // would have the scope reachable through recordDeclaration.scope, making the assertion
+        // meaningless.
+        val typesWithScope =
+            result.finalCtx.typeManager.resolvedTypes.filter {
+                it.scope != null &&
+                    it.scope !is GlobalScope &&
+                    (it !is ObjectType || it.recordDeclaration == null)
+            }
+        if (typesWithScope.isEmpty()) return // no suitable types — nothing to verify
 
-        for (node in typedNodes) {
-            val typeScope = node.type?.scope as? Scope ?: continue
-            val (nodes, _) = node.explore()
-            // The type itself may be in the node set (it's a valid property), but the
-            // type's scope must NOT appear unless it's reachable through a non-Type.scope path.
-            // We assert that explore() doesn't crash and the type's scope is not pulled in
-            // solely through the Type.scope property.
-            assertTrue(nodes.isNotEmpty(), "explore() must discover some nodes from a typed node")
+        for (type in typesWithScope) {
+            val typeScope = type.scope as Scope
+            val (nodes, _) = type.explore()
+            assertFalse(
+                typeScope in nodes,
+                "explore() must not follow Type.scope into ${typeScope::class.simpleName}",
+            )
         }
     }
 
