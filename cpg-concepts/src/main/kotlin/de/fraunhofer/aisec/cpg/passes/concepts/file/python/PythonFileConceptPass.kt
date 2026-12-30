@@ -36,7 +36,6 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
 import de.fraunhofer.aisec.cpg.helpers.ConcurrentIdentitySet
 import de.fraunhofer.aisec.cpg.helpers.Util
-import de.fraunhofer.aisec.cpg.helpers.functional.PowersetLattice
 import de.fraunhofer.aisec.cpg.passes.ControlFlowSensitiveDFGPass
 import de.fraunhofer.aisec.cpg.passes.DFGPass
 import de.fraunhofer.aisec.cpg.passes.Description
@@ -49,7 +48,6 @@ import de.fraunhofer.aisec.cpg.passes.concepts.file.python.PythonFileConceptPass
 import de.fraunhofer.aisec.cpg.passes.concepts.getOverlaysByPrevDFG
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
 import de.fraunhofer.aisec.cpg.passes.configuration.ExecuteLate
-import kotlinx.coroutines.runBlocking
 
 // TODO: move file creation before join pass
 /**
@@ -80,7 +78,8 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
          *
          * should both operate on the same [File] concept node.
          *
-         * This is currently done per [Component].
+         * This is currently done per [Component]. It holds the instances that represent the files
+         * in the states (see [NodeToOverlayState.intern]).
          */
         // TODO: Is TranslationUnit better?
         internal val fileCache = mutableMapOf<Component?, MutableMap<String, File>>()
@@ -478,29 +477,17 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
         } else {
             // There is a [FileHandle] but no [File] overlay, so we create a new [File] node
             lastNode.filterIsInstance<FileHandle>().forEach { fileHandle ->
-                result +=
+                val underlyingNode = fileHandle.underlyingNode!! /* TODO */
+                val newFile =
                     newFile(
-                            underlyingNode = fileHandle.underlyingNode!! /* TODO */,
+                            underlyingNode = underlyingNode,
                             fileName = fileHandle.fileName,
                             connect = false,
                         )
                         .apply { isTempFile = fileHandle.isTempFile }
-                        .also { newFile ->
-                            // store the new file in the cache
-                            currentMap[fileHandle.fileName] = newFile
-                            // and add it to the lattice
-                            runBlocking {
-                                lattice.lub(
-                                    one = state,
-                                    two =
-                                        NodeToOverlayStateElement(
-                                            fileHandle.underlyingNode!! /* TODO*/ to
-                                                PowersetLattice.Element(newFile)
-                                        ),
-                                    allowModify = true,
-                                )
-                            }
-                        }
+                val file = addFile(lattice, state, underlyingNode, newFile)
+                currentMap[fileHandle.fileName] = file
+                result += file
             }
         }
 
@@ -530,24 +517,29 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
                                         FileTempFileStatus.NOT_A_TEMP_FILE
                                     }
                             }
-                            .also { newFile ->
-                                // store the new file in the cache
-                                currentMap[fileName] = newFile
-                                // and add it to the lattice
-                                runBlocking {
-                                    lattice.lub(
-                                        one = state,
-                                        two =
-                                            NodeToOverlayStateElement(
-                                                cpgNode to PowersetLattice.Element(newFile)
-                                            ),
-                                        allowModify = true,
-                                    )
+                            .let { newFile ->
+                                addFile(lattice, state, cpgNode, newFile).also {
+                                    currentMap[fileName] = it
                                 }
                             }
                 }
 
         return result
+    }
+
+    /**
+     * Adds [file] for [node] to [state] and returns the instance that represents it in the states,
+     * which can be an equal [File] created or attached before (see [NodeToOverlayState.intern]).
+     */
+    private fun addFile(
+        lattice: NodeToOverlayState,
+        state: NodeToOverlayStateElement,
+        node: Node,
+        file: File,
+    ): File {
+        val instance = lattice.intern(node, file) as? File ?: file
+        lattice.addOverlays(state, node, listOf(instance))
+        return instance
     }
 
     /**

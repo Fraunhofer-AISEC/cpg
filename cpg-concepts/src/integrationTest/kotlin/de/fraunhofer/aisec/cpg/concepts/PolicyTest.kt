@@ -53,6 +53,7 @@ import de.fraunhofer.aisec.cpg.query.dataFlow
 import de.fraunhofer.aisec.cpg.test.analyze
 import kotlin.io.path.Path
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -133,6 +134,10 @@ class PolicyTest {
         assertNotNull(boundary)
         assertTrue(boundary.ops.isNotEmpty(), "Boundary should have operations")
         assertTrue(boundary.exits.isNotEmpty(), "Boundary should have exits")
+        for (exit in boundary.exits) {
+            assertNotNull(exit.underlyingNode, "Exits should be attached")
+            assertEquals(1, boundary.exits.count { it === exit }, "Exits should be listed once")
+        }
 
         val asset = result.allChildrenWithOverlays<ProtectedAsset>().singleOrNull()
         assertNotNull(asset)
