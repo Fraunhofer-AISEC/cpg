@@ -724,87 +724,114 @@ class SerializationEdgeCasesTest {
     // -------------------------------------------------------------------------------------------
 
     /**
-     * Modifies a DFG edge's `granularity` JSON in-place to inject a malformed `@type` and asserts
-     * that deserialization falls back to [FullDataflowGranularity] instead of crashing.
+     * Adds a DFG edge between two nodes identified by name and class (to disambiguate nodes that
+     * share a name, e.g. "main" is both a Function and a MemoryAddress). Returns the JSON tree plus
+     * the [ObjectNode] of the injected edge, identified by its start/end node @ids.
      */
-    @Test
-    fun testUnknownGranularityTypeDefaultsToFull() {
+    private fun injectDataflowEdge(
+        srcName: String = "main",
+        srcClass: String = "Function",
+        dstName: String = "myStruct",
+        dstClass: String = "Record",
+    ): Triple<ObjectNode, ObjectNode, ObjectMapper> {
         val original = GraphExamples.getSimpleFieldDataflow()
-        val nodes = original.allChildrenWithOverlays<Node>().toList()
-        val src = nodes[0]
-        val dst = nodes[1]
+        val src =
+            original.allChildrenWithOverlays<Node>().first {
+                it.name.toString() == srcName && it::class.simpleName == srcClass
+            }
+        val dst =
+            original.allChildrenWithOverlays<Node>().first {
+                it.name.toString() == dstName && it::class.simpleName == dstClass
+            }
         src.nextDFGEdges.add(
             dst,
             init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
         )
         val json = serializeToJson(original)
 
-        // Replace the granularity @type with an unknown value.
         val mapper = ObjectMapper()
         val tree = mapper.readTree(json) as ObjectNode
+        val nodesArray = tree.get("nodes") as ArrayNode
+        val srcId =
+            nodesArray
+                .first {
+                    it.get("name")?.get("fullName")?.asText() == srcName &&
+                        it.get("@class")?.asText()?.endsWith(srcClass) == true
+                }
+                .get("@id")
+                .asText()
+        val dstId =
+            nodesArray
+                .first {
+                    it.get("name")?.get("fullName")?.asText() == dstName &&
+                        it.get("@class")?.asText()?.endsWith(dstClass) == true
+                }
+                .get("@id")
+                .asText()
         val edges = tree.get("edges") as ArrayNode
-        var modified = false
-        for (edgeJson in edges) {
-            val gran = edgeJson.get("granularity") as? ObjectNode ?: continue
-            gran.put("@type", "NonExistentGranularity")
-            modified = true
-            break
-        }
-        assertTrue(modified, "expected at least one edge with granularity to modify")
+        val injectedEdge =
+            edges.first { it.get("start")?.asText() == srcId && it.get("end")?.asText() == dstId }
+                as ObjectNode
+        return Triple(tree, injectedEdge, mapper)
+    }
+
+    /** Finds the restored DFG edge from [srcName]/[srcClass] to [dstName]/[dstClass]. */
+    private fun findRestoredEdge(
+        restored: TranslationResult,
+        srcName: String,
+        srcClass: String,
+        dstName: String,
+        dstClass: String,
+    ): Dataflow {
+        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
+        val restoredSrc =
+            restoredNodes.first {
+                it.name.toString() == srcName && it::class.simpleName == srcClass
+            }
+        val restoredDst =
+            restoredNodes.first {
+                it.name.toString() == dstName && it::class.simpleName == dstClass
+            }
+        return restoredSrc.nextDFGEdges.first { it.end === restoredDst }
+    }
+
+    /**
+     * Modifies a DFG edge's `granularity` JSON in-place to inject a malformed `@type` and asserts
+     * that deserialization falls back to [FullDataflowGranularity] instead of crashing.
+     */
+    @Test
+    fun testUnknownGranularityTypeDefaultsToFull() {
+        val (tree, injectedEdge, mapper) = injectDataflowEdge()
+        val gran = injectedEdge.get("granularity") as ObjectNode
+        gran.put("@type", "NonExistentGranularity")
 
         val restored = deserializeFromJson(mapper.writeValueAsString(tree))
-        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
-        val restoredSrc = restoredNodes.first { it.name.toString() == src.name.toString() }
-        // The edge must still exist with FullDataflowGranularity (the fallback).
-        assertEquals(
-            1,
-            restoredSrc.nextDFGEdges.size,
-            "DFG edge must survive with fallback granularity",
-        )
+        val restoredEdge = findRestoredEdge(restored, "main", "Function", "myStruct", "Record")
         assertTrue(
-            restoredSrc.nextDFGEdges.all { it.granularity is FullDataflowGranularity },
+            restoredEdge.granularity is FullDataflowGranularity,
             "Unknown granularity type must fall back to FullDataflowGranularity",
         )
     }
 
     /**
      * Injects a `FieldDataflowGranularity` whose `partialTarget` references a non-existent node id,
-     * asserting deserialization logs a warning and the edge is restored without that granularity
-     * (null fallback, edge preserved).
+     * asserting deserialization logs a warning, the edge survives, and the granularity falls back
+     * to null (parseGranularity returned null, so applyEdgeProperties keeps the default Full).
      */
     @Test
     fun testUnresolvedFieldDataflowGranularityTargetIsSkipped() {
-        val original = GraphExamples.getSimpleFieldDataflow()
-        val nodes = original.allChildrenWithOverlays<Node>().toList()
-        val src = nodes[0]
-        val dst = nodes[1]
-        src.nextDFGEdges.add(
-            dst,
-            init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
-        )
-        val json = serializeToJson(original)
-
-        val mapper = ObjectMapper()
-        val tree = mapper.readTree(json) as ObjectNode
-        val edges = tree.get("edges") as ArrayNode
-        var modified = false
-        for (edgeJson in edges) {
-            val gran = edgeJson.get("granularity") as? ObjectNode ?: continue
-            gran.put("@type", "FieldDataflowGranularity")
-            gran.put("partialTarget", "00000000-0000-0000-0000-000000000999")
-            modified = true
-            break
-        }
-        assertTrue(modified, "expected at least one edge with granularity to modify")
+        val (tree, injectedEdge, mapper) = injectDataflowEdge()
+        val gran = injectedEdge.get("granularity") as ObjectNode
+        gran.put("@type", "FieldDataflowGranularity")
+        gran.put("partialTarget", "00000000-0000-0000-0000-000000000999")
 
         val restored = deserializeFromJson(mapper.writeValueAsString(tree))
-        val restoredNodes = restored.allChildrenWithOverlays<Node>().toList()
-        val restoredSrc = restoredNodes.first { it.name.toString() == src.name.toString() }
-        // The edge must survive — granularity is null (parseGranularity returned null, edge kept).
-        assertEquals(
-            1,
-            restoredSrc.nextDFGEdges.size,
-            "DFG edge must survive even with unresolved granularity target",
+        val restoredEdge = findRestoredEdge(restored, "main", "Function", "myStruct", "Record")
+        // parseGranularity returns null for an unresolvable partialTarget; applyEdgeProperties
+        // keeps the default granularity (Full) instead of setting null.
+        assertTrue(
+            restoredEdge.granularity is FullDataflowGranularity,
+            "Unresolved FieldDataflowGranularity must fall back to Full (default kept)",
         )
     }
 
@@ -815,52 +842,24 @@ class SerializationEdgeCasesTest {
      */
     @Test
     fun testUnknownCallingContextTypeIsSkipped() {
-        val original = GraphExamples.getSimpleFieldDataflow()
-        val nodes = original.allChildrenWithOverlays<Node>().toList()
-        val src = nodes[0]
-        val dst = nodes[1]
-        src.nextDFGEdges.add(
-            dst,
-            init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
-        )
-        val json = serializeToJson(original)
-
-        val mapper = ObjectMapper()
-        val tree = mapper.readTree(json) as ObjectNode
-        val edges = tree.get("edges") as ArrayNode
-        var modified = false
-        for (edgeJson in edges) {
-            if (edgeJson.get("granularity") == null) continue
-            val ctxArray = mapper.createArrayNode()
-            val ctx = mapper.createObjectNode()
-            ctx.put("@type", "UnknownContextType")
-            ctx.set<JsonNode>("calls", mapper.createArrayNode())
-            ctxArray.add(ctx)
-            (edgeJson as ObjectNode).set<JsonNode>("callingContexts", ctxArray)
-            modified = true
-            break
-        }
-        assertTrue(modified, "expected at least one DFG edge to modify")
+        val (tree, injectedEdge, mapper) = injectDataflowEdge()
+        val ctxArray = mapper.createArrayNode()
+        val ctx = mapper.createObjectNode()
+        ctx.put("@type", "UnknownContextType")
+        ctx.set<JsonNode>("calls", mapper.createArrayNode())
+        ctxArray.add(ctx)
+        injectedEdge.set<JsonNode>("callingContexts", ctxArray)
 
         val restored = deserializeFromJson(mapper.writeValueAsString(tree))
-        assertNotNull(restored, "deserialization must succeed with unknown callingContext type")
-
-        // The graph must still have CSDFG edges — the injected callingContexts (even with an
-        // unknown type) must not break deserialization. The unknown context entry is dropped.
-        val csdfgEdges =
-            restored.allChildrenWithOverlays<Node>().flatMap {
-                it.nextDFGEdges.filterIsInstance<ContextSensitiveDataflow>()
-            }
-        assertTrue(csdfgEdges.isNotEmpty(), "ContextSensitiveDataflow edges must survive")
-        // None of the callingContexts should have calls referencing the fake UUID — but more
-        // importantly, the unknown context type must have been silently dropped, so the total
-        // callingContexts count must not include the unknown entry.
-        for (edge in csdfgEdges) {
-            for (ctx in edge.callingContexts) {
-                // Each context must be a valid typed CallingContext, not null.
-                assertNotNull(ctx, "callingContext entries must be non-null (unknown type dropped)")
-            }
-        }
+        val restoredEdge = findRestoredEdge(restored, "main", "Function", "myStruct", "Record")
+        assertTrue(
+            restoredEdge is ContextSensitiveDataflow,
+            "edge with callingContexts must be restored as ContextSensitiveDataflow",
+        )
+        assertTrue(
+            restoredEdge.callingContexts.isEmpty(),
+            "unknown callingContext type must be dropped, leaving an empty list",
+        )
     }
 
     /**
@@ -870,46 +869,24 @@ class SerializationEdgeCasesTest {
      */
     @Test
     fun testUnresolvedCallInCallingContextIsSkipped() {
-        val original = GraphExamples.getSimpleFieldDataflow()
-        val nodes = original.allChildrenWithOverlays<Node>().toList()
-        val src = nodes[0]
-        val dst = nodes[1]
-        src.nextDFGEdges.add(
-            dst,
-            init = { start, end -> Dataflow(start, end, granularity = FullDataflowGranularity) },
-        )
-        val json = serializeToJson(original)
-
-        val mapper = ObjectMapper()
-        val tree = mapper.readTree(json) as ObjectNode
-        val edges = tree.get("edges") as ArrayNode
-        var modified = false
-        for (edgeJson in edges) {
-            if (edgeJson.get("granularity") == null) continue
-            val ctxArray = mapper.createArrayNode()
-            val ctx = mapper.createObjectNode()
-            ctx.put("@type", "CallingContextIn")
-            val calls = mapper.createArrayNode()
-            calls.add("00000000-0000-0000-0000-000000000888")
-            ctx.set<JsonNode>("calls", calls)
-            ctxArray.add(ctx)
-            (edgeJson as ObjectNode).set<JsonNode>("callingContexts", ctxArray)
-            modified = true
-            break
-        }
-        assertTrue(modified, "expected at least one DFG edge to modify")
+        val (tree, injectedEdge, mapper) = injectDataflowEdge()
+        val ctxArray = mapper.createArrayNode()
+        val ctx = mapper.createObjectNode()
+        ctx.put("@type", "CallingContextIn")
+        val calls = mapper.createArrayNode()
+        calls.add("00000000-0000-0000-0000-000000000888")
+        ctx.set<JsonNode>("calls", calls)
+        ctxArray.add(ctx)
+        injectedEdge.set<JsonNode>("callingContexts", ctxArray)
 
         val restored = deserializeFromJson(mapper.writeValueAsString(tree))
-        assertNotNull(restored, "deserialization must succeed with unresolved Call reference")
-
-        // The CSDFG edges must survive — the unresolved Call id is dropped but the edge is kept.
-        val csdfgEdges =
-            restored.allChildrenWithOverlays<Node>().flatMap {
-                it.nextDFGEdges.filterIsInstance<ContextSensitiveDataflow>()
-            }
-        assertTrue(csdfgEdges.isNotEmpty(), "ContextSensitiveDataflow edges must survive")
+        val restoredEdge = findRestoredEdge(restored, "main", "Function", "myStruct", "Record")
+        assertTrue(
+            restoredEdge is ContextSensitiveDataflow,
+            "edge with callingContexts must be restored as ContextSensitiveDataflow",
+        )
         // The unresolved Call UUID must not appear in any callingContext's calls list.
-        val allCalls = csdfgEdges.flatMap { it.callingContexts }.flatMap { it.calls }
+        val allCalls = restoredEdge.callingContexts.flatMap { it.calls }
         assertTrue(
             allCalls.none { it.id.toString() == "00000000-0000-0000-0000-000000000888" },
             "The unresolved Call UUID must not appear in any callingContext's calls",
