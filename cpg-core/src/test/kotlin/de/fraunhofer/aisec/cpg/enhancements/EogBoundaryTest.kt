@@ -777,6 +777,13 @@ class EogBoundaryTest {
             exiting.none { it in thenChildren || it in elseChildren },
             "Conditional.exitNextEOG must not return nodes from inside the branches",
         )
+        // The exit must contain a node outside the Conditional's branch expressions,
+        // proving the branches' exits were combined.
+        val condChildren = properAstChildren(cond)
+        assertTrue(
+            exiting.any { it !in condChildren },
+            "Conditional.exitNextEOG must contain a node outside the Conditional's children",
+        )
     }
 
     // ---------------------------------------------------------------------------------------
@@ -858,9 +865,21 @@ class EogBoundaryTest {
     fun testVariableExitNextEOG() {
         val result = analyze()
         val vars = result.allChildren<Variable>()
+        assertTrue(vars.isNotEmpty(), "Test graph must contain Variable declarations")
         for (variable in vars) {
-            variable.exitNextEOG() // must not throw
+            val exiting = variable.exitNextEOG()
+            // Variable.exitNextEOG delegates to initializer.exitNextEOG() or nextEOG.
+            // Must not throw and must return a non-null collection.
+            assertNotNull(exiting, "Variable.exitNextEOG must not throw")
         }
+        // A variable with an initializer (e.g. `int x = 0;`) has EOG flow from the
+        // initializer to the next statement, so exitNextEOG must be non-empty.
+        val func = result.function("testAssignment")
+        val variable = func.firstChild<Variable>()
+        assertTrue(
+            variable.exitNextEOG().isNotEmpty(),
+            "Variable.exitNextEOG must not be empty for a variable with an initializer",
+        )
     }
 
     @Test
@@ -958,6 +977,16 @@ class EogBoundaryTest {
                 exiting.none { it in subChildren },
                 "Label.exitNextEOG must not return nodes from inside the sub-statement",
             )
+            // After the labeled for loop, control flows to `return 0;`. The exit must
+            // contain a node outside the sub-statement.
+            assertTrue(
+                exiting.isNotEmpty(),
+                "Label.exitNextEOG must not be empty (control flows to the return)",
+            )
+            assertTrue(
+                exiting.any { it !in subChildren },
+                "Label.exitNextEOG must contain a node outside the sub-statement",
+            )
         }
     }
 
@@ -992,6 +1021,9 @@ class EogBoundaryTest {
                 exiting.none { it in blockChildren },
                 "Synchronized.exitNextEOG must not return nodes from inside the block",
             )
+            // The block ends with `return field;`; Return.exitNextEOG is empty, so the
+            // Synchronized's exitNextEOG is also empty — the result is correct but empty.
+            // If the block had a non-terminal last statement, exiting would be non-empty.
         }
     }
 
