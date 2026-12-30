@@ -463,28 +463,45 @@ class ExpressionHandler(lang: JavaLanguageFrontend) :
         // this is to get information about system types, as long as we are not fully doing that on
         // our own.
         try {
-            var scopeType: ResolvedType =
-                JavaParserFacade.get(frontend.nativeTypeResolver)
-                    .getType(fieldAccessExpr.getScope())
+            // The type of the scope is only needed to detect the length of an array
+            var scopeType: ResolvedType? =
+                if (fieldAccessExpr.nameAsString == "length") {
+                    JavaParserFacade.get(frontend.nativeTypeResolver).getType(fieldAccessExpr.scope)
+                } else {
+                    null
+                }
 
-            if (scopeType.isConstraint) {
+            if (scopeType?.isConstraint == true) {
                 scopeType = scopeType.asConstraintType().bound
             }
 
-            if (scopeType.isArray() && fieldAccessExpr.getNameAsString().equals("length")) {
+            if (scopeType?.isArray == true) {
                 fieldType = frontend.typeOf(ResolvedPrimitiveType.INT)
                 baseType = frontend.typeOf(scopeType.asArrayType().componentType)
-            } else {
+            } else if (symbol != null) {
                 // Reuse the symbol resolved above instead of resolving a second time
-                if (symbol != null) {
-                    fieldType = frontend.typeOf(symbol.type)
+                fieldType = frontend.typeOf(symbol.type)
 
-                    if (symbol.isField) {
-                        baseType = objectType(symbol.asField().declaringType().qualifiedName)
-                    }
+                if (symbol.isField) {
+                    baseType = objectType(symbol.asField().declaringType().qualifiedName)
                 }
             }
-        } catch (_: UnsolvedSymbolException) {}
+        } catch (ex: RuntimeException) {
+            // Besides unresolved symbols, JavaParser can fail with various exceptions, e.g. while
+            // inferring the parameter types of a lambda in a constructor argument
+            log.debug(
+                "Could not resolve types for field access {}: {}",
+                fieldAccessExpr,
+                ex.message,
+            )
+        } catch (ex: NoClassDefFoundError) {
+            // JavaParser throws this (an Error) if the classpath is incomplete
+            log.debug(
+                "Could not resolve types for field access {}: {}",
+                fieldAccessExpr,
+                ex.message,
+            )
+        }
 
         var base = handle(fieldAccessExpr.scope) as Expression
         base.type = baseType
