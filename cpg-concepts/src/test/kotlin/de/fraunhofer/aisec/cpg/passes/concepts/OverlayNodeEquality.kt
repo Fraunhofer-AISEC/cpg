@@ -25,6 +25,7 @@
  */
 package de.fraunhofer.aisec.cpg.passes.concepts
 
+import de.fraunhofer.aisec.cpg.graph.codeAndLocationFrom
 import de.fraunhofer.aisec.cpg.graph.concepts.file.File
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
@@ -61,5 +62,22 @@ class OverlayNodeEquality {
         assertEquals(file1, file2)
         file2.underlyingNode = call2
         assertNotEquals(file1, file2)
+    }
+
+    @Test
+    fun testUnattachedOverlaysWithLocations() {
+        val call1 = Call()
+        call1.location = PhysicalLocation(URI("./some/path"), Region(1, 1, 1, 1))
+        val call2 = Call()
+        call2.location = PhysicalLocation(URI("./some/path"), Region(1, 2, 1, 3))
+
+        // Unattached overlays that copied the location of different nodes (as newConcept does)
+        // are different, one without a location is equal to both.
+        val file1 = File(fileName = "node1").codeAndLocationFrom(call1)
+        val file2 = File(fileName = "node1").codeAndLocationFrom(call2)
+        val file3 = File(fileName = "node1")
+        assertNotEquals(file1, file2)
+        assertEquals(file1, file3)
+        assertEquals(file2, file3)
     }
 }

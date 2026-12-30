@@ -89,7 +89,6 @@ class CodyzeScriptCompilationConfiguration :
             "-opt-in=kotlin.RequiresOptIn",
             "-opt-in=kotlin.uuid.ExperimentalUuidApi",
             "-opt-in=kotlin.experimental.ExperimentalTypeInference",
-            "-Xcontext-parameters",
             "-jvm-target=21",
         )
         ide { acceptedLocations(ScriptAcceptedLocation.Everywhere) }

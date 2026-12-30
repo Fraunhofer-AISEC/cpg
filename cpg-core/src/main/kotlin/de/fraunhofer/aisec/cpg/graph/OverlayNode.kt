@@ -82,11 +82,13 @@ abstract class OverlayNode() : Node() {
         if (this === other) {
             return true
         }
-        // We do not compare code and location: they are copied from the underlying node (see
-        // propagateNodePropertiesFromUnderlyingNode), so an attached overlay would never be equal
-        // to an unattached one with the same properties.
+        // Code and location are copied from the underlying node when it is set (see
+        // propagateNodePropertiesFromUnderlyingNode), so we only compare them if both overlays
+        // have them: an attached overlay is equal to an unattached one with the same properties.
         return other is OverlayNode &&
             name == other.name &&
+            (code == null || other.code == null || code == other.code) &&
+            (location == null || other.location == null || location == other.location) &&
             comment == other.comment &&
             isImplicit == other.isImplicit &&
             // If the underlying node is null, we don't care about it.

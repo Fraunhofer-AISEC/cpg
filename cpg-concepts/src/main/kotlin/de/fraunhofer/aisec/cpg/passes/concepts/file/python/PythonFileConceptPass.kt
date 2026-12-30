@@ -78,9 +78,8 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
          *
          * should both operate on the same [File] concept node.
          *
-         * This is currently done per [Component]. It is a deduplication by file name on top of the
-         * interning of overlays in [NodeToOverlayState.addOverlays]: since a [File] is only created
-         * if there is none for its name yet, the interning does not replace it.
+         * This is currently done per [Component]. It holds the instances that represent the files
+         * in the states (see [NodeToOverlayState.intern]).
          */
         // TODO: Is TranslationUnit better?
         internal val fileCache = mutableMapOf<Component?, MutableMap<String, File>>()
@@ -478,23 +477,17 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
         } else {
             // There is a [FileHandle] but no [File] overlay, so we create a new [File] node
             lastNode.filterIsInstance<FileHandle>().forEach { fileHandle ->
-                result +=
+                val underlyingNode = fileHandle.underlyingNode!! /* TODO */
+                val newFile =
                     newFile(
-                            underlyingNode = fileHandle.underlyingNode!! /* TODO */,
+                            underlyingNode = underlyingNode,
                             fileName = fileHandle.fileName,
                             connect = false,
                         )
                         .apply { isTempFile = fileHandle.isTempFile }
-                        .also { newFile ->
-                            // store the new file in the cache
-                            currentMap[fileHandle.fileName] = newFile
-                            // and add it to the lattice
-                            lattice.addOverlays(
-                                state,
-                                fileHandle.underlyingNode!! /* TODO*/,
-                                listOf(newFile),
-                            )
-                        }
+                val file = addFile(lattice, state, underlyingNode, newFile)
+                currentMap[fileHandle.fileName] = file
+                result += file
             }
         }
 
@@ -524,15 +517,29 @@ class PythonFileConceptPass(ctx: TranslationContext) : EOGConceptPass(ctx) {
                                         FileTempFileStatus.NOT_A_TEMP_FILE
                                     }
                             }
-                            .also { newFile ->
-                                // store the new file in the cache
-                                currentMap[fileName] = newFile
-                                // and add it to the lattice
-                                lattice.addOverlays(state, cpgNode, listOf(newFile))
+                            .let { newFile ->
+                                addFile(lattice, state, cpgNode, newFile).also {
+                                    currentMap[fileName] = it
+                                }
                             }
                 }
 
         return result
+    }
+
+    /**
+     * Adds [file] for [node] to [state] and returns the instance that represents it in the states,
+     * which can be an equal [File] created or attached before (see [NodeToOverlayState.intern]).
+     */
+    private fun addFile(
+        lattice: NodeToOverlayState,
+        state: NodeToOverlayStateElement,
+        node: Node,
+        file: File,
+    ): File {
+        val instance = lattice.intern(node, file) as? File ?: file
+        lattice.addOverlays(state, node, listOf(instance))
+        return instance
     }
 
     /**

@@ -46,6 +46,9 @@ import de.fraunhofer.aisec.cpg.passes.EvaluationOrderGraphPass
 import de.fraunhofer.aisec.cpg.passes.PointsToPass
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
 import de.fraunhofer.aisec.cpg.passes.markDirty
+import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
+import de.fraunhofer.aisec.cpg.sarif.Region
+import java.net.URI
 import java.util.Objects
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -343,6 +346,29 @@ class TagOverlaysPassTest {
             lattice.addOverlays(otherState, call, listOf(Resource())),
         )
         assertSame(first, otherState[call]?.single())
+    }
+
+    @Test
+    fun testOperationsOfConceptsWithDifferentLocationsAreKept() {
+        val lattice = NodeToOverlayState(PowersetLattice())
+        val first =
+            Call().apply { location = PhysicalLocation(URI("./some/path"), Region(1, 1, 1, 5)) }
+        val second =
+            Call().apply { location = PhysicalLocation(URI("./some/path"), Region(2, 1, 2, 5)) }
+        val call = Call()
+
+        // Unattached concepts that copied the location of different nodes, as newConcept does
+        val firstResource = Resource().codeAndLocationFrom(first)
+        val secondResource = Resource().codeAndLocationFrom(second)
+        val added =
+            lattice.addOverlays(
+                lattice.bottom,
+                call,
+                listOf(Use(firstResource), Use(secondResource)),
+            )
+        assertEquals(2, added.size)
+        assertSame(firstResource, (added[0] as? Use)?.concept)
+        assertSame(secondResource, (added[1] as? Use)?.concept)
     }
 
     @Test

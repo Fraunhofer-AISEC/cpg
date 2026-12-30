@@ -538,7 +538,9 @@ class DeclarationHandler(lang: CXXLanguageFrontend) :
                         }
 
                         declaration.initializer = initializer
-                    } else if (declarator is CASTArrayDeclarator) {
+                    } else if (
+                        declarator is CASTArrayDeclarator || declarator is CPPASTArrayDeclarator
+                    ) {
                         val initializer =
                             newArrayConstruction(ctx).apply {
                                 this.dimensions +=
