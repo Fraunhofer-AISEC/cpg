@@ -121,12 +121,10 @@ class JsonGraphExportTest {
         val result = buildResult()
         val graph = result.createJsonGraph()
 
-        // The ShortcutClass record must appear as a node with label "RecordDeclaration"
-        // (its class simple name).
-        val recordNode =
-            graph.nodes.find { "RecordDeclaration" in it.labels }
-                ?: graph.nodes.find { it.labels.any { l -> "Record" in l } }
-        assertNotNull(recordNode, "JsonGraph must contain a record declaration node")
+        // The ShortcutClass record must appear as a node with label "Record"
+        // (its class simple name), not just any label containing "Record".
+        val recordNode = graph.nodes.find { "Record" in it.labels }
+        assertNotNull(recordNode, "JsonGraph must contain a Record node with label 'Record'")
     }
 
     @Test
@@ -136,6 +134,10 @@ class JsonGraphExportTest {
 
         // Check ALL nodes, not just the first.
         for (node in graph.nodes) {
+            assertFalse(
+                "astChildren" in node.properties,
+                "astChildren must be a relationship, not a property",
+            )
             for ((_, value) in node.properties) {
                 assertFalse(
                     value is Node,
@@ -207,9 +209,14 @@ class JsonGraphExportTest {
         assertTrue(props.isNotEmpty(), "Node must have at least one simple property")
         assertNotNull(props["name"], "Node must have a 'name' property")
         // Verify that edge properties are excluded.
-        assertFalse("astEdges" in props, "astEdges must be a relationship, not a property")
+        assertFalse("astChildren" in props, "astChildren must be a relationship, not a property")
         assertFalse("nextDFGEdges" in props, "nextDFGEdges must be a relationship, not a property")
         assertFalse("nextEOGEdges" in props, "nextEOGEdges must be a relationship, not a property")
+        // No property value should be a Node or a Collection.
+        for ((_, value) in props) {
+            assertFalse(value is Node, "Property value must not be a Node")
+            assertFalse(value is Collection<*>, "Property value must not be a Collection")
+        }
     }
 
     @Test
@@ -218,7 +225,7 @@ class JsonGraphExportTest {
         val firstNode = result.allChildrenWithOverlays<Node>().first()
 
         val rels = firstNode::class.schemaRelationships
-        // Every Node has at least astEdges (AST) and some EOG/DFG edge collections.
+        // Every Node has at least astChildren (AST) and some EOG/DFG edge collections.
         assertTrue(rels.isNotEmpty(), "Node must have at least one relationship property")
     }
 
@@ -236,8 +243,14 @@ class JsonGraphExportTest {
         val firstNode = result.allChildrenWithOverlays<Node>().first()
 
         val rels = firstNode::class.schemaRelationships
-        // The relationship name for "astEdges" must be "AST" (suffix stripped, upper-snake).
-        assertTrue("AST" in rels.keys, "astEdges must map to 'AST' relationship name")
+        // The relationship name for "astChildren" must be exactly "AST" (via @Relationship
+        // annotation).
+        assertTrue("AST" in rels.keys, "astChildren must map to 'AST' relationship name")
+        assertEquals(
+            "astChildren",
+            rels["AST"]?.name,
+            "The 'AST' relationship must come from astChildren",
+        )
         // No relationship name should contain "Edge".
         assertTrue(
             rels.keys.none { it.contains("Edge") },
