@@ -28,6 +28,7 @@ package de.fraunhofer.aisec.cpg.graph.expressions
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.edges.ast.astOptionalEdgeOf
 import de.fraunhofer.aisec.cpg.graph.edges.unwrapping
+import de.fraunhofer.aisec.cpg.graph.firstParentOrNull
 import de.fraunhofer.aisec.cpg.graph.types.HasType
 import de.fraunhofer.aisec.cpg.graph.types.Type
 import de.fraunhofer.aisec.cpg.persistence.Relationship
@@ -43,6 +44,14 @@ class Break : Expression(false), HasType.TypeObserver {
     /** Specifies the label of the loop in a nested structure that this statement will 'break' */
     var label: String? = null
 
+    /**
+     * Whether this exit targets the nearest enclosing switch expression, skipping intervening
+     * loops, switch statements and try blocks.
+     */
+    var isYield: Boolean = false
+
+    internal fun findYieldTarget(): Switch? = firstParentOrNull<Switch> { it.usedAsExpression }
+
     @Relationship("EXPR")
     var exprEdge =
         astOptionalEdgeOf<Expression>(
@@ -54,10 +63,13 @@ class Break : Expression(false), HasType.TypeObserver {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is Break) return false
-        return super.equals(other) && label == other.label && expr == other.expr
+        return super.equals(other) &&
+            label == other.label &&
+            expr == other.expr &&
+            isYield == other.isYield
     }
 
-    override fun hashCode() = Objects.hash(super.hashCode(), label, expr)
+    override fun hashCode() = Objects.hash(super.hashCode(), label, expr, isYield)
 
     override fun getStartingPrevEOG(): Collection<Node> {
         return this.prevEOG

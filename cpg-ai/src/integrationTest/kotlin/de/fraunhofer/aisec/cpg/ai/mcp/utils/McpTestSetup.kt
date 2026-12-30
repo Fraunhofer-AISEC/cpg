@@ -83,8 +83,10 @@ fun withClient(
         try {
             withTimeout(30.seconds) { test(client) }
         } finally {
+            // Closing the client propagates the close to the linked server transport
+            // asynchronously. Calling server.close() afterwards races that propagation and can
+            // throw IllegalStateException if the transport already transitioned to ShuttingDown.
             client.close()
-            server.close()
         }
     }
 

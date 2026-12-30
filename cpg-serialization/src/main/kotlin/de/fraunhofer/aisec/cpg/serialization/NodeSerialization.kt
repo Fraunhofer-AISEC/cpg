@@ -28,6 +28,7 @@ package de.fraunhofer.aisec.cpg.serialization
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.graph.component
 import de.fraunhofer.aisec.cpg.graph.edges.Edge
+import de.fraunhofer.aisec.cpg.graph.edges.flows.DependenceType
 import de.fraunhofer.aisec.cpg.graph.expressions.Call
 import de.fraunhofer.aisec.cpg.graph.translationUnit
 import de.fraunhofer.aisec.cpg.graph.types.HasType
@@ -185,3 +186,60 @@ val Call.status: CallStatus
             invokes.none { (it.definition ?: it).hasBody() } -> CallStatus.EXTERNAL
             else -> CallStatus.RESOLVED
         }
+
+/** In which direction the program dependence graph is followed from a node. */
+enum class SliceDirection {
+    /** To what the node depends on, i.e. what affects it. */
+    BACKWARD,
+    /** To what depends on the node, i.e. what it affects. */
+    FORWARD,
+}
+
+/**
+ * JSON data class for a [SliceDependence]: a dependence between two nodes of a slice, by their IDs.
+ *
+ * @property from The ID of the node that is depended on.
+ * @property to The ID of the node that depends on [from].
+ * @property type Whether it is a data or a control dependence.
+ * @property variable The local name of [SliceDependence.variable].
+ * @property branch See [SliceDependence.branch].
+ * @property through For a summary of a dependence through a called function, the ID of the call
+ *   (see [SliceDependence.through]).
+ */
+@Serializable
+data class SliceDependenceJSON(
+    @Serializable(with = UuidSerializer::class) val from: Uuid,
+    @Serializable(with = UuidSerializer::class) val to: Uuid,
+    val type: DependenceType,
+    val variable: String? = null,
+    val branch: Boolean? = null,
+    @Serializable(with = UuidSerializer::class) val through: Uuid? = null,
+)
+
+/**
+ * JSON data class for a [Slice]: its nodes as references and the dependences between them. The
+ * properties are those of [Slice], with nodes as [NodeJSON] and node IDs where only the identity is
+ * needed.
+ *
+ * @property root The ID of the node the slice was computed for.
+ * @property criterion The IDs of the nodes the slice starts from (see [Slice.criterion]).
+ * @property direction Whether the slice follows what [root] depends on or what depends on it.
+ * @property function The function the slice is limited to, or `null` (see [Slice.function]).
+ * @property nodes The nodes of the [function] in the slice.
+ * @property calleeNodes See [Slice.calleeNodes].
+ * @property boundary See [Slice.boundary].
+ * @property dependences The dependences between the nodes of the slice.
+ * @property truncated See [Slice.truncated].
+ */
+@Serializable
+data class SliceJSON(
+    @Serializable(with = UuidSerializer::class) val root: Uuid,
+    val criterion: List<@Serializable(with = UuidSerializer::class) Uuid>,
+    val direction: SliceDirection,
+    val function: NodeJSON?,
+    val nodes: List<NodeJSON>,
+    val calleeNodes: List<NodeJSON>,
+    val boundary: List<NodeJSON>,
+    val dependences: List<SliceDependenceJSON>,
+    val truncated: Boolean,
+)
