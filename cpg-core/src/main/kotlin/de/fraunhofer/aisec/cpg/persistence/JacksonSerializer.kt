@@ -119,15 +119,11 @@ private const val MAX_NESTING_DEPTH = 10_000
 
 /**
  * Serializes a [Node] used as a map key (e.g. a key of [TranslationResult.dirtyNodes]) as the same
- * `@id` string that [serializeToJson] emits for node *references* everywhere else. This keeps the
- * two in parity: [resolveNodeMap] resolves the id back to the built instance through the
- * [NodeRegistry] during phase 2 relinking.
+ * `@id` string emitted for node *references* elsewhere, so [resolveNodeMap] can resolve it back.
  *
- * We obtain the id from the [SerializerProvider]'s object-id machinery (the same one that
- * [de.fraunhofer.aisec.cpg.graph.Node]'s `@JsonIdentityInfo` uses for the `@id` property) rather
- * than from [Node.id], because [Node.id] is serialized as a structured object and — being derived
- * from [Node.astParent] and [Node.hashCode] — is not yet stable during phase 1 of deserialization.
- * The `@id`, by contrast, is a flat string assigned once per node and reused for every reference.
+ * The id comes from the [SerializerProvider]'s object-id machinery (the one [Node]'s
+ * `@JsonIdentityInfo` uses for `@id`), not from [Node.id]: that is a structured object derived from
+ * [Node.astParent] and [Node.hashCode], and is not yet stable during deserialization.
  */
 class NodeKeySerializer : JsonSerializer<Node>() {
     override fun serialize(value: Node, gen: JsonGenerator, serializers: SerializerProvider) {
@@ -144,12 +140,9 @@ class NameKeySerializer : JsonSerializer<Name>() {
 }
 
 /**
- * Serializes a [Name] *value* as an object holding its full name and delimiter, in exactly the
- * shape that the existing [NameConverter] reads back (see [readModule]). This is needed because a
- * [Name]'s defining [Name.fullName] is a *private* field: serialized as a plain bean it would be
- * omitted, and [NameConverter] — which reconstructs the name from `fullName` + the delimiter —
- * would produce an empty name. Since [Node.hashCode] (and thus [Node.id]) depends on the name, that
- * would break the round trip.
+ * Serializes a [Name] *value* as an object holding its full name and delimiter, in the shape
+ * [NameConverter] reads back. Needed because [Name.fullName] is private and would be omitted as a
+ * plain bean, producing an empty name and breaking [Node.hashCode]/[Node.id].
  */
 class NameSerializer : JsonSerializer<Name>() {
     override fun serialize(value: Name, gen: JsonGenerator, serializers: SerializerProvider) {
@@ -161,10 +154,8 @@ class NameSerializer : JsonSerializer<Name>() {
 }
 
 /**
- * Serializes a [java.nio.file.Path] as its string form. Jackson has no built-in [Path] handling,
- * and [Path] is an interface it cannot instantiate. Several [TranslationConfiguration] fields (e.g.
- * `includePaths`, `includeWhitelist`, [de.fraunhofer.aisec.cpg.project.TargetEnvironment]'s
- * `sysroot`) use [Path], so without this the config could not round-trip.
+ * Serializes a [java.nio.file.Path] as its string form. Jackson cannot instantiate the [Path]
+ * interface, and several [TranslationConfiguration] fields use it.
  */
 class PathSerializer : StdSerializer<Path>(Path::class.java) {
     override fun serialize(value: Path, gen: JsonGenerator, provider: SerializerProvider) {
@@ -194,10 +185,8 @@ class RegexDeserializer : StdDeserializer<Regex>(Regex::class.java) {
 }
 
 /**
- * Maps a serialized object id (Jackson's `@id`) back to the [Node] instance that was built for it.
- * The two-phase reader (see [deserializeFromJson]) fills this in phase 1 (one entry per node in the
- * `nodes` array) and consults it in phase 2 to resolve every reference (edge endpoints, edge
- * containers) to the already-built instance.
+ * Maps a serialized object id (Jackson's `@id`) back to the [Node] built for it. Filled in phase 1
+ * (one entry per node) and consulted in phase 2 to resolve every reference.
  */
 class NodeRegistry {
     private val nodes = LinkedHashMap<String, Node>()
@@ -213,15 +202,10 @@ class NodeRegistry {
 }
 
 /**
- * A last-resort [KeyDeserializer] for map-key types that we do not model explicitly. It simply
- * hands the raw key string back.
- *
- * We need this because Jackson requires a key deserializer for *every* non-[String] map-key type
- * (it resolves them when it builds the map deserializer, even for empty maps) and hard-fails
- * otherwise. The maps that trigger this are regenerable caches such as
- * [de.fraunhofer.aisec.cpg.ScopeManager]'s `symbolLookupCache`, whose keys are serialized via their
- * (irreversible) `toString()` anyway. Returning the raw string keeps deserialization alive; the
- * resulting cache entries never match a real lookup and are simply recomputed on demand.
+ * Last-resort [KeyDeserializer] for unmodeled map-key types: returns the raw key string. Jackson
+ * requires a key deserializer for every non-[String] key type and hard-fails otherwise. The
+ * triggering maps are regenerable caches whose keys are serialized via irreversible `toString()`;
+ * the resulting entries never match a real lookup and are recomputed on demand.
  */
 class TolerantKeyDeserializer : KeyDeserializer() {
     override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = key
@@ -301,26 +285,19 @@ class PairKeyDeserializer : KeyDeserializer() {
 }
 
 /**
- * Mixin applied to [Node] on the read path only. It neutralizes the polymorphic type info and the
- * object-id handling that [Node] declares for the write path.
- *
- * Phase 1 of [deserializeFromJson] builds each node from its own JSON subtree, whose concrete type
- * we already know (we read the `@class` property ourselves and hand Jackson the exact class).
- * References to *other* nodes appear as bare id strings. We therefore must stop Jackson from (a)
- * demanding a `@class` type id on those bare-id references and (b) trying to resolve the ids inline
- * — both of which fail on the graph's forward references. The references are linked manually in
- * phase 2 instead.
+ * Read-path mixin for [Node]: neutralizes the polymorphic type info and object-id handling declared
+ * for the write path. Each node's concrete type is already known (we read `@class` ourselves), and
+ * node references are bare id strings that we link manually, so Jackson must neither demand a
+ * `@class` on them nor try to resolve them inline.
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NONE)
 @JsonIdentityInfo(generator = ObjectIdGenerators.None::class, property = "@id")
 private interface NodeReadMixin
 
 /**
- * Phase 1 deserializer wrapper for every [Node] subtype. A full node *definition* (a JSON object)
- * is built by the [delegate]; a bare-id *reference* (a JSON string) is left unresolved (returned as
- * `null`) and linked later in phase 2. The same wrapper handles both the root node we deserialize
- * explicitly (an object) and any nested node-typed property (a reference), based purely on the
- * token it is positioned on.
+ * Phase 1 deserializer wrapper for every [Node] subtype. A full node *definition* (JSON object) is
+ * built by the [delegate]; a bare-id *reference* (JSON string) is left as `null` and linked in
+ * phase 2. The wrapper distinguishes the two purely by the current token.
  */
 class SkeletonNodeDeserializer(private val delegate: JsonDeserializer<*>) :
     JsonDeserializer<Any?>(), ResolvableDeserializer {
@@ -333,11 +310,9 @@ class SkeletonNodeDeserializer(private val delegate: JsonDeserializer<*>) :
     }
 
     /**
-     * Updating variant used by [buildScope]'s `readerForUpdating`: populate the scalar properties
-     * of an *already-constructed* instance (e.g. a [Scope] we built via its `astNode` constructor)
-     * rather than building a fresh one. Without this override Jackson would fall back to
-     * constructing a new node, which fails for nodes whose constructor requires a (here still-null)
-     * node reference.
+     * Updating variant for already-constructed instances (e.g. a [Scope] built via its `astNode`
+     * constructor). Without this override Jackson would try to construct a fresh node, which fails
+     * for nodes whose constructor requires a node reference.
      */
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext, intoValue: Any?): Any? {
         if (p.currentToken?.isScalarValue == true) {
@@ -355,25 +330,18 @@ class SkeletonNodeDeserializer(private val delegate: JsonDeserializer<*>) :
 }
 
 /**
- * Whether this property holds references to other nodes and must therefore be skipped in phase 1 of
- * [deserializeFromJson] (the graph connectivity is rebuilt later in phase 2). This covers the edge
- * containers themselves (their name contains `Edge`, mirroring [SubgraphWalker.getAllEdgeFields]),
- * scalar node-typed references (e.g. `refersTo`, `recordDeclaration`, `scope` — deferring these
- * avoids feeding the `null` phase-1 skeleton into a non-null setter), and any collection or map of
- * nodes — including nested shapes such as `Map<String, MutableList<Declaration>>` (e.g.
- * [de.fraunhofer.aisec.cpg.graph.scopes.Scope.symbols]), which without this filter would be read
- * back as a map of nulls because [SkeletonNodeDeserializer] turns the bare-id value elements into
- * `null`. [isNodeReachable] recurses through the element/value type so all of these are caught.
+ * Whether this property holds node references and must be skipped in phase 1 (rebuilt in phase 2).
+ * Covers edge containers (name contains `Edge`), scalar node references, and any collection or map
+ * of nodes, including nested shapes like `Map<String, MutableList<Declaration>>` — without this
+ * filter those would be read back as nulls, since [SkeletonNodeDeserializer] turns bare-id elements
+ * into `null`. [isNodeReachable] recurses through element/value types.
  */
 private fun SettableBeanProperty.referencesNodes(): Boolean =
     "Edge" in name || isNodeReachable(type)
 
 /**
- * True if [type] is (or, recursively, contains) a [Node] reference: a [Node] itself, a
- * collection/array of nodes, a map whose values are nodes, a map whose keys are nodes, or a map
- * whose values are collections of nodes (e.g. a symbol table `Map<String,
- * MutableList<Declaration>>`, or the node-keyed [TranslationResult.dirtyNodes] `Map<Node,
- * MutableList<KClass<...>>>`).
+ * True if [type] is or recursively contains a [Node] reference: a [Node], a collection/array of
+ * nodes, or a map whose keys or values (recursively) are nodes.
  */
 private fun isNodeReachable(type: JavaType): Boolean {
     if (Node::class.java.isAssignableFrom(type.rawClass)) return true
@@ -436,15 +404,11 @@ private fun writeModule(): SimpleModule =
     }
 
 /**
- * The read-path module used by phase 1 of [deserializeFromJson]. It mirrors [writeModule] with the
- * matching deserializers and, in addition:
- * - wraps every [Node] subtype's deserializer in a [SkeletonNodeDeserializer], so that nested node
- *   *references* (bare ids) are left unresolved and only full node *definitions* are built;
- * - drops every node-reference property (edge containers, their unwrapped list views such as
- *   `components`, and any other collection/map of nodes), so those keep their empty,
- *   constructor-initialized value; the graph's connectivity is rebuilt from the flat `edges` array
- *   in phase 2. Scalar node-typed references (e.g. `scope`) are kept but resolve to `null` in phase
- *   1, and are re-linked in phase 2.
+ * The read-path module for phase 1. Mirrors [writeModule] with matching deserializers, and:
+ * - wraps every [Node] subtype's deserializer in [SkeletonNodeDeserializer] so bare-id references
+ *   are left unresolved;
+ * - drops every node-reference property (edge containers, unwrapped views, collections/maps of
+ *   nodes) so they keep their constructor-initialized value and are relinked in phase 2.
  */
 private fun readModule(registry: NodeRegistry): SimpleModule =
     SimpleModule().apply {
@@ -466,14 +430,11 @@ private fun readModule(registry: NodeRegistry): SimpleModule =
                     desc: BeanDescription,
                     builder: BeanDeserializerBuilder,
                 ): BeanDeserializerBuilder {
-                    // Remove node-reference properties from [Node] subtypes AND from non-Node
-                    // container classes (e.g. [ScopeManager], [TypeManager], [TranslationContext])
-                    // that hold Node references. These are serialized as bare `@id` strings, which
-                    // the [SkeletonNodeDeserializer] turns into `null` in phase 1. They are
-                    // relinked manually in phase 2 (for Nodes) or phase 4
-                    // ([relinkTranslationContext] for non-Node managers). Removing them here
-                    // prevents Jackson from clobbering the constructor-initialized values with
-                    // `null`.
+                    // Remove node-reference properties from [Node] subtypes and non-Node
+                    // container classes ([ScopeManager], [TypeManager], [TranslationContext]).
+                    // They are serialized as bare `@id` strings, which [SkeletonNodeDeserializer]
+                    // turns into `null` in phase 1; removing them here keeps the
+                    // constructor-initialized values intact until they are relinked.
                     builder.properties
                         .asSequence()
                         .filter { it.referencesNodes() }
@@ -511,16 +472,11 @@ private fun cpgJsonFactory(): JsonFactory =
         .build()
 
 /**
- * A [DefaultSerializerProvider] that uses an [IdentityHashMap] for Jackson's `@JsonIdentityInfo`
- * object-id tracking.
- *
- * [Node.equals] does NOT consider the node's `id` — it compares name, code, comment, location and
- * isImplicit. Nodes from the same header file included by multiple translation units have identical
- * values for all these fields but are distinct objects with different `id`s. Jackson's default
- * [java.util.HashMap] would collapse them, causing only the first to be serialized as a full node
- * and the rest as bare `@id` references — silently dropping them from the `nodes` array.
- *
- * By using identity-based equality, each distinct node object gets its own `@id`.
+ * A [DefaultSerializerProvider] that uses an [IdentityHashMap] for `@JsonIdentityInfo` object-id
+ * tracking. [Node.equals] compares name, code, comment, location and isImplicit — not `id` — so
+ * distinct nodes with equal fields (e.g. the same header included by multiple TUs) would be
+ * collapsed by Jackson's default [HashMap], silently dropping all but the first from the `nodes`
+ * array. Identity equality gives each node object its own `@id`.
  */
 private class IdentitySerializerProvider : DefaultSerializerProvider {
     constructor() : super()
@@ -552,9 +508,8 @@ private class IdentitySerializerProvider : DefaultSerializerProvider {
 }
 
 fun serializeToJson(translationResult: TranslationResult): String {
-    // The write path uses the Kotlin module and getter-based visibility so that the
-    // `@get:`-targeted
-    // Jackson annotations on [Node] (e.g. `@get:JsonIgnore`, `@get:JsonMerge`) take effect.
+    // Kotlin module + getter-based visibility so the `@get:`-targeted Jackson annotations on
+    // [Node] take effect.
     val objectMapper =
         ObjectMapper(cpgJsonFactory())
             .findAndRegisterModules()
@@ -562,24 +517,14 @@ fun serializeToJson(translationResult: TranslationResult): String {
             .registerModule(writeModule())
             .setSerializerProvider(IdentitySerializerProvider())
 
-    // Seed the node set with the AST (reachable from the translation result) AND the result's
-    // `additionalNodes`: those are free-floating nodes that passes attach to the result but that
-    // are NOT part of the AST, so [allChildrenWithOverlays] does not reach them. Without this
-    // they would be omitted from the `nodes` array and lost on deserialization. They are linked
-    // back into the restored result's `additionalNodes` field by [relinkNodeReferences].
-    //
-    // We use [IdentitySet] because [Node.equals] does NOT consider the node's `id` — it compares
-    // name, code, comment, location and isImplicit. Nodes from the same header file included by
-    // multiple translation units have identical values for all these fields but different `id`s.
-    // A regular `Set` would collapse them into one, silently dropping the duplicates during
-    // serialization and causing node loss on round-trip.
+    // Seed with the AST plus `additionalNodes` (free-floating nodes not reached by
+    // [allChildrenWithOverlays]). [IdentitySet] is needed because [Node.equals] ignores `id`, so a
+    // regular [Set] would collapse distinct nodes with equal fields.
     val allNodes = IdentitySet<Node>()
     allNodes.addAll(translationResult.allChildrenWithOverlays<Node>())
     allNodes.addAll(translationResult.additionalNodes)
-    // Seed with TypeManager.resolvedTypes: some types are created during type resolution but
-    // never referenced by any node's property (e.g. intermediate ObjectType variants). Without
-    // this seed, they would be orphaned and lost on round-trip, and passes that look them up
-    // via TypeManager would not find them.
+    // Seed with TypeManager.resolvedTypes so types not referenced by any node property are not
+    // orphaned on round-trip.
     allNodes.addAll(translationResult.finalCtx.typeManager.resolvedTypes)
     val allEdges = mutableSetOf<Edge<*>>()
     var toExplore = allNodes.toList()
@@ -607,11 +552,8 @@ fun serializeToJson(translationResult: TranslationResult): String {
 fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
     val nodes = IdentitySet<Node>()
 
-    // Walk member properties FIRST (getter-based). This ensures that lazy-backed edge
-    // collections (e.g. _basicBlockEdges, _nextCDGEdges, _nextPDGEdges, _overlayEdges) are
-    // initialized via their getters BEFORE we read the backing fields with edges<Edge<*>>()
-    // below. If we called edges() first, the lazy backing fields would still be null and the
-    // edges in those collections would be silently skipped.
+    // Walk member properties FIRST (getter-based) so lazy-backed edge collections are
+    // initialized before we read their backing fields with edges<Edge<*>>() below.
     val kClass = this::class as KClass<Node>
     kClass.memberProperties.forEach { prop ->
         // We must check both the Java field and the Java getter because Kotlin's
@@ -619,11 +561,9 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
         val javaField = prop.javaField
         val javaGetter = prop.javaGetter
 
-        // Skip @JsonIgnore properties: they are not serialized, so following them would pull
-        // in nodes through non-serializable paths that can cross TranslationResult boundaries
-        // (e.g. objectTypeCache, whose cached ObjectType instances may be shared across results).
-        //
-        // @DoNotPersist is Neo4j-only (see Common.kt) and has no effect on JSON serialization.
+        // Skip @JsonIgnore properties — they are not serialized, and following them can pull in
+        // nodes across TranslationResult boundaries via shared caches. (@DoNotPersist is
+        // Neo4j-only and has no effect here.)
         if (
             javaField?.isAnnotationPresent(JsonIgnore::class.java) == true ||
                 javaGetter?.isAnnotationPresent(JsonIgnore::class.java) == true
@@ -631,10 +571,9 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
             return@forEach
         }
 
-        // Skip @JsonIdentityReference(alwaysAsId = true): always serialized as bare @id
-        // references, so the referenced nodes are discovered through other paths. Following
-        // them would traverse back-references (e.g. Scope.astNode) that can cross
-        // TranslationResult boundaries via shared nodes.
+        // Skip @JsonIdentityReference(alwaysAsId = true): serialized as bare @id, so the target
+        // is discovered through other paths; following it would traverse back-references that can
+        // cross TranslationResult boundaries.
         val alwaysAsId =
             (javaField?.getAnnotation(JsonIdentityReference::class.java)
                     ?: javaGetter?.getAnnotation(JsonIdentityReference::class.java))
@@ -642,12 +581,9 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
         if (alwaysAsId) {
             return@forEach
         }
-        // Skip the 'scope' property on Type nodes: some types (e.g. UnknownType) are cached
-        // globally (via Language.equals(), which treats two same-class Language instances as
-        // equal), so their 'scope' may point into another TranslationResult's scope tree.
-        // Following it would pull in that graph's entire declaration set via
-        // GlobalScope.symbols. Scope nodes are still discovered through non-Type paths (e.g.
-        // Function.scope → FunctionScope → GlobalScope).
+        // Skip 'scope' on Type nodes: some types (e.g. UnknownType) are cached globally, so their
+        // scope may point into another TranslationResult's tree, pulling in that graph's entire
+        // symbol table. Scope nodes are still discovered through non-Type paths.
         if (this is de.fraunhofer.aisec.cpg.graph.types.Type && prop.name == "scope") {
             return@forEach
         }
@@ -677,9 +613,7 @@ fun Node.explore(): Pair<Set<Node>, Set<Edge<*>>> {
         }
     }
 
-    // Now that all lazy getters have been called (initializing backing fields), collect edges
-    // via field access. This finds edges from ALL edge collections, including previously-lazy
-    // ones that were just initialized by the memberProperties walk above.
+    // Now collect edges via field access, including from collections just initialized above.
     val edges = this.edges<Edge<*>>().toSet()
     nodes.addAll(edges.flatMap { setOf(it.start, it.end) })
 
@@ -691,16 +625,12 @@ private val JacksonNode.id: String
     get() = get("@id").asText()
 
 /**
- * Deserializes a [CPG] graph previously produced by [serializeToJson]. Because the graph is
- * serialized flattened — every node appears once as a full object in the top-level `nodes` array
- * and every reference to it is a bare object id — and Jackson's native `@JsonIdentityInfo`
- * resolution cannot handle these forward references, we link the graph manually in two phases:
- * 1. Build one instance per entry in the `nodes` array. Node-typed references are left unresolved
- *    (null) and edge containers are left empty (see [readModule]); only scalar properties (name,
- *    location, ...) are populated. Each instance is registered under its serialized `@id`.
- * 2. Rebuild the connectivity from the flat `edges` array: for every node, for each of its edge
- *    containers, resolve the referenced edges' endpoints to the registered instances and re-add
- *    them, which recreates the edges (and, for AST edges, restores the `astParent` links).
+ * Deserializes a [CPG] graph produced by [serializeToJson]. The graph is flattened — each node
+ * appears once in the `nodes` array, every reference is a bare object id — and Jackson's
+ * `@JsonIdentityInfo` cannot resolve these forward references, so the graph is linked manually:
+ * 1. Build one instance per `nodes` entry (scalar properties only; references left null/empty, see
+ *    [readModule]), registered under its `@id`.
+ * 2. Rebuild connectivity from the flat `edges` array, resolving endpoints to registered instances.
  */
 fun deserializeFromJson(json: String): TranslationResult {
     val registry = NodeRegistry()
@@ -711,31 +641,22 @@ fun deserializeFromJson(json: String): TranslationResult {
     // inherited fun clone()".
     val objectMapper =
         ObjectMapper(cpgJsonFactory())
-            // Bind strictly to backing fields: disable getter/is-getter/setter auto-detection so a
-            // property is bound to at most its field. This avoids collisions where two Kotlin
-            // members
-            // serialize under the same name (e.g. `Field.isDefinition: Boolean` and
-            // `Field.definition: Field` both map to `"definition"`) and sidesteps non-null Kotlin
-            // setters by assigning fields directly.
+            // Bind strictly to backing fields: avoids name collisions between Kotlin members (e.g.
+            // `Field.isDefinition` and `Field.definition` both map to `"definition"`) and sidesteps
+            // non-null Kotlin setters by assigning fields directly.
             .setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.NONE)
             .setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY)
-            // The write path serializes via getters and therefore also emits computed, getter-only
-            // properties (e.g. `currentScope`). Those have no backing field, so the field-based
-            // read
-            // path does not know them. They are derived and regenerable, so we simply skip them
-            // instead of failing.
+            // The write path emits computed, getter-only properties (e.g. `currentScope`) that
+            // have no backing field; they are derived and regenerable, so skip them instead of
+            // failing.
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .addMixIn(Node::class.java, NodeReadMixin::class.java)
             .registerModule(readModule(registry))
-            // Two kinds of values that Jackson cannot instantiate on the read path are skipped
-            // (nulled out) here rather than aborting the whole read:
-            // - node references statically typed by a graph *interface* (e.g.
-            //   `Reference.resolutionHelper: HasType?`), serialized as a bare id — not caught by
-            // the
-            //   field-type filter in [readModule] and re-linked in phase 2;
-            // - the non-node "object web" (scopes, translation context, ...) that the writer emits
-            //   inline as full objects but whose classes have no no-arg constructor. Restoring that
-            //   web is out of scope for this graph-only round-trip.
+            // Null out values Jackson cannot instantiate instead of aborting: node references typed
+            // by a graph interface (e.g. `Reference.resolutionHelper: HasType?`, serialized as a
+            // bare
+            // id and re-linked in phase 2), and the non-node "object web" (scopes, translation
+            // context) whose classes lack a no-arg constructor.
             .addHandler(
                 object : DeserializationProblemHandler() {
                     override fun handleMissingInstantiator(
@@ -756,10 +677,9 @@ fun deserializeFromJson(json: String): TranslationResult {
 
     val tree = objectMapper.readTree(json)
 
-    // Phase 1: build a skeleton instance for every default-constructible node and register it under
-    // its serialized id. The [Scope] hierarchy is deliberately deferred to phase 1b: a `Scope` is a
-    // `Node` whose constructor requires its `astNode`, which is still a forward reference at this
-    // point.
+    // Phase 1: build a skeleton instance per node and register it under its `@id`. Scopes are
+    // deferred to phase 1b — their constructor requires an `astNode` that is still a forward
+    // reference here.
     val nodesJson =
         tree.get("nodes") ?: error("Serialized graph has no `nodes` array to deserialize.")
     for (nodeJson in nodesJson) {
@@ -782,9 +702,8 @@ fun deserializeFromJson(json: String): TranslationResult {
         if (node != null) registry.register(id, node)
     }
 
-    // Phase 1b: build the [Scope] "object web". Each scope is constructed via the constructor that
-    // takes its (now-resolved) `astNode`; its place in the scope tree and the `node -> scope` links
-    // are wired up in phase 2.
+    // Phase 1b: build [Scope]s now that their `astNode` exists. Scope-tree and `node -> scope`
+    // links are wired in phase 2.
     for (nodeJson in nodesJson) {
         val id = nodeJson.id
         if (registry.lookup(id) != null) continue
@@ -814,20 +733,13 @@ fun deserializeFromJson(json: String): TranslationResult {
         )
     }
 
-    // Restore interned [CodeSpan.content] before any phase that might access [Node.code]
-    // (e.g. via [Node.equals], which includes `code` and is called during edge relinking in
-    // phase 2). [CodeSpan] is serialized as `{start, end}` only; `content` is recovered from each
-    // [TranslationUnit]'s `literalCode` via [PhysicalLocation.ArtifactLocation.indexedContent].
+    // Restore interned [CodeSpan.content] before phase 2 touches [Node.code] (e.g. via
+    // [Node.equals]). [CodeSpan] is serialized as `{start, end}` only; `content` is recovered
+    // from each [TranslationUnit]'s `literalCode`.
     restoreCodeSpans(registry.all)
 
-    // Phase 2: rebuild the graph's connectivity from the flat `edges` array and the per-node edge
-    // containers, restoring each edge's own scalar properties (e.g. the EOG `branch`), and
-    // reconnect
-    // the scope object web (every node's `scope` and the scope tree).
-    //
-    // Some edge containers are lazily initialized (e.g. `overlayEdges` backed by `_overlayEdges`).
-    // Their backing field is null after construction, so `relinkEdges` would skip them. Trigger
-    // the getter once on every node to ensure the container exists.
+    // Phase 2: rebuild connectivity (edges, scopes, node references) and restore edge scalar
+    // properties. Trigger lazy edge-container getters first so their backing fields exist.
     for (node in registry.all) {
         node.overlayEdges
     }
@@ -839,44 +751,33 @@ fun deserializeFromJson(json: String): TranslationResult {
         relinkNodeReferences(node, nodeJson, registry, objectMapper)
     }
 
-    // Phase 3: re-assert the persisted names. Relinking edges fires graph observers (e.g. type
-    // propagation) that recompute derived names — a `MemberAccess` recomputes its name as
-    // `<base type>.<field>` whenever its base's type changes, so wiring up the base while its type
-    // is still unrestored would leave an `UNKNOWN.<field>` name behind. The serialized name is
-    // authoritative and feeds [Node.id], so we restore it once connectivity is complete.
+    // Phase 3: re-assert persisted names. Relinking edges fires observers (e.g. type propagation)
+    // that recompute derived names, so the authoritative serialized name (which feeds [Node.id])
+    // is restored last.
     for (nodeJson in nodesJson) {
         val node = registry.lookup(nodeJson.id) ?: continue
         val nameJson = nodeJson.get("name") ?: continue
         node.name = objectMapper.treeToValue(nameJson, Name::class.java)
     }
 
-    // Phase 4: relink the [TranslationResult]'s non-Node sub-objects — the [TranslationContext]
-    // (finalCtx) and its managers ([TypeManager], [ScopeManager]). These are serialized as nested
-    // beans whose Node-typed properties (e.g. [TypeManager.resolvedTypes],
-    // [ScopeManager.globalScope], [TranslationContext.availableLanguages]) are emitted as bare
-    // `@id` references. In phase 1 those resolved to `null` (see [SkeletonNodeDeserializer]);
-    // [relinkNodeReferences] only walks [Node] instances, so these non-Node containers are relinked
-    // separately here. The scope manager's internal lookup maps ([ScopeManager.scopeMap],
-    // [ScopeManager.nameScopeMap]) are private and not serialized, so they are rebuilt from the
-    // already-restored scope tree. Frontend instances are reinstantiated from their persisted
-    // type names.
+    // Phase 4: relink the [TranslationResult]'s non-Node sub-objects ([TranslationContext] and its
+    // managers). Their Node-typed properties resolved to `null` in phase 1, and
+    // [relinkNodeReferences] only walks [Node] instances, so they are relinked here. The scope
+    // manager's private lookup maps are not serialized and are rebuilt from the scope tree;
+    // frontends are reinstantiated from their persisted type names.
     val result =
         registry.all.filterIsInstance<TranslationResult>().firstOrNull()
             ?: error("Deserialized graph contained no TranslationResult to return.")
     val resultJson = nodesJson.firstOrNull { registry.lookup(it.id) === result }
     if (resultJson != null) {
-        // Note: finalCtx is NOT restored here. It is initialized to a non-null default by the
-        // TranslationResult constructor, so a null-check is always false. Phase 1's populateNode
-        // populates it (via readerForUpdating), and relinkTranslationContext below handles the
-        // case where that population was incomplete.
+        // finalCtx is populated by phase 1's readerForUpdating; relinkTranslationContext handles
+        // any incomplete population. (It defaults to non-null, so a null-check is always false.)
         relinkTranslationContext(result, resultJson, registry, objectMapper)
     }
 
-    // Phase 5: build a fresh [TranslationManager] from the restored [TranslationConfiguration].
-    // The manager itself is runtime state and is not serialized (see [TranslationResult]'s
-    // `translationManager`), but the config it would be built from is serialized via `finalCtx`.
-    // Restoring a usable manager lets callers invoke [TranslationManager.addSource] on a
-    // deserialized result, e.g. to continue translation in additional steps.
+    // Phase 5: build a fresh [TranslationManager] from the restored config. The manager is runtime
+    // state (not serialized), but its config is, so callers can continue translation on a
+    // deserialized result.
     val restoredConfig = result.finalCtx?.config
     if (restoredConfig != null) {
         result.translationManager = TranslationManager.builder().config(restoredConfig).build()
@@ -886,25 +787,19 @@ fun deserializeFromJson(json: String): TranslationResult {
 }
 
 /**
- * Restores [CodeSpan.content] for all interned nodes after deserialization.
- *
- * [CodeSpan] is serialized as `{start, end}` only — `content` (the full source file text) is
- * `@JsonIgnore`d to avoid duplicating the file once per node. After deserialization, `content` is
- * empty. This function recovers it in two steps:
- * 1. For each [TranslationUnit]: populate [PhysicalLocation.ArtifactLocation.indexedContent] from
- *    the TU's `literalCode` (which holds the full file text, serialized directly). Because
- *    [ArtifactLocation] is interned by URI, one assignment covers every node in the same file.
- * 2. For each node whose `codeSpan` is non-null: set `codeSpan.content` to the file text from the
- *    node's own [ArtifactLocation.indexedContent].
+ * Restores [CodeSpan.content] for all interned nodes. [CodeSpan] is serialized as `{start, end}`
+ * only — `content` is `@JsonIgnore`d to avoid duplicating the file once per node — so it is
+ * recovered in two steps: populate [PhysicalLocation.ArtifactLocation.indexedContent] from each
+ * [TranslationUnit]'s `literalCode` (interned by URI, so one assignment covers a whole file), then
+ * copy it onto each node's `codeSpan`.
  */
 private fun restoreCodeSpans(nodes: Collection<Node>) {
     val codeSpanField = Node::class.java.getDeclaredField("codeSpan").apply { isAccessible = true }
     val literalCodeField =
         Node::class.java.getDeclaredField("literalCode").apply { isAccessible = true }
 
-    // Step 1: populate indexedContent from each TU's file content. The TU usually stores the full
-    // file text as literalCode; when it doesn't (its code is interned as a codeSpan), fall back to
-    // reading the file from disk via its location URI.
+    // Step 1: populate indexedContent from each TU's literalCode, falling back to reading the
+    // file from disk via its location URI.
     for (tu in nodes.filterIsInstance<TranslationUnit>()) {
         val code = (literalCodeField.get(tu) as? String) ?: tu.readCodeFromDisk() ?: continue
         val artLocation = tu.location?.artifactLocation ?: continue
@@ -913,10 +808,8 @@ private fun restoreCodeSpans(nodes: Collection<Node>) {
         }
     }
 
-    // Step 2: restore content on each interned CodeSpan. If the source text could
-    // not be recovered (no literalCode, file not on disk — e.g. graph loaded on
-    // another machine), null out the span so Node.code falls back to literalCode
-    // (null) instead of materializing an empty content and throwing.
+    // Step 2: restore each CodeSpan's content, or null out the span if the source text could not
+    // be recovered, so Node.code falls back to literalCode instead of throwing on empty content.
     for (node in nodes) {
         val span = codeSpanField.get(node) as? CodeSpan ?: continue
         val indexed = node.location?.artifactLocation?.indexedContent
@@ -945,22 +838,11 @@ private fun readEdgesById(tree: JacksonNode): Map<String, JacksonNode> =
     tree.get("edges")?.associateBy { it.id }.orEmpty()
 
 /**
- * Builds a [Node] from its serialized [nodeJson]. This is the generalized phase-1 builder used for
- * every non-[Scope] node type. It handles three cases:
- * 1. The type has a no-arg constructor → delegate to Jackson's [ObjectMapper.treeToValue], which
- *    builds the full bean (node-reference properties are filtered out by [readModule]'s
- *    [BeanDeserializerModifier] and relinked in phase 2).
- * 2. Full deserialization fails (e.g. a `Language`'s `overloadedOperatorNames` map with complex
- *    pair-keys cannot be round-tripped) → fall back to instantiating via the simplest constructor
- *    with null/default arguments, then populate scalar properties via `readerForUpdating`.
- * 3. The type has no no-arg constructor at all (e.g. [IntegerType], [MemoryAddress]) → use the same
- *    simplest-constructor approach as case 2.
- *
- * The "simplest constructor" strategy mirrors [buildScope]: pick the constructor with the fewest
- * parameters, fill each parameter with a type-appropriate default (0 for primitives, false for
- * boolean, null for objects), then use `readerForUpdating` to copy all scalar properties from the
- * JSON into the live instance. Node-reference properties are already filtered out by [readModule]
- * and are relinked in phase 2.
+ * Generalized phase-1 builder for non-[Scope] nodes. Tries full deserialization via
+ * [ObjectMapper.treeToValue] when a no-arg constructor exists; otherwise instantiates via the
+ * parameter-minimal constructor with type-appropriate defaults (mirroring [buildScope]), then
+ * populates scalar properties via `readerForUpdating`. Node-reference properties are filtered out
+ * by [readModule] and relinked in phase 2.
  */
 private fun buildNode(type: Class<*>, nodeJson: JacksonNode, objectMapper: ObjectMapper): Node? {
     // Case 1: try full deserialization first (works when the type has a no-arg constructor and
@@ -984,11 +866,9 @@ private fun buildNode(type: Class<*>, nodeJson: JacksonNode, objectMapper: Objec
 }
 
 /**
- * Instantiates [type] using its parameter-minimal constructor, filling each parameter with a
- * type-appropriate default, then copies all scalar properties from [nodeJson] into the instance via
- * [ObjectMapper.readerForUpdating]. Node-reference properties are already filtered out by
- * [readModule]'s [BeanDeserializerModifier], so they keep their constructor-initialized defaults
- * and are relinked in phase 2.
+ * Instantiates [type] via its parameter-minimal constructor with type-appropriate defaults, then
+ * copies scalar properties from [nodeJson] via [ObjectMapper.readerForUpdating]. Node-reference
+ * properties are filtered out by [readModule] and relinked in phase 2.
  */
 private fun buildNodeViaSimplestConstructor(
     type: Class<*>,
@@ -1074,15 +954,14 @@ private fun buildNodeViaSimplestConstructor(
     }
 
     // Fallback: allocate without calling any constructor. Fields start at null/0/false; edge
-    // containers are null and must be initialized before phase 2 tries to relink them.
+    // containers are null and must be initialized before relinking.
     return allocateInstance(type, nodeJson, objectMapper)
 }
 
 /**
- * Allocates an instance of [type] via [sun.misc.Unsafe.allocateInstance], then initializes the
- * critical `val` fields that phase 2's [relinkEdges] and [relinkNodeReferences] need to be non-null
- * (edge containers, mutable collections/maps), and finally populates scalar properties from
- * [nodeJson] via [ObjectMapper.readerForUpdating].
+ * Allocates [type] via [sun.misc.Unsafe.allocateInstance], initializes the mutable `val` fields
+ * (collections/maps) that relinking needs non-null, and populates scalar properties from [nodeJson]
+ * via [ObjectMapper.readerForUpdating].
  */
 private fun allocateInstance(
     type: Class<*>,
@@ -1092,13 +971,10 @@ private fun allocateInstance(
     val unsafe = unsafeInstance ?: return null
     val instance = unsafe.allocateInstance(type) as? Node ?: return null
 
-    // Initialize collection/map fields that would otherwise be null and cause
-    // NPEs in type observers, equals(), hashCode(), etc. We do NOT initialize
-    // EdgeCollection fields here — they require constructor parameters (node ref,
-    // mirror property) that we cannot provide. They stay null and are skipped by
-    // relinkEdges (which checks `as? EdgeCollection<*> ?: continue`). Outgoing
-    // edges from OTHER nodes to this node still work: the source's container.add()
-    // is wrapped in a try-catch that tolerates a null mirror on the target.
+    // Initialize collection/map fields that would otherwise be null and cause NPEs in
+    // equals()/hashCode()/observers. EdgeCollection fields are skipped — they need constructor
+    // args we cannot provide — and stay null; outgoing edges from other nodes still work because
+    // their add() tolerates a null mirror on the target.
     for (field in allFieldsByName(type).values) {
         if (Modifier.isStatic(field.modifiers)) continue
         field.isAccessible = true
@@ -1129,10 +1005,9 @@ private fun allocateInstance(
         }
     }
 
-    // For OverlayNode subclasses, initialize the underlyingNodeEdge and
-    // underlyingNode$delegate fields that the OverlayNode() constructor would have initialized.
-    // Without this, OverlayNode.hashCode()/equals() NPE when accessing the underlyingNode
-    // delegated property (the delegate is null because Unsafe skips all field initializers).
+    // For OverlayNode subclasses, initialize the underlyingNodeEdge / underlyingNode$delegate
+    // fields the constructor would have set; without them hashCode()/equals() NPE on the
+    // underlyingNode delegate (Unsafe skips all field initializers).
     if (OverlayNode::class.java.isAssignableFrom(type)) {
         initOverlayNodeDelegates(instance, type)
     }
@@ -1143,16 +1018,13 @@ private fun allocateInstance(
 
 /**
  * Initializes the [OverlayNode.underlyingNodeEdge] and underlyingNode\$delegate fields on an
- * [Unsafe]-allocated instance. Without this, [OverlayNode.hashCode] and [OverlayNode.equals] throw
- * NPE when accessing the [OverlayNode.underlyingNode] delegated property, because
- * [sun.misc.Unsafe.allocateInstance] skips all field initializers.
+ * [Unsafe]-allocated instance, which would otherwise NPE in [OverlayNode.hashCode]/equals because
+ * [sun.misc.Unsafe.allocateInstance] skips field initializers.
  */
 private fun initOverlayNodeDelegates(instance: Node, type: Class<*>) {
     try {
-        // Create the OverlaySingleEdge that OverlayNode's field initializer would have created.
-        // We pass Node::overlayEdges as the mirror property (same as the original field
-        // initializer) and omit the onChange callback (it's optional and only fires when the
-        // edge changes).
+        // Create the OverlaySingleEdge the field initializer would have created, passing
+        // Node::overlayEdges as mirror and omitting the optional onChange callback.
         val edge =
             OverlaySingleEdge(
                 thisRef = instance,
@@ -1214,13 +1086,11 @@ private val unsafeInstance: sun.misc.Unsafe? =
     }
 
 /**
- * Builds a [Scope] node from its serialized [scopeJson]. A `Scope` is a [Node] whose constructor
- * requires its `astNode` (the code element the scope belongs to), so — unlike ordinary nodes — it
- * cannot be built from an empty constructor in phase 1. We resolve that `astNode` (already built)
- * and invoke the scope's constructor with it ([de.fraunhofer.aisec.cpg.graph.scopes.GlobalScope]
- * has a no-arg constructor instead), then populate its scalar properties. The scope-tree links
- * (`parent`/`children`) and the `node -> scope` links are node references, so they are filtered out
- * here and restored in phase 2 (see [relinkScopes]).
+ * Builds a [Scope] from its serialized JSON. A [Scope]'s constructor requires its `astNode`, so it
+ * is built in phase 1b (once `astNode` exists) rather than phase 1. We resolve `astNode` through
+ * the registry, construct the scope ([GlobalScope] has a no-arg constructor), then populate scalar
+ * properties; scope-tree and `node -> scope` links are node references, filtered out here and
+ * restored by [relinkScopes].
  */
 private fun buildScope(
     type: Class<*>,
@@ -1240,9 +1110,7 @@ private fun buildScope(
             else -> return null
         }
             as? Scope ?: return null
-    // Populate the scope's scalar properties (name, flags, ...) into the freshly constructed
-    // instance; its node/edge/scope references are filtered out (see [readModule]) and restored
-    // later.
+    // Populate scalar properties; node/edge/scope references are filtered out by [readModule].
     try {
         objectMapper.readerForUpdating(scope).readValue<Scope>(objectMapper.treeAsTokens(scopeJson))
     } catch (e: JacksonException) {
@@ -1290,24 +1158,14 @@ private fun relinkScopes(node: Node, nodeJson: JacksonNode, registry: NodeRegist
 private val NODE_REFERENCE_SKIP_NAMES = setOf("scope", "astNode", "parent", "children")
 
 /**
- * Restores the plain (non-edge) node references of a single [node] from its serialized [nodeJson].
+ * Restores the plain (non-edge) node references of [node] from [nodeJson] — scalar references (e.g.
+ * `refersTo`, `recordDeclaration`), node collections (e.g. `candidates`), and node-valued maps
+ * (e.g. [Scope.symbols] / [Scope.typedefs]). Edge containers and the scope web are handled by
+ * [relinkEdges] / [relinkScopes].
  *
- * Phase 1 (see [referencesNodes]) leaves every node-referencing property empty/null: edge
- * containers are rebuilt by [relinkEdges] and the scope web by [relinkScopes]. Everything else —
- * scalar node references such as [de.fraunhofer.aisec.cpg.graph.expressions.Reference.refersTo] and
- * [de.fraunhofer.aisec.cpg.graph.declarations.Method.recordDeclaration], collections of nodes such
- * as [de.fraunhofer.aisec.cpg.graph.expressions.Reference.candidates], and node-valued maps such as
- * [de.fraunhofer.aisec.cpg.graph.scopes.Scope.symbols] / [Scope.typedefs] — is rebuilt here by
- * resolving each serialized `@id` through the [registry].
- *
- * These are cross-pass metadata (symbol/type resolution, symbol tables) that passes produce and
- * later passes consume, so they must survive the round trip, unlike the regenerable caches the
- * write path already omits.
- *
- * Assignment is direct on the backing field (mirroring [applyEdgeProperties]) rather than through
- * Kotlin setters, so that side-effecting setters (e.g. [Reference.refersTo]'s setter, which mirrors
- * into `usageEdges`) do not double-add: the mirror edge containers are restored independently — and
- * exactly once — by [relinkEdges].
+ * Assignment is direct on the backing field rather than through Kotlin setters, so side-effecting
+ * setters (e.g. [Reference.refersTo]'s, which mirrors into `usageEdges`) do not double-add: the
+ * mirror edge containers are restored independently by [relinkEdges].
  */
 private fun relinkNodeReferences(
     node: Node,
@@ -1322,18 +1180,11 @@ private fun relinkNodeReferences(
         if (jsonValue.isNull) continue
         val fieldType = objectMapper.constructType(field.genericType)
         if (!isNodeReachable(fieldType)) {
-            // Interface-typed fields (e.g. Reference.resolutionHelper: HasType?,
-            // Type.declaredFrom: DeclaresType?) hold Node instances at runtime, but
-            // isNodeReachable returns false because the static type is an interface. The writer
-            // serialized them as bare @id strings; resolve those through the registry so the
-            // resuming passes see the same helper/target node as the in-memory graph.
-            //
-            // Restrict to interface-typed fields whose declared type the resolved Node
-            // satisfies: this avoids a per-field registry lookup for every textual
-            // (String/enum/Any) field on every node, and prevents a textual value that
-            // happens to match a node id from being written into a non-node field (e.g.
-            // a String or Any field — Object.isAssignableFrom(Node) is always true, so the
-            // isInterface check is what excludes it).
+            // Interface-typed fields (e.g. `Reference.resolutionHelper: HasType?`) hold Node
+            // instances at runtime but [isNodeReachable] returns false for them. Resolve those
+            // through the registry. Restricting to interface-typed fields avoids a registry lookup
+            // for every textual field and prevents a string value that happens to match a node id
+            // from being written into a non-node field.
             if (!jsonValue.isTextual) continue
             if (!field.type.isInterface) continue
             val resolved = registry.lookup(jsonValue.asText()) ?: continue
@@ -1353,9 +1204,7 @@ private fun relinkNodeReferences(
             val value = resolveNodeValue(fieldType, jsonValue, registry, objectMapper)
             if (value == null) continue
             if (Modifier.isFinal(field.modifiers)) {
-                // `val` collection/map properties (e.g. [TranslationResult.additionalNodes],
-                // [TranslationResult.scratch]) cannot be reassigned, but their backing instance is
-                // mutable — populate it in place.
+                // `val` collection/map properties cannot be reassigned — populate in place.
                 mergeInto(field.get(node), value)
             } else {
                 field.set(node, value)
@@ -1837,17 +1686,11 @@ private fun setField(obj: Any, fieldName: String, value: Any?) {
 }
 
 /**
- * Relinks the [TranslationResult]'s non-Node sub-objects after the main graph connectivity has been
- * restored. [TranslationContext] (finalCtx), [TypeManager], and [ScopeManager] are serialized as
- * nested beans, but their Node-typed properties are emitted as bare `@id` references that resolve
- * to `null` in phase 1. This function:
- * - Resolves Node references in [TranslationContext.availableLanguages],
- *   [TranslationContext.currentComponent], [TypeManager.resolvedTypes], [ScopeManager.globalScope],
- *   and [ScopeManager.currentScope].
- * - Rebuilds [ScopeManager]'s private lookup maps ([scopeMap], [nameScopeMap]) from the
- *   already-restored scope tree.
- * - Sets the [ScopeManager.ctx] back-reference to the restored [TranslationContext].
- * - Reinstantiates language frontends from their persisted [Language] node references.
+ * Relinks the [TranslationResult]'s non-Node sub-objects ([TranslationContext], [TypeManager],
+ * [ScopeManager]) whose Node-typed properties resolved to `null` in phase 1. Resolves those
+ * references, rebuilds [ScopeManager]'s private lookup maps from the scope tree, sets the
+ * [ScopeManager.ctx] back-reference, and reinstantiates frontends from their persisted [Language]
+ * nodes.
  */
 private fun relinkTranslationContext(
     result: TranslationResult,
@@ -1894,15 +1737,14 @@ private fun relinkTranslationContext(
     val scopeManager = ctxNonNull.scopeManager
     val smJson = ctxJson.get("scopeManager")
     if (smJson != null) {
-        // globalScope: GlobalScope (val — final field, settable via reflection now that Jackson
-        // no longer clobbers it to null).
+        // globalScope: GlobalScope (final field, set via reflection).
         val gsId = smJson.get("globalScope")?.takeIf { it.isTextual }?.asText()
         if (gsId != null) {
             val globalScope = registry.lookup(gsId) as? GlobalScope
             if (globalScope != null) setField(scopeManager, "globalScope", globalScope)
         }
 
-        // currentScope: Scope (var with private setter — non-final, settable via reflection)
+        // currentScope: Scope (var, set via reflection).
         val csId = smJson.get("currentScope")?.takeIf { it.isTextual }?.asText()
         if (csId != null) {
             val currentScope = registry.lookup(csId) as? Scope
@@ -1913,9 +1755,7 @@ private fun relinkTranslationContext(
     // Ensure the scope manager's ctx back-reference points to the restored context.
     setField(scopeManager, "ctx", ctxNonNull)
 
-    // Rebuild the scope manager's internal lookup maps from the already-restored scope tree.
-    // These maps (scopeMap, nameScopeMap) are private and not serialized, but they can be
-    // reconstructed by walking every restored Scope and re-registering it.
+    // Rebuild the scope manager's private, unserialized lookup maps from the scope tree.
     rebuildScopeManagerMaps(scopeManager, registry)
 
     // --- TypeManager fields ---
@@ -1945,11 +1785,9 @@ private fun relinkTranslationContext(
 }
 
 /**
- * Rebuilds the [ScopeManager]'s private [scopeMap] and [nameScopeMap] by walking every restored
- * [Scope] in the [registry]. The [scopeMap] maps each scope's [Scope.astNode] to the scope itself
- * (and `null` to the global scope); the [nameScopeMap] maps each [NameScope]'s FQN to the scope.
- * These are not serialized because they are derivable from the scope tree, which is already
- * restored by [relinkScopes].
+ * Rebuilds [ScopeManager]'s private [scopeMap] (astNode -> scope, `null` -> global scope) and
+ * [nameScopeMap] (FQN -> [NameScope]) by walking every restored [Scope]. Not serialized because
+ * they are derivable from the scope tree.
  */
 private fun rebuildScopeManagerMaps(scopeManager: ScopeManager, registry: NodeRegistry) {
     val scopeMap =
@@ -1970,9 +1808,8 @@ private fun rebuildScopeManagerMaps(scopeManager: ScopeManager, registry: NodeRe
     scopeMap[null] = globalScope
 
     for (scope in registry.all.filterIsInstance<Scope>()) {
-        // GlobalScope is only registered under the null key (matching pushScope semantics);
-        // registering it under its astNode (a TranslationUnit) would overwrite the FileScope for
-        // that TranslationUnit, breaking fileScopeOf().
+        // GlobalScope is registered only under the null key; under its astNode it would
+        // overwrite that TranslationUnit's FileScope.
         if (scope is GlobalScope) continue
         // Register the scope in scopeMap under its astNode (if it has one).
         scope.astNode?.let { scopeMap[it] = scope }

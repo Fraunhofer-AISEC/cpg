@@ -107,7 +107,6 @@ abstract class Language<T : LanguageFrontend<*, *>>() : Node() {
     /** The namespace delimiter used by the language. Often, this is "." */
     open val namespaceDelimiter: String = "."
 
-    // @get:JsonSerialize(using = KClassSerializer::class)
     @get:JsonIgnore
     /** The class of the frontend which is used to parse files of this language. */
     abstract val frontend: KClass<out T>

@@ -44,9 +44,8 @@ class Assignment(
     val target: HasType,
 
     /**
-     * The holder of this assignment. Excluded from JSON serialization: it is a back-reference to
-     * the node that derived [AssignmentHolder.assignments] from its own state, so it is redundant
-     * (and not needed to reconstruct the graph) on the read path.
+     * The holder of this assignment. Excluded from JSON serialization: it is redundant and not
+     * needed to reconstruct the graph.
      */
     @get:JsonIgnore val holder: AssignmentHolder,
 ) : Edge<Node>(value, target as Node) {

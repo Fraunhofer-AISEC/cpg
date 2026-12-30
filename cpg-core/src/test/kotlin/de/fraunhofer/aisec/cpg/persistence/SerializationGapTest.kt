@@ -51,7 +51,7 @@ import kotlin.test.assertTrue
  * After fix B (relinkNodeReferences), both the scalar `refersTo` and the collection `candidates`
  * round-trip.
  */
-class SerializationGapDemoTest {
+class SerializationGapTest {
 
     @Test
     fun testRoundTripPreservesPassComputedState() {

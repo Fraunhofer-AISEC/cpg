@@ -60,9 +60,9 @@ import kotlin.test.assertTrue
 
 /**
  * Edge-case tests for the JSON (de)serialization round trip, beyond the basic "counts match" tests
- * in [SerializationGapDemoTest]. These cover the cases most likely to break a graph serializer:
- * cycles, cross-references (forward refs), parallel edges, edge identity, singletons, idempotency,
- * and "empty" values.
+ * in [SerializationGapTest]. These cover the cases most likely to break a graph serializer: cycles,
+ * cross-references (forward refs), parallel edges, edge identity, singletons, idempotency, and
+ * "empty" values.
  */
 class SerializationEdgeCasesTest {
 

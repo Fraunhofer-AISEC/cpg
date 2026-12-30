@@ -77,16 +77,10 @@ constructor(
      * [TranslationResult] can still reach [TranslationManager.addSource] without separately keeping
      * track of the [TranslationManager] that produced it.
      *
-     * Lazily initialized and thread-safe: if accessed before being set — e.g. during
-     * deserialization, before Phase 5 of [de.fraunhofer.aisec.cpg.persistence.deserializeFromJson]
-     * sets it — a fresh manager is created on first access (under `synchronized`), built from
-     * [finalCtx.config] so it matches the result's own config, and cached. For a normally analyzed
-     * result the manager is set by [TranslationManager.analyze]. For a deserialized result it is
-     * rebuilt from the restored [TranslationConfiguration] (serialized via [finalCtx]). The field
-     * is excluded from JSON itself — the manager is runtime state.
-     *
-     * Note: [isCancelled] reads the backing field directly and does not trigger lazy creation, so
-     * checking cancellation on an un-set result returns `false` without side effects.
+     * Runtime-only state (excluded from JSON): set directly by [TranslationManager.analyze], or
+     * lazily and thread-safely created on first access from [finalCtx.config] when missing (e.g.
+     * during deserialization). [isCancelled] reads the backing field directly, so checking it on an
+     * un-set result returns `false` without triggering creation.
      */
     @DoNotPersist
     @get:JsonIgnore
@@ -144,10 +138,9 @@ constructor(
     val additionalNodes = mutableSetOf<Node>()
 
     /**
-     * Excluded from JSON serialization: these are runtime performance measurements collected while
-     * translating, not part of the code property graph. They are also serialized in a shape (a
-     * [MeasurementHolder] renders as a JSON array) that Jackson cannot read back, which would
-     * otherwise abort deserialization of the whole [TranslationResult].
+     * Excluded from JSON serialization for now: They are serialized in a shape (a
+     * [MeasurementHolder] renders as a JSON array) that Jackson cannot read back. Should be
+     * implemented in the future.
      */
     @get:JsonIgnore override val benchmarks: MutableSet<MeasurementHolder> = LinkedHashSet()
 
