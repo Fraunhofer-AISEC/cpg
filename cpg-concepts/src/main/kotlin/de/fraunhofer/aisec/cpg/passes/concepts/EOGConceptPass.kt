@@ -26,6 +26,7 @@
 package de.fraunhofer.aisec.cpg.passes.concepts
 
 import de.fraunhofer.aisec.cpg.TranslationContext
+import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.concepts.Concept
 import de.fraunhofer.aisec.cpg.graph.concepts.Operation
@@ -154,6 +155,32 @@ open class EOGConceptPass(ctx: TranslationContext) :
     /** Stores the current component in case we need it to look up some stuff. */
     var currentComponent: Component? = null
 
+    /**
+     * Whether this pass is executed again as long as an execution attaches new overlay nodes, i.e.,
+     * until a fixpoint is reached. The overlays of an EOG starter are only attached to their
+     * underlying nodes after it has been processed, so an overlay that builds upon another one
+     * (e.g., via [getOverlaysByPrevDFG]) misses it if the other one belongs to an EOG starter that
+     * is processed later, e.g., a function declared further down. The next execution finds it.
+     *
+     * An execution marks the nodes that got new overlays dirty for this pass (see
+     * [TranslationResult.passExecutionMarks]), which schedules the next execution, bounded by
+     * [de.fraunhofer.aisec.cpg.TranslationConfiguration.maxPassExecutions]. If the bound is
+     * reached, the nodes tagged by the last execution stay dirty. An overlay only counts as new if
+     * no equal overlay is attached to the node already, so overlays that bypass
+     * [NodeToOverlayState.addOverlays] (and are therefore attached again) do not keep the iteration
+     * going.
+     *
+     * The batch driver [de.fraunhofer.aisec.cpg.passes.executePassesSequentially] executes the pass
+     * on all EOG starters again, so the iteration reaches every rule. The incremental driver
+     * [de.fraunhofer.aisec.cpg.runDirtyPasses] (used by `addSource`/`updateIncrementally`) only
+     * executes it on the EOG starters that contain dirty nodes, i.e., the newly tagged ones, and
+     * not on those whose rules depend on them, so the iteration does not help there. The overlays
+     * stay correct in both cases, the incremental one only misses the overlays that need the
+     * iteration.
+     */
+    protected open val iterateToFixpoint: Boolean
+        get() = false
+
     override fun cleanup() {
         // Nothing to do
     }
@@ -163,6 +190,9 @@ open class EOGConceptPass(ctx: TranslationContext) :
     }
 
     override fun accept(node: Node) {
+        val marks =
+            if (iterateToFixpoint) node.translationResult?.passExecutionMarks(this::class) else null
+
         ctx.currentComponent = node.component
         currentComponent = ctx.currentComponent
 
@@ -178,7 +208,14 @@ open class EOGConceptPass(ctx: TranslationContext) :
 
         // We set the underlying node based on the final state
         for ((underlyingNode, overlayNodes) in finalState) {
-            attachOverlays(underlyingNode, overlayNodes)
+            val attachedBefore = marks?.let { underlyingNode.overlays.toList() }
+            val attached = attachOverlays(underlyingNode, overlayNodes)
+            if (
+                attachedBefore != null &&
+                    attached.any { overlay -> attachedBefore.none { it == overlay } }
+            ) {
+                marks.markDirtyAfterwards(underlyingNode)
+            }
         }
     }
 

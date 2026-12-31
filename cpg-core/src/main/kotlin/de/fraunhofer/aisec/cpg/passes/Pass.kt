@@ -383,6 +383,7 @@ fun executePass(
     val prototype =
         cls.primaryConstructor?.call(ctx)
             ?: throw TranslationException("Could not create prototype pass")
+    result.startPassExecution(cls)
 
     // Collect our "targets" based on the type and granularity of the pass and consume them by the
     // pass.
@@ -428,6 +429,7 @@ fun executePass(
     }
 
     prototype.finalCleanup()
+    result.finishPassExecution(cls)
     bench.stop()
 }
 
