@@ -37,6 +37,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.Block
 import de.fraunhofer.aisec.cpg.graph.expressions.ForEach
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
 import de.fraunhofer.aisec.cpg.graph.expressions.Literal
+import de.fraunhofer.aisec.cpg.graph.expressions.ShortCircuitOperator
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType.Companion.computeType
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -174,6 +175,37 @@ class ControlDependenceGraphPassTest {
         // test against the operator instead of baz().
     }
 
+    @Test
+    fun testShortCircuitInIfCondition() {
+        // Locks in the nested case: a ShortCircuitOperator used as an IfElse condition. The
+        // rhs must stay control-dependent on the lhs (the branch origin), which is what the
+        // astParent-based check in isConditionalBranch provides.
+        val result = getShortCircuitInIfTest()
+        assertNotNull(result)
+
+        val fooCall = result.calls("foo").singleOrNull()
+        assertNotNull(fooCall)
+        val barCall = result.calls("bar").singleOrNull()
+        assertNotNull(barCall)
+        val printfCall = result.calls("printf").singleOrNull()
+        assertNotNull(printfCall)
+        val andOperator = result.allChildren<ShortCircuitOperator>().singleOrNull()
+        assertNotNull(andOperator)
+
+        // The rhs of the && is control-dependent on its lhs (the branch origin), mirroring
+        // how an IfElse's then-statement depends on its condition.
+        assertTrue(
+            barCall.prevCDG.contains(fooCall),
+            "Expected 'bar()' to be control dependent on 'foo()' (the && lhs)",
+        )
+        // The then-statement is control-dependent on the && operator, which is the IfElse's
+        // condition and thus its branch origin.
+        assertTrue(
+            printfCall.prevCDG.contains(andOperator),
+            "Expected 'printf()' to be control dependent on the '&&' operator (the if condition)",
+        )
+    }
+
     companion object {
 
         /**
@@ -214,6 +246,53 @@ class ControlDependenceGraphPassTest {
                                             it.lhs = newCall(newReference("baz"))
                                             it.rhs = newCall(newReference("quux"))
                                         }
+
+                                    block.statements += newReturn {
+                                        it.returnValue = newLiteral(1, objectType("int"))
+                                    }
+                                }
+                        }
+                    }
+                }
+
+        /**
+         * ```c
+         * int main() {
+         *   if (foo() && bar()) {
+         *     printf();
+         *   }
+         *   return 1;
+         * }
+         * ```
+         */
+        fun getShortCircuitInIfTest() =
+            testFrontend(
+                    TranslationConfiguration.builder()
+                        .registerLanguage<TestLanguageWithShortCircuit>()
+                        .defaultPasses()
+                        .registerPass<ControlDependenceGraphPass>()
+                        .build()
+                )
+                .build {
+                    singleTranslationUnit("if.cpp") { tu ->
+                        newFunction("main", holder = tu, enterScope = true) { func ->
+                            func.returnTypes = listOf(objectType("int"))
+                            func.type = computeType(func)
+
+                            func.body =
+                                newBlock(enterScope = true) { block ->
+                                    block.statements += newIfElse { ifElse ->
+                                        ifElse.condition =
+                                            newBinaryOperator("&&") {
+                                                it.lhs = newCall(newReference("foo"))
+                                                it.rhs = newCall(newReference("bar"))
+                                            }
+                                        ifElse.thenStatement =
+                                            newBlock(enterScope = true) { thenBlock ->
+                                                thenBlock.statements +=
+                                                    newCall(newReference("printf"))
+                                            }
+                                    }
 
                                     block.statements += newReturn {
                                         it.returnValue = newLiteral(1, objectType("int"))
