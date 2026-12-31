@@ -25,10 +25,14 @@
  */
 package de.fraunhofer.aisec.cpg.ai
 
+import ai.koog.agents.core.dsl.builder.AIAgentNodeDelegate
+import ai.koog.agents.core.dsl.builder.node
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.streaming.StreamFrame
 import ai.koog.prompt.streaming.toMessageResponse
 import de.fraunhofer.aisec.cpg.ai.mcp.mcpserver.tools.utils.UNPARSABLE_ARGUMENTS_KEY
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -128,3 +132,22 @@ private fun quote(text: String?): String {
         if (text.length > MAX_LOGGED_ARGUMENTS) text.take(MAX_LOGGED_ARGUMENTS) + "..." else text
     return "\"" + shown.replace("\"", "\\\"") + "\" (${text.length} chars)"
 }
+
+/**
+ * A node that collects a streamed answer into one [Message.Assistant] (see
+ * [assembleStreamedAnswer]), appends it to the prompt and passes it on to [onAnswer].
+ *
+ * Koog's streaming requests leave appending the answer to the caller, unlike the non-streaming
+ * `requestLLM()`. Without it, the next request carries the tool results, but not the tool calls or
+ * text that led to them, and ChatMemory stores the history without them.
+ */
+internal fun nodeCollectStreamedAnswer(
+    name: String,
+    onAnswer: (Message.Assistant) -> Unit = {},
+): AIAgentNodeDelegate<Flow<StreamFrame>, Message.Assistant> =
+    node(name) { frames ->
+        frames.toList().assembleStreamedAnswer(name).also { answer ->
+            llm.writeSession { appendPrompt { message(answer) } }
+            onAnswer(answer)
+        }
+    }

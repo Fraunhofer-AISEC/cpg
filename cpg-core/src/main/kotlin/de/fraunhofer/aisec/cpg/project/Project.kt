@@ -31,6 +31,7 @@ import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.TranslationResult.Companion.DEFAULT_APPLICATION_NAME
 import de.fraunhofer.aisec.cpg.frontends.Language
 import de.fraunhofer.aisec.cpg.passes.Pass
+import java.io.File
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 import kotlin.reflect.KClass
@@ -300,6 +301,7 @@ class ProjectBuilder(
     internal var defaultLanguagesOverride: Set<KClass<out Language<*>>>? = null
     private val excludesByString = mutableListOf<String>()
     private val excludesByRegex = mutableListOf<Regex>()
+    private val sourceFileFilters = mutableListOf<(File) -> Boolean>()
     private val configModifiers = mutableListOf<(TranslationConfiguration.Builder) -> Unit>()
     private var environment = TargetEnvironment.host()
 
@@ -347,6 +349,15 @@ class ProjectBuilder(
     /** Excludes files and directories matching the given regex [patterns] from the analysis. */
     fun exclude(vararg patterns: Regex) {
         excludesByRegex += patterns
+    }
+
+    /**
+     * Only analyzes files found in the project's directories that [filter] accepts. Can be called
+     * multiple times; a file must then be accepted by all filters. See
+     * [TranslationConfiguration.Builder.sourceFileFilter].
+     */
+    fun filter(filter: (File) -> Boolean) {
+        sourceFileFilters += filter
     }
 
     /**
@@ -438,6 +449,7 @@ class ProjectBuilder(
 
         builder.exclusionPatterns(*excludesByString.toTypedArray())
         builder.exclusionPatterns(*excludesByRegex.toTypedArray())
+        sourceFileFilters.forEach { builder.sourceFileFilter(it) }
 
         // Merge symbols from all detectors. [detectionResults] lists standalone detectors before
         // language-based ones (see above), so the first value seen for a key wins, giving

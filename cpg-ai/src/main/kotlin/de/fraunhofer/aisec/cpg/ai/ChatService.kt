@@ -74,7 +74,6 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
@@ -421,12 +420,7 @@ class ChatService(
     private val chatStrategy =
         strategy<String, String>("chat-with-history-compression") {
             val requestLlmStream by nodeLLMRequestStreaming()
-            val requestLlm by
-                node<Flow<StreamFrame>, Message.Assistant>("collectRequestLlmStream") { frames ->
-                    frames.toList().assembleStreamedAnswer("collectRequestLlmStream").also {
-                        logTokenUsage(it)
-                    }
-                }
+            val requestLlm by nodeCollectStreamedAnswer("collectRequestLlmStream", ::logTokenUsage)
             // Not a plain nodeExecuteTools(): that node is all-or-nothing (every call in the
             // turn parallel, or every call sequential). This runs each maximal run of
             // readOnlyToolNames calls concurrently (via environment.executeTools) and every
@@ -463,12 +457,7 @@ class ChatService(
                 }
             val sendToolResultStream by nodeLLMSendToolResultsStreaming()
             val sendToolResult by
-                node<Flow<StreamFrame>, Message.Assistant>("collectSendToolResultStream") { frames
-                    ->
-                    frames.toList().assembleStreamedAnswer("collectSendToolResultStream").also {
-                        logTokenUsage(it)
-                    }
-                }
+                nodeCollectStreamedAnswer("collectSendToolResultStream", ::logTokenUsage)
             val compressionStrategy =
                 FactRetrievalHistoryCompressionStrategy(
                     concepts = historyCompressionConcepts,
@@ -495,11 +484,7 @@ class ChatService(
                 node<Message.Assistant, String>("emptyResponseToFinish") { _ -> "" }
             val nudgeRequestStream by nodeLLMRequestStreaming("nudgeRequestStream")
             val nudgeRequest by
-                node<Flow<StreamFrame>, Message.Assistant>("collectNudgeRequestStream") { frames ->
-                    frames.toList().assembleStreamedAnswer("collectNudgeRequestStream").also {
-                        logTokenUsage(it)
-                    }
-                }
+                nodeCollectStreamedAnswer("collectNudgeRequestStream", ::logTokenUsage)
 
             // Once the model believes a turn is finished (both paths above that used to go
             // straight to nodeFinish), ask once more for a structured TaskStatus instead of
