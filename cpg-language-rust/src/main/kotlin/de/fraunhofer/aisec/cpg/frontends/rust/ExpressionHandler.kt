@@ -496,11 +496,14 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
      */
     fun handlePrefixExpr(prefixExpr: RsPrefixExpr): Expression {
         val raw = RsAst.RustExpr(RsExpr.PrefixExpr(prefixExpr))
+        val operand =
+            prefixExpr.expr.firstOrNull()
+                ?: return newProblemExpression(
+                    "Prefix expression is missing operand",
+                    rawNode = raw,
+                )
         return newUnaryOperator(prefixExpr.operator, postfix = false, prefix = true, rawNode = raw)
-            .also {
-                it.input =
-                    frontend.expressionHandler.handle(RsAst.RustExpr(prefixExpr.expr.first()))
-            }
+            .also { it.input = frontend.expressionHandler.handle(RsAst.RustExpr(operand)) }
     }
 
     /**
@@ -549,11 +552,12 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
         val ifElse = newIfElse(raw)
         frontend.scopeManager.enterScope(ifElse)
 
-        // Depending on whether the first expression is a let expression we want fo fill condition
-        // or condition declaration
-        ifExpr.expressions.first().let {
-            ifElse.condition = frontend.expressionHandler.handle(RsAst.RustExpr(it))
-        }
+        // A `let` condition is modeled as an Assign by handleLetExpr; otherwise the expression
+        // is the condition itself
+        ifElse.condition =
+            ifExpr.expressions.firstOrNull()?.let {
+                frontend.expressionHandler.handle(RsAst.RustExpr(it))
+            } ?: newProblemExpression("If expression is missing condition", rawNode = raw)
 
         ifExpr.expressions.getOrNull(1)?.let {
             ifElse.thenStatement = frontend.expressionHandler.handle(RsAst.RustExpr(it))
@@ -619,14 +623,15 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
 
         frontend.scopeManager.enterScope(whileExpression)
 
-        whileExpr.expressions.first().let {
-            val condExpr = frontend.expressionHandler.handle(RsAst.RustExpr(it))
-            if (condExpr is DeclarationStatement) {
-                // There should only be one declaration inside a let of an if
-                whileExpression.conditionDeclaration = condExpr.declarations.first()
-            } else {
-                whileExpression.condition = condExpr
-            }
+        val condExpr =
+            whileExpr.expressions.firstOrNull()?.let {
+                frontend.expressionHandler.handle(RsAst.RustExpr(it))
+            } ?: newProblemExpression("While expression is missing condition", rawNode = raw)
+        if (condExpr is DeclarationStatement) {
+            // There should only be one declaration inside a let condition
+            whileExpression.conditionDeclaration = condExpr.declarations.firstOrNull()
+        } else {
+            whileExpression.condition = condExpr
         }
 
         whileExpr.expressions.getOrNull(1)?.let {
@@ -689,10 +694,10 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
             forExpr.pat?.let { frontend.patternHandler.handle(RsAst.RustPat(it)) }
                 ?: newProblemExpression("Variable pattern is null")
 
-        forExpr.expressions.first().let {
-            val iterable = frontend.expressionHandler.handle(RsAst.RustExpr(it))
-            forEach.iterable = iterable
-        }
+        forEach.iterable =
+            forExpr.expressions.firstOrNull()?.let {
+                frontend.expressionHandler.handle(RsAst.RustExpr(it))
+            } ?: newProblemExpression("For expression is missing iterable", rawNode = raw)
 
         forExpr.expressions.getOrNull(1)?.let {
             forEach.statement = frontend.expressionHandler.handle(RsAst.RustExpr(it))
@@ -788,14 +793,16 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
     fun handleFieldExpr(fieldExpr: RsFieldExpr): Expression {
         val raw = RsAst.RustExpr(RsExpr.FieldExpr(fieldExpr))
 
-        fieldExpr.expr.first().let {
-            val base = frontend.expressionHandler.handle(RsAst.RustExpr(it))
-            fieldExpr.nameRef?.let { nameRef ->
-                return newMemberAccess(name = nameRef.text, base = base, rawNode = raw)
-            }
-        }
+        val base =
+            fieldExpr.expr.firstOrNull()?.let {
+                frontend.expressionHandler.handle(RsAst.RustExpr(it))
+            } ?: return newProblemExpression("Field expression is missing base", rawNode = raw)
 
-        return newProblemExpression("FieldExpression missing subexpr", rawNode = raw)
+        val nameRef =
+            fieldExpr.nameRef
+                ?: return newProblemExpression("Field expression is missing name", rawNode = raw)
+
+        return newMemberAccess(name = nameRef.text, base = base, rawNode = raw)
     }
 
     /**
@@ -810,7 +817,11 @@ class ExpressionHandler(frontend: RustLanguageFrontend) :
     fun handleCastExpr(castExpr: RsCastExpr): Expression {
         val raw = RsAst.RustExpr(RsExpr.CastExpr(castExpr))
 
-        val input = frontend.expressionHandler.handle(RsAst.RustExpr(castExpr.expr.first()))
+        val operand =
+            castExpr.expr.firstOrNull()
+                ?: return newProblemExpression("Cast expression is missing operand", rawNode = raw)
+
+        val input = frontend.expressionHandler.handle(RsAst.RustExpr(operand))
 
         val type = castExpr.ty.firstOrNull()?.let { frontend.typeOf(it) } ?: unknownType()
 
