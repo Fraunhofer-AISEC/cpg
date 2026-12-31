@@ -29,6 +29,8 @@ import ai.koog.agents.chatMemory.feature.ChatMemory
 import ai.koog.agents.chatMemory.feature.ChatMemoryPreProcessor
 import ai.koog.agents.core.agent.AIAgent
 import ai.koog.agents.core.agent.config.AIAgentConfig
+import ai.koog.agents.core.agent.entity.AIAgentNodeBase
+import ai.koog.agents.core.dsl.builder.AIAgentNodeDelegate
 import ai.koog.agents.core.dsl.builder.node
 import ai.koog.agents.core.dsl.builder.strategy
 import ai.koog.agents.core.dsl.extension.*
@@ -132,8 +134,8 @@ class ChatService(
      * these - so specific, decision-relevant progress survives compression as structured facts
      * instead of depending on how much of it a single generic prose summary happens to retain.
      * Defaults to [defaultHistoryCompressionConcepts]; a caller with its own task/skill vocabulary
-     * should pass its own list instead, since [chatStrategy] is built once from this value and
-     * shared across every [chat] call on this instance.
+     * should pass its own list instead, since [chatStrategy] builds its strategies once from this
+     * value and shared across every [chat] call on this instance.
      */
     private val historyCompressionConcepts: List<Concept> = defaultHistoryCompressionConcepts,
     /**
@@ -409,24 +411,49 @@ class ChatService(
      *   Koog's `ContextualPromptExecutor` - the collector must not re-emit frames itself, or every
      *   token would reach the frontend twice) and reduces it back to a [Message.Assistant] via
      *   [toMessageResponse], so every downstream edge below is unchanged from the non-streaming
-     *   version.
+     *   version. With [streaming] off, each such pair is a single plain request node instead, for
+     *   servers whose streamed tool calls are unusable.
      * - a history-compression node that fires once the prompt exceeds [historyCompressionThreshold]
      *   messages, or [tokenizer]'s estimate exceeds [historyCompressionTokenFraction] of the
      *   request model's context window (see [contextLengthOf]), so long tool-calling loops don't
      *   blow the LLM's context window either - whichever of the two fires first.
      *
-     * Built once and reused across [chat] calls, since the graph itself carries no per-request
-     * state.
+     * Built once per [streaming] mode and reused across [chat] calls, since the graph itself
+     * carries no per-request state.
      */
-    private val chatStrategy =
+    private fun chatStrategy(streaming: Boolean) =
         strategy<String, String>("chat-with-history-compression") {
-            val requestLlmStream by nodeLLMRequestStreaming()
-            val requestLlm by
-                node<Flow<StreamFrame>, Message.Assistant>("collectRequestLlmStream") { frames ->
-                    frames.toList().assembleStreamedAnswer("collectRequestLlmStream").also {
-                        logTokenUsage(it)
-                    }
+            /**
+             * One LLM call: [streamingRequest] plus a collector node named [collectorName] if
+             * [streaming], else [plainRequest] alone. Returns the node to send the input to and the
+             * node that outputs the assistant message.
+             */
+            fun <I> llmCall(
+                streamingRequest: AIAgentNodeDelegate<I, Flow<StreamFrame>>,
+                collectorName: String,
+                plainRequest: AIAgentNodeDelegate<I, Message.Assistant>,
+            ): Pair<AIAgentNodeBase<I, *>, AIAgentNodeBase<*, Message.Assistant>> {
+                if (!streaming) {
+                    val request by plainRequest
+                    return request to request
                 }
+                val request by streamingRequest
+                val collect by
+                    node<Flow<StreamFrame>, Message.Assistant>(collectorName) { frames ->
+                        frames.toList().assembleStreamedAnswer(collectorName).also {
+                            logTokenUsage(it)
+                        }
+                    }
+                edge(request forwardTo collect)
+                return request to collect
+            }
+
+            val (requestLlmStream, requestLlm) =
+                llmCall(
+                    nodeLLMRequestStreaming("requestLlmStream"),
+                    "collectRequestLlmStream",
+                    nodeLLMRequest("requestLlm").transform { it.also(::logTokenUsage) },
+                )
             // Not a plain nodeExecuteTools(): that node is all-or-nothing (every call in the
             // turn parallel, or every call sequential). This runs each maximal run of
             // readOnlyToolNames calls concurrently (via environment.executeTools) and every
@@ -461,14 +488,12 @@ class ChatService(
                         }
                     )
                 }
-            val sendToolResultStream by nodeLLMSendToolResultsStreaming()
-            val sendToolResult by
-                node<Flow<StreamFrame>, Message.Assistant>("collectSendToolResultStream") { frames
-                    ->
-                    frames.toList().assembleStreamedAnswer("collectSendToolResultStream").also {
-                        logTokenUsage(it)
-                    }
-                }
+            val (sendToolResultStream, sendToolResult) =
+                llmCall(
+                    nodeLLMSendToolResultsStreaming("sendToolResultStream"),
+                    "collectSendToolResultStream",
+                    nodeLLMSendToolResults("sendToolResult").transform { it.also(::logTokenUsage) },
+                )
             val compressionStrategy =
                 FactRetrievalHistoryCompressionStrategy(
                     concepts = historyCompressionConcepts,
@@ -493,13 +518,12 @@ class ChatService(
                 node<Message.Assistant, String>("emptyResponseToNudge") { _ -> "" }
             val emptyResponseToFinish by
                 node<Message.Assistant, String>("emptyResponseToFinish") { _ -> "" }
-            val nudgeRequestStream by nodeLLMRequestStreaming("nudgeRequestStream")
-            val nudgeRequest by
-                node<Flow<StreamFrame>, Message.Assistant>("collectNudgeRequestStream") { frames ->
-                    frames.toList().assembleStreamedAnswer("collectNudgeRequestStream").also {
-                        logTokenUsage(it)
-                    }
-                }
+            val (nudgeRequestStream, nudgeRequest) =
+                llmCall(
+                    nodeLLMRequestStreaming("nudgeRequestStream"),
+                    "collectNudgeRequestStream",
+                    nodeLLMRequest("nudgeRequest").transform { it.also(::logTokenUsage) },
+                )
 
             // Once the model believes a turn is finished (both paths above that used to go
             // straight to nodeFinish), ask once more for a structured TaskStatus instead of
@@ -547,7 +571,6 @@ class ChatService(
                 }
 
             edge(nodeStart forwardTo requestLlmStream)
-            edge(requestLlmStream forwardTo requestLlm)
             // onToolCalls is checked before onTextMessage (matching Koog's own singleRunStrategy
             // convention): some providers' streaming responses include a harmless empty text part
             // (e.g. vLLM sends an explicit `content: ""` on the role-establishing and
@@ -592,7 +615,6 @@ class ChatService(
                         }
                     }
             )
-            edge(sendToolResultStream forwardTo sendToolResult)
             edge(sendToolResult forwardTo executeTool onToolCalls { true })
             edge(sendToolResult forwardTo buildNudge onTextMessage { true })
             // Same empty-response fallback as after requestLlm above.
@@ -607,7 +629,6 @@ class ChatService(
             edge(emptyResponseToNudge forwardTo buildNudge)
 
             edge(buildNudge forwardTo nudgeRequestStream)
-            edge(nudgeRequestStream forwardTo nudgeRequest)
             edge(nudgeRequest forwardTo executeTool onToolCalls { true })
             edge(nudgeRequest forwardTo requestTaskStatus onTextMessage { true })
             // Same empty-response case as above, but this is already the nudge response - there's
@@ -626,10 +647,17 @@ class ChatService(
             edge(finishWithTaskStatus forwardTo nodeFinish)
         }
 
+    private val streamingChatStrategy = chatStrategy(streaming = true)
+    private val nonStreamingChatStrategy = chatStrategy(streaming = false)
+
     /** The skills discovered by [connect], as reported by Koog's Agent Skills discovery. */
     fun getSkills(): List<Skill> = skills
 
-    /** Process a chat query using the LLM with MCP tool support */
+    /**
+     * Process a chat query using the LLM with MCP tool support. Responses are streamed unless the
+     * client's [ChatLlm.streaming] is off; the events are the same either way, except that a plain
+     * answer's text arrives in one piece.
+     */
     fun chat(request: ChatRequestJSON): Flow<String> = channelFlow {
         // Used if the LLM needs more time for a "cold-start"
         send(Events.keepalive())
@@ -679,7 +707,8 @@ class ChatService(
                             model = chatLlm.model,
                             maxAgentIterations = maxAgentIterations,
                         ),
-                    strategy = chatStrategy,
+                    strategy =
+                        if (chatLlm.streaming) streamingChatStrategy else nonStreamingChatStrategy,
                     toolRegistry = toolRegistry,
                 ) {
                     if (sessionId != null) {
@@ -717,6 +746,22 @@ class ChatService(
                                 is StreamFrame.ReasoningDelta ->
                                     frame.text?.let { send(Events.reasoning(it)) }
                                 else -> {}
+                            }
+                        }
+                        // Plain responses bypass the frame handler above. Without streaming,
+                        // only the answer nodes output an assistant message.
+                        if (!chatLlm.streaming) {
+                            onNodeExecutionCompleted { ctx ->
+                                val answer = ctx.output as? Message.Assistant
+                                for (part in answer?.parts.orEmpty()) {
+                                    when (part) {
+                                        is MessagePart.Text ->
+                                            if (part.text.isNotEmpty()) send(Events.text(part.text))
+                                        is MessagePart.Reasoning ->
+                                            send(Events.reasoning(part.content.joinToString("")))
+                                        else -> {}
+                                    }
+                                }
                             }
                         }
                         onToolCallCompleted { ctx ->

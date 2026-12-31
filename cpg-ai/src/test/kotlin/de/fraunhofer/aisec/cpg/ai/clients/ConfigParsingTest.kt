@@ -60,6 +60,38 @@ class ConfigParsingTest {
             config.toLlmProviderConfig(HttpClient(CIO)).clients.map { it.name }.toSet(),
         )
         assertNoGenerationOptions(config.toGenerationParams())
+        assertTrue(config.toLlmProviderConfig(HttpClient(CIO)).clients.all { it.streaming })
+    }
+
+    @Test
+    fun testStreamingIsOnWhenAbsent() {
+        val client = clients("""llm.clients.anyName { baseUrl = "http://x" }""").single()
+
+        assertTrue(client.streaming)
+    }
+
+    @Test
+    fun testStreamingIsReadPerClient() {
+        val clients =
+            clients(
+                    """
+                    llm.clients {
+                      on { baseUrl = "http://a", streaming = true }
+                      off { baseUrl = "http://b", streaming = false }
+                      unset { baseUrl = "http://c" }
+                    }
+                    """
+                )
+                .associate { it.name to it.streaming }
+
+        assertEquals(mapOf("on" to true, "off" to false, "unset" to true), clients)
+    }
+
+    @Test
+    fun testAWronglyTypedStreamingValueIsRejected() {
+        assertFailsWith<ConfigException> {
+            clients("""llm.clients.x { baseUrl = "http://x", streaming = "sometimes" }""")
+        }
     }
 
     @Test

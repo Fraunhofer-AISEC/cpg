@@ -161,7 +161,8 @@ class LlmProviderConfig(private val httpClient: HttpClient, val clients: List<Cl
         val contextLength = override ?: detected ?: DEFAULT_CONTEXT_LENGTH
 
         return when (config.provider) {
-            ClientProvider.GEMINI -> config.apiKey?.let { GeminiChatLlm(it, model, contextLength) }
+            ClientProvider.GEMINI ->
+                config.apiKey?.let { GeminiChatLlm(it, model, contextLength, config.streaming) }
             ClientProvider.OPENAI_COMPATIBLE ->
                 OpenAiCompatibleChatLlm(config, model, contextLength)
         }
@@ -304,6 +305,7 @@ fun Config.toLlmProviderConfig(httpClient: HttpClient): LlmProviderConfig {
                 contextLengthOverride =
                     if (client.hasPath("contextLength")) client.getLong("contextLength") else null,
                 insecureTls = client.hasPath("insecureTls") && client.getBoolean("insecureTls"),
+                streaming = !client.hasPath("streaming") || client.getBoolean("streaming"),
             )
         }
     // Put local providers first, openai and gemini last.
